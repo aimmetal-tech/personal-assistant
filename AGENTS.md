@@ -17,7 +17,7 @@ digital-assistant/
 |   |-- graph.py                  LangGraph 节点、状态和工具循环
 |   |-- model.py                  Messages API 与分步用量
 |   |-- context.py                预算、滑动窗口和增量摘要
-|   |-- memory.py                 用户事实、作用域、显式遗忘
+|   |-- memory.py                 提取触发、用户事实、作用域、显式遗忘
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
 |   |-- mcp_server.py             本地日程、待办和笔记，事务写入 SQLite
 |   `-- tools.py                  stdio 客户端和工具发现

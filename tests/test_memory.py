@@ -11,6 +11,33 @@ from assistant.memory import Fact, Memory
 from assistant.retrieval import candidates, rank, terms
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "我平时早上 9 点复习。",
+        "把我的默认复习时间改成下午 3 点。",
+        "这次改到晚上八点，以后固定在上午十点。",
+        "查一下今天的日程，顺便记住我不吃辣。",
+        "把刚才的日程时长改为90分钟。忘掉我的复习时间。",
+        "请忘掉我的早餐偏好。",
+    ],
+)
+def test_long_term_and_mixed_requests_still_use_extractor(text):
+    assert not memory.task_only(text)
+
+
+async def test_task_only_turns_keep_source_checks():
+    store = Memory(":memory:", None)
+    for source, text in enumerate(
+        ["请帮我看看今天的待办。", "把刚才的日程时长改为 90 分钟，其他不变。", "本次改为19:30"]
+    ):
+        assert await store.observe(None, str(source), text, None) == ([], "")
+        with pytest.raises(ValueError, match="同一消息 ID"):
+            await store.observe(None, str(source), "查一下明天的日程", None)
+    assert not store.active()
+    store.close()
+
+
 async def test_invalid_quote_corrected_once(monkeypatch):
     async def fake_embed(client, texts):
         return np.array([[1, 0]] * len(texts), dtype=np.float32)
@@ -59,6 +86,34 @@ def change(value):
         evidence=value or "忘掉",
         labels=["学习"],
     )
+
+
+async def test_restated_preference_keeps_source_and_is_forgotten(monkeypatch):
+    async def fake_embed(client, texts):
+        return np.ones((len(texts), 1), dtype=np.float32)
+
+    monkeypatch.setattr(memory, "embed", fake_embed)
+    store = Memory(":memory:", None)
+    original = "我平时早上学习"
+    exception = "我平时早上学习，这次临时改到晚上八点。"
+    await store.apply("a", original, [change("早上")])
+
+    class Restatement:
+        async def ask(self, stage, messages, *args):
+            fact = change("早上").model_dump()
+            return AIMessage(
+                "",
+                tool_calls=[
+                    {"name": "record_facts", "id": "r", "args": {"facts": [fact], "clarify": ""}}
+                ],
+            )
+
+    assert await store.observe(Restatement(), "b", exception, np.ones(1)) == ([], "")
+    assert [r["source"] for r in store.active().values()] == ["a"]
+    await store.apply("c", "忘掉学习时间", [change("")])
+    history = [HumanMessage(original, id="a"), HumanMessage(exception, id="b")]
+    assert not valid_history(history, {}, store.revoked_sources())
+    store.close()
 
 
 async def test_revert_replay_forget_and_relearn(tmp_path, monkeypatch):

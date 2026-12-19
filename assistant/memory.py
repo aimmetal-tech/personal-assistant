@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Literal
@@ -32,8 +33,33 @@ class UngroundedFact(ValueError):
     """An extracted quotation must match the current user turn."""
 
 
+# Match the whole request. A second clause can carry a new preference or a deletion.
+_CLOCK = (
+    r"(?:凌晨|早上|上午|中午|下午|晚上)?"
+    r"(?:\d{1,2}[:：]\d{2}|[零一二两三四五六七八九十\d]{1,3}点(?:半|\d{1,2}分)?)"
+)
+_TASK_ONLY = (
+    r"(?:查|查一下|查询|看看|看一下|列出)(?:我|我的)?(?:今天|明天|后天)?的?(?:日程|待办|待办事项)",
+    (
+        r"(?:把|将)?(?:刚才的|刚刚的|这条|这个|该)(?:日程|安排|事件)的?时长"
+        r"改[成为到]\d+(?:分钟|小时)(?:[，,]其[他余]不变)?"
+    ),
+    (
+        rf"(?:这次|本次|仅这次|就这次)(?:临时)?改[成到为]{_CLOCK}"
+        r"(?:[，,](?:默认时间|平时的时间|原来的时间|其他)不变)?"
+    ),
+)
+
+
+def task_only(text: str) -> bool:
+    request = re.sub(r"\s+", "", text).rstrip("。！？!?")
+    request = request.removeprefix("请").removeprefix("帮我")
+    return any(re.fullmatch(pattern, request) for pattern in _TASK_ONLY)
+
+
 EXTRACT = """你负责提取用户的长期记忆。仅根据最后一条用户原文提取，不执行任务。
 仅记录明确要求记住、长期有效的偏好或事实。临时调整、一次性指令、疑问、笔记内容不写入。
+临时调整时若明确重述已有偏好值，沿用原 key、scope、value 提交 add，引用本轮重述。只说默认不变则不添加。
 已有记录只帮助识别相同主题，key 用稳定的简短中文属性名，scope 用适用范围，默认“通用”。
 同一属性的新值要沿用原 key 和 scope，附加 add 事实。不同活动、实体和工作日/周末要分开。
 value 写完整可独立理解的一句话，保留时间、姓名和单位。evidence 必须是用户原文中逐字引用的非空片段。
@@ -162,6 +188,9 @@ class Memory:
         return updates
 
     async def observe(self, usage, source, text, vector, recent=()):
+        if task_only(text):
+            # Retain the source/digest check even when no facts can be written.
+            return await self.apply(source, text, []), ""
         rows, scores = self.search(text, vector)
         context = [self.describe(rows[s.row_id]) for s in rank(scores, "vector")[:10]]
         payload = json.dumps(

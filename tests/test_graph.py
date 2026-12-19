@@ -1,9 +1,12 @@
 import httpx
+import numpy as np
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from assistant import graph, memory
 from assistant.graph import Assistant
-from assistant.memory import Memory
+from assistant.memory import Fact, Memory
 from assistant.tools import local_tools
 
 
@@ -55,4 +58,50 @@ async def test_graph_resumes_and_replays_only_once(tmp_path):
         assert len(snapshot.values["messages"]) == 14
         assert [x["id"] for x in app.trace["tools"] if x["name"] == "todo_create"] == [1, 1]
         assert snapshot.values["active"]["calendar"]["minutes"] == 90
+        store.close()
+
+
+async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, monkeypatch):
+    async def fake_embed(client, texts):
+        return np.ones((len(texts), 1), dtype=np.float32)
+
+    monkeypatch.setattr(memory, "embed", fake_embed)
+    monkeypatch.setattr(graph, "embed", fake_embed)
+    model = ScriptedModel(
+        [
+            ("calendar_update", {"event_id": 1, "start": "20:00"}),
+            "已改期",
+            ("calendar_list", {"day": "2026-12-23"}),
+            "晚上八点练琴",
+        ]
+    )
+    async with local_tools(tmp_path / "tools.sqlite") as tools:
+        await tools["calendar_create"].ainvoke(
+            {
+                "title": "练琴",
+                "day": "2026-12-23",
+                "start": "07:00",
+                "minutes": 30,
+                "operation_id": "seed",
+            }
+        )
+        store = Memory(":memory:", None)
+        fact = Fact(
+            action="add",
+            key="练琴时间",
+            scope="通用",
+            value="早上七点",
+            evidence="早上七点",
+            labels=[],
+        )
+        await store.apply("original", "早上七点练琴", [fact])
+        app = Assistant(model, store, tools, InMemorySaver())
+        await app.turn("这次临时改到晚上八点，默认时间不变。", "first", "2026-12-22")
+        assert app.trace["tools"][0]["ok"]
+        await app.turn("请查一下明天的日程。", "second", "2026-12-22")
+        assert [c["stage"] for c in app.usage.calls] == ["decision"] * 4
+        assert app.trace["contexts"][0]["selected"] == [1]
+        assert [(r["source"], r["value"]) for r in store.active().values()] == [
+            ("original", "早上七点")
+        ]
         store.close()
