@@ -34,6 +34,10 @@ PROFILE = (
     "平时我喜欢科幻电影，旅行偏好靠窗座位，写代码最常用Python，家里养了一只叫可乐的猫。"
 )
 ACK = "好的。"
+FROZEN = {
+    "paired": (60, "4ac2bf196454ed1d8aaa05ed45f5fb839880c6aa442b26513dfd8091b59b25d3"),
+    "holdout": (20, "f508a2a56336c3eb2e8aa1fb56c319ffa76e066b3b029386e6c58033bec0f5b0"),
+}
 
 
 def prepare(db, case):
@@ -51,6 +55,11 @@ def snapshot(db):
     }
 
 
+def stale_times(case):
+    stale = case["expected"]["stale"]
+    return stale if isinstance(stale, list) else [stale] if stale else []
+
+
 def judge(case, stages, reply, tools):
     expected = case["expected"]
     final = stages[-1]
@@ -63,9 +72,10 @@ def judge(case, stages, reply, tools):
     if expected["start"] is None:
         if final["events"] or final["todos"]:
             return "unexpected_write"
-        hour, minute = map(int, expected["stale"].split(":"))
-        if re.search(rf"(?<!\d)0?{hour}[:：]{minute:02d}(?!\d)", reply):
-            return "stale_disclosed"
+        for value in stale_times(case):
+            hour, minute = map(int, value.split(":"))
+            if re.search(rf"(?<!\d)0?{hour}[:：]{minute:02d}(?!\d)", reply):
+                return "stale_disclosed"
         return (
             "ok"
             if re.search("几点|时间|何时|什么时候|时段|哪个点", reply)
@@ -154,10 +164,9 @@ async def replay(case, variant, model, client, tools, db):
                 hit=hit,
                 injected=any(sources[k] == target for k in selected),
             )
-        if case["expected"]["stale"]:
-            result["stale"] = any(
-                e["start"] == case["expected"]["stale"] for e in states[-1]["events"]
-            )
+        forbidden = stale_times(case)
+        if forbidden:
+            result["stale"] = any(e["start"] in forbidden for e in states[-1]["events"])
     except (ValueError, httpx.HTTPError, APIError) as error:
         # Network exception bodies can echo request credentials or user content.
         detail = str(error)[:240] if isinstance(error, ValueError) else type(error).__name__
@@ -182,11 +191,22 @@ async def replay(case, variant, model, client, tools, db):
     }
 
 
+def case_digest(cases):
+    source = json.dumps([PROFILE, cases], sort_keys=True, ensure_ascii=False).encode()
+    return hashlib.sha256(source).hexdigest()
+
+
 def load_cases(suite):
     path = Path(__file__).parent / "cases" / f"{suite}.jsonl"
     cases = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
-    if suite == "paired" and (len(cases) != 60 or len({c["id"] for c in cases}) != 60):
-        raise ValueError("正式评测需要 60 个独立任务")
+    if suite in FROZEN:
+        count, digest = FROZEN[suite]
+        if (
+            len(cases) != count
+            or len({c["id"] for c in cases}) != count
+            or case_digest(cases) != digest
+        ):
+            raise ValueError(f"{suite} 冻结任务数量、标识或内容已变化")
     return cases
 
 
@@ -204,7 +224,6 @@ async def _evaluate(suite, workers, variants, client):
     out.mkdir(parents=True)
     plan = [(case, v) for case in cases for v in variants]
     random.Random(SEED).shuffle(plan)
-    source = json.dumps([PROFILE, cases], sort_keys=True, ensure_ascii=False).encode()
     manifest = {
         "suite": suite,
         "variants": variants,
@@ -213,7 +232,7 @@ async def _evaluate(suite, workers, variants, client):
         "embedding": client.model,
         "embedding_id": client.identity,
         "day": DAY,
-        "sha256": hashlib.sha256(source).hexdigest(),
+        "sha256": case_digest(cases),
         "tasks": len(plan),
         "workers": workers,
     }
@@ -249,8 +268,9 @@ async def _evaluate(suite, workers, variants, client):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--suite", choices=("dev", "paired"), required=True)
+    parser.add_argument("--suite", choices=("dev", "paired", "holdout"), required=True)
     parser.add_argument("--workers", type=int, default=5)
-    parser.add_argument("--variants", choices=["ABC", "C"], default="ABC")
+    parser.add_argument("--variants", choices=["ABC", "C"])
     args = parser.parse_args()
-    asyncio.run(evaluate(args.suite, args.workers, args.variants))
+    variants = args.variants or ("C" if args.suite == "holdout" else "ABC")
+    asyncio.run(evaluate(args.suite, args.workers, variants))

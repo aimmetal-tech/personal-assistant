@@ -54,9 +54,12 @@ uv run --locked python -m assistant
 uv run --locked python -m evals.run --suite dev --workers 4
 uv run --locked python -m evals.run --suite paired --workers 6
 uv run --locked python -m evals.context_probe
+uv run --locked python -m evals.run --suite holdout --variants C --workers 3
 ```
 
-前两条命令在相同快照下比较当前会话、完整历史、按需记忆。正式集 60 条，每条三次，按工具库最终状态计分。最后一条命令固定召回为空，用三段长对话单独比较全历史、只裁剪与按需摘要。
+前两条命令在相同快照下比较当前会话、完整历史、按需记忆。正式集 60 条，每条三次，按工具库最终状态计分。第三条命令固定召回为空，用三段长对话单独比较全历史、只裁剪与按需摘要。
+
+第四条命令使用独立的 10 对中文合成任务。它们在记忆策略定稿后编写，包含相似活动名、工作日与周末、临时例外、偏好重述、纠正和遗忘。默认只跑 C 组，沿用业务状态判分规则。正式集和独立集均校验合成个人资料与全部任务的摘要，结果分开统计。
 
 公开题使用 [LongMemEval 清洗版](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned)。将历史文本切块，使用当前配置的嵌入服务生成向量，再在本地检索并聚合为不同的证据会话。不会把题目答案或证据标识放进检索文本。远程模式会产生额外嵌入请求，评测的聊天 Token 统计不包含这些请求。
 

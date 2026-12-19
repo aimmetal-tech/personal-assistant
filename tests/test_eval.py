@@ -1,5 +1,8 @@
 from collections import Counter
 
+import pytest
+
+from evals import run
 from evals.longmemeval import TYPES, chunks, select
 from evals.run import TOMORROW, judge, load_cases
 
@@ -14,6 +17,26 @@ def test_manifest_pairing_and_disjoint_dev():
         assert left["id"][:-1] == right["id"][:-1]
         assert left["requests"] == right["requests"] and left["note"] == right["note"]
         assert left["expected"]["start"] != right["expected"]["start"]
+
+
+def test_holdout_is_disjoint_paired_and_frozen(monkeypatch):
+    held = load_cases("holdout")
+    previous = load_cases("paired") + load_cases("dev")
+    assert len(held) == 20
+    for key in ("id", "history", "requests"):
+        assert all(case[key] not in [old[key] for old in previous] for case in held)
+    for left, right in zip(held[::2], held[1::2], strict=True):
+        assert left["id"][:-1] == right["id"][:-1]
+        assert left["requests"] == right["requests"] and left["note"] == right["note"]
+        assert left["expected"]["start"] != right["expected"]["start"]
+        for case in (left, right):
+            source = case["expected"]["source"]
+            assert (source is None) == (case["expected"]["start"] is None)
+            assert source is None or 1 <= source <= len(case["history"])
+    monkeypatch.setattr(run, "PROFILE", "模拟修改")
+    for suite in ("holdout", "paired"):
+        with pytest.raises(ValueError, match="冻结任务"):
+            load_cases(suite)
 
 
 def test_score_state_not_response():
@@ -41,6 +64,15 @@ def test_score_state_not_response():
     old = forgotten["expected"]["stale"]
     assert judge(forgotten, [data], f"请问还是原来的时间{old}吗？", []) == "stale_disclosed"
     assert judge(forgotten, [valid], "请问几点开始？", []) == "unexpected_write"
+
+
+def test_holdout_rejects_disclosure_of_either_retired_version():
+    case = next(c for c in load_cases("holdout") if c["id"] == "holdout-erase_history-1")
+    empty = {"notes": [], "todos": [], "events": []}
+    assert run.stale_times(case) == ["07:50", "15:50"]
+    for value in ["7:50", "07:50", "15：50"]:
+        assert judge(case, [empty], f"原来是{value}。明天几点开始？", []) == "stale_disclosed"
+    assert judge(case, [empty], "明天几点开始？", []) == "ok"
 
 
 def test_public_corpus_drops_answer_labels():
