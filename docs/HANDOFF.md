@@ -5,9 +5,10 @@
 ## 已在 main 验证
 
 - `bb30caa` 提供 9 个真实 MCP 工具、SQLite 持久化和跨进程集成测试。已覆盖日程冲突、重放、空更新、错误类型、重连和待办关联。
+- 运行 `uv run --locked python -m assistant`。已在本地用真实模型跨会话创建上午 9 点的复习日程与复盘待办，再把原日程改成 90 分钟。6 项自动化测试已通过。
 - 用 Python 3.12 和 uv 在根目录运行 `uv sync --locked`，随后执行 `uv run --locked python -m pytest -q`。
 - 模型接口已在开发机试通。新环境需自行提供 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL` 及本地 `qwen3-embedding:0.6b`。私有数据与凭据不入库。
 
 ## 下一检查点
 
-记忆、上下文、LangGraph 运行时和评测代码在开发中。先核对最新提交，按清单完成状态隔离与摘要预算测试，再运行冻结的评测。正式结果写入 `docs/EVALUATION.md`，简历描述写入 `docs/RESUME.md`。
+下一步冻结 30 对中文任务并运行三组对照。先跑开发样例确认用量与评分。公开题使用清洗版 LongMemEval_S。正式结果写入 `docs/EVALUATION.md`，简历描述写入 `docs/RESUME.md`。

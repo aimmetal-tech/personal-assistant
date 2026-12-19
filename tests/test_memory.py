@@ -1,0 +1,122 @@
+import sqlite3
+
+import numpy as np
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from assistant import memory
+from assistant.context import compose
+from assistant.graph import valid_history
+from assistant.memory import Fact, Memory
+from assistant.retrieval import candidates, rank, terms
+
+
+def change(value):
+    return Fact(
+        action="add" if value else "forget",
+        key="学习时间",
+        scope="通用",
+        value=value,
+        evidence=value or "忘掉",
+        labels=["学习"],
+    )
+
+
+async def test_revert_replay_forget_and_relearn(tmp_path, monkeypatch):
+    async def fake_embed(client, texts):
+        return np.array([[1, 0]] * len(texts), dtype=np.float32)
+
+    monkeypatch.setattr(memory, "embed", fake_embed)
+    store = Memory(tmp_path / "memory.sqlite", None)
+    for source, value in [
+        ("t1", "早上"),
+        ("t2", "晚上"),
+        ("t3", "早上"),
+        ("t2", "晚上"),
+        ("t4", "早上"),
+    ]:
+        await store.apply(source, value, [change(value)])
+    assert [r[0] for r in store.db.execute("SELECT value FROM facts ORDER BY id")] == [
+        "早上",
+        "晚上",
+        "早上",
+    ]
+    assert [r["value"] for r in store.active().values()] == ["早上"]
+    with pytest.raises(ValueError, match="依据"):
+        await store.apply("t5", "没说过", [change("下午")])
+    await store.apply("t6", "忘掉", [change("")])
+    assert store.revoked_sources() == {"t1", "t2", "t3", "t4"}
+    assert not store.active()
+    assert not store.db.execute("SELECT * FROM lexical").fetchall()
+    await store.apply("t1", "早上", [change("早上")])
+    assert not store.active()
+    await store.apply("t7", "早上", [change("早上")])
+    assert len(store.active()) == 1
+    store.close()
+
+
+def test_selective_forgetting():
+    history = [
+        HumanMessage("喜欢早起", id="a"),
+        AIMessage("好的"),
+        HumanMessage("复习", id="b"),
+        AIMessage("上午9时"),
+        HumanMessage("另一个项目", id="c"),
+    ]
+    assert valid_history(history, {"b": ["a"]}, {"a"}) == [history[2], history[4]]
+    assert valid_history(history, {"b": ["a"]}, {"unrelated"}) == history
+
+
+def test_rank_only_reorders_vector_candidates():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE VIRTUAL TABLE lexical USING fts5(tokens)")
+    docs = ["英语练习", "算法", "复习算法"]
+    db.executemany(
+        "INSERT INTO lexical(rowid,tokens) VALUES (?,?)",
+        [(i, terms(s)) for i, s in enumerate(docs)],
+    )
+    pool = candidates(
+        db,
+        "复习算法",
+        np.array([1, 0]),
+        [0, 1, 2],
+        np.array([[1, 0], [0.8, 0.6], [0, 1]]),
+        {0: set(), 1: {"算法"}, 2: {"算法"}},
+        limit=2,
+    )
+    assert [x.row_id for x in rank(pool, "vector")] == [0, 1]
+    assert [x.row_id for x in rank(pool, "hybrid")] == [1, 0]
+    db.close()
+
+
+async def test_budget_preserves_tool_pairs_and_only_summarizes_on_overflow():
+    class Spy:
+        calls = 0
+
+        async def ask(self, stage, messages):
+            assert stage == "summary"
+            from assistant.context import estimate
+
+            assert sum(estimate(m.text) for m in messages) <= 1200
+            self.calls += 1
+            return AIMessage("只修改下午的日程，不改标题。")
+
+    spy = Spy()
+    small = [HumanMessage("hi"), AIMessage("ok"), HumanMessage("Schedule it")]
+    small_ctx = await compose(spy, small, [{"id": 1, "value": "09:00"}], "", 0, "", 0, budget=500)
+    assert small_ctx.selected == [1] and not small_ctx.summarized
+    tool = AIMessage(
+        "", tool_calls=[{"name": "calendar_list", "args": {}, "id": "a", "type": "tool_call"}]
+    )
+    current = [HumanMessage("把它改成90分钟"), tool, ToolMessage("事件编号42", tool_call_id="a")]
+    ctx = await compose(spy, current, [], "", 0, "", 0, budget=1200)
+    assert not spy.calls and ctx.messages[1:] == current
+    history = [HumanMessage("要求不改标题"), AIMessage("资料" * 1500), *current]
+    ctx = await compose(spy, history, [], "", 0, "", 0, budget=1200)
+    assert ctx.summarized and spy.calls > 1 and ctx.messages[1:] == current
+    first_count = spy.calls
+    assert "不改标题" in ctx.messages[0].text
+    ctx2 = await compose(spy, history, [], "", 0, ctx.summary, ctx.through, budget=1200)
+    assert not ctx2.summarized and spy.calls == first_count
+    with pytest.raises(ValueError, match="完整历史"):
+        await compose(spy, history, [], "", 0, "", 0, budget=1200, full=True, compress=False)

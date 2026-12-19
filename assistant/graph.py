@@ -1,0 +1,243 @@
+"""A graph instance serves one local profile. Turns run sequentially within an instance."""
+
+import asyncio
+import copy
+import hashlib
+import json
+import time
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import TypedDict
+from uuid import uuid4
+
+import httpx
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.tools import ToolException
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode
+
+from assistant.context import compose, dump, estimate, turns
+from assistant.memory import Memory
+from assistant.model import Usage, chat_model
+from assistant.retrieval import embed, rank
+from assistant.tools import local_tools
+
+
+class State(TypedDict, total=False):
+    messages: list[BaseMessage]
+    request: str
+    source: str
+    day: str
+    summary: str
+    through: int
+    active: dict
+    dependencies: dict
+    batches: int
+
+
+def valid_history(messages, dependencies, revoked):
+    if not revoked:
+        return messages
+    keep = []
+    for group in turns(messages):
+        source = group[0].id
+        if source in revoked:
+            continue
+        keep.append(group[0])
+        if not revoked.intersection(dependencies.get(source, [])):
+            keep.extend(group[1:])
+    return keep
+
+
+def tool_specs(tools):
+    specs = []
+    for name, tool in tools.items():
+        schema = copy.deepcopy(tool.args_schema)
+        if "operation_id" in schema["properties"]:
+            del schema["properties"]["operation_id"]
+            schema["required"].remove("operation_id")
+        specs.append({"name": name, "description": tool.description, "input_schema": schema})
+    return specs
+
+
+class Assistant:
+    def __init__(self, model, memory, tools, checkpoint, variant="C", budget=8192, compress=True):
+        self.memory = memory
+        self.usage = Usage(model)
+        self.tools = tools
+        self.specs = tool_specs(tools)
+        self.schema_cost = estimate(dump(self.specs))
+        self.executor = ToolNode(
+            list(tools.values()), handle_tool_errors=(ToolException, ValueError)
+        )
+        self.variant = variant
+        self.budget = budget
+        self.compress = compress
+        self.trace = {}
+        self.turn_lock = asyncio.Lock()
+        graph = StateGraph(State)
+        for name, fn in (
+            ("observe", self.observe),
+            ("recall", self.recall),
+            ("compose", self.build),
+            ("decide", self.decide),
+            ("tools", self.execute),
+        ):
+            graph.add_node(name, fn)
+        graph.add_edge(START, "observe")
+        graph.add_conditional_edges("observe", lambda s: END if self.clarify else "recall")
+        graph.add_edge("recall", "compose")
+        graph.add_edge("compose", "decide")
+        graph.add_conditional_edges(
+            "decide", lambda s: "tools" if s["messages"][-1].tool_calls else END
+        )
+        graph.add_edge("tools", "compose")
+        self.graph = graph.compile(checkpointer=checkpoint)
+
+    async def observe(self, state):
+        original = state.get("messages", [])
+        dependencies = state.get("dependencies", {})
+        history = valid_history(original, dependencies, self.memory.revoked_sources())
+        self.clarify = ""
+        updates = []
+        text = state["request"]
+        if self.variant == "C":
+            self.vector = (await embed(self.memory.client, [text]))[0]
+            recent = [m.text for m in history if isinstance(m, HumanMessage)][-2:]
+            updates, self.clarify = await self.memory.observe(
+                self.usage, state["source"], text, self.vector, recent
+            )
+        history = valid_history(history, dependencies, self.memory.revoked_sources())
+        stale = len(history) != len(original)
+        active = state.get("active", {})
+        if stale:
+            active = {name: {"id": record["id"]} for name, record in active.items()}
+        messages = [*history, HumanMessage(text, id=state["source"])]
+        if self.clarify:
+            messages.append(AIMessage(self.clarify))
+        self.trace["memory_ops"] = updates
+        return {
+            "messages": messages,
+            "summary": "" if stale else state.get("summary", ""),
+            "through": 0 if stale else state.get("through", 0),
+            "active": active,
+            "batches": 0,
+        }
+
+    async def recall(self, state):
+        self.memories = []
+        if self.variant == "C":
+            rows, scores = self.memory.search(state["request"], self.vector)
+            self.trace["candidates"] = [
+                {**asdict(s), "source": rows[s.row_id]["source"]} for s in scores
+            ]
+            self.memories = [self.memory.describe(rows[s.row_id]) for s in rank(scores)[:5]]
+        return {}
+
+    async def build(self, state):
+        header = f"今天是 {state['day']}。当前会话已确认的最近对象：{dump(state['active'])}。"
+        if self.trace["memory_ops"]:
+            header += "本轮已执行的记忆操作：" + dump(self.trace["memory_ops"])
+        full = self.variant == "B"
+        ctx = await compose(
+            self.usage,
+            state["messages"],
+            self.memories,
+            header,
+            self.schema_cost,
+            state["summary"],
+            state["through"],
+            budget=self.budget,
+            compress=self.compress and not full,
+            full=full,
+        )
+        self.prompt = ctx.messages
+        self.trace["contexts"].append(
+            {
+                "selected": ctx.selected,
+                "estimated": ctx.estimated,
+                "summarized": ctx.summarized,
+                "through": ctx.through,
+            }
+        )
+        dependencies = state.get("dependencies", {}).copy()
+        used = set(dependencies.get(state["source"], []))
+        used.update(m["source"] for m in self.memories if m["id"] in ctx.selected)
+        if used:
+            dependencies[state["source"]] = sorted(used)
+        return {"summary": ctx.summary, "through": ctx.through, "dependencies": dependencies}
+
+    async def decide(self, state):
+        if state["batches"] >= 8:
+            reply = AIMessage("已达到工具调用上限，请核对已完成的步骤后再继续。")
+            self.trace["limit"] = True
+        else:
+            reply = await self.usage.ask("decision", self.prompt, self.specs)
+        return {"messages": [*state["messages"], reply]}
+
+    async def execute(self, state, config):
+        reply = state["messages"][-1]
+        records = []
+        active = state["active"].copy()
+        for call in reply.tool_calls:
+            args = {k: v for k, v in call["args"].items() if k != "operation_id" and v is not None}
+            name = call["name"]
+            if name in self.tools and "operation_id" in self.tools[name].args_schema["properties"]:
+                key = json.dumps([state["source"], name, args], sort_keys=True)
+                args["operation_id"] = hashlib.sha256(key.encode()).hexdigest()
+            msg = AIMessage(content="", tool_calls=[{**call, "args": args}])
+            result = await self.executor.ainvoke({"messages": [msg]}, config)
+            tool = result["messages"][0]
+            ok = tool.status == "success"
+            entry = {"name": name, "args": call["args"], "ok": ok}
+            if ok:
+                value = json.loads(tool.text)
+                if "operation_id" in args:
+                    table = name.split("_")[0]
+                    active[table] = {k: v for k, v in value.items() if k != "body"}
+                    entry["id"] = value["id"]
+                if name == "note_get" and len(value["body"]) > 3000:
+                    value["body"] = value["body"][:3000] + "…（长笔记节选）"
+                tool = tool.model_copy(update={"content": dump(value), "artifact": None})
+            else:
+                entry["error"] = tool.text
+            self.trace["tools"].append(entry)
+            records.append(tool)
+        return {
+            "messages": [*state["messages"], *records],
+            "active": active,
+            "batches": state["batches"] + 1,
+        }
+
+    async def turn(self, text, thread, day, *, history=None, source=None):
+        async with self.turn_lock:
+            start = time.perf_counter()
+            first = len(self.usage.calls)
+            self.trace = {"contexts": [], "tools": []}
+            request = {"request": text, "source": source or uuid4().hex, "day": day}
+            if history is not None:
+                request["messages"] = history
+            result = await self.graph.ainvoke(
+                request, {"configurable": {"thread_id": thread}, "recursion_limit": 34}
+            )
+            self.trace.update(
+                calls=self.usage.calls[first:], elapsed=round(time.perf_counter() - start, 3)
+            )
+            return result["messages"][-1].text
+
+
+@asynccontextmanager
+async def assistant(root: Path):
+    root.mkdir(parents=True, exist_ok=True)
+    async with (
+        httpx.AsyncClient(trust_env=False) as client,
+        local_tools(root / "tools.sqlite") as tools,
+        AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite")) as cp,
+    ):
+        memory = Memory(root / "memory.sqlite", client)
+        try:
+            yield Assistant(chat_model(), memory, tools, cp)
+        finally:
+            memory.close()

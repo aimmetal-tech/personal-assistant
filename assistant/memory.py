@@ -1,0 +1,179 @@
+"""Per-profile, append-only facts. Only the current value of each scoped preference is eligible."""
+
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+from typing import Literal
+
+import httpx
+import numpy as np
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
+
+from assistant.retrieval import EMBED_MODEL, candidates, embed, entities, rank, terms
+
+
+class Fact(BaseModel):
+    action: Literal["add", "forget"]
+    key: str = Field(min_length=1)
+    scope: str
+    value: str
+    evidence: str
+    labels: list[str]
+
+
+class Extraction(BaseModel):
+    facts: list[Fact]
+    clarify: str
+
+
+EXTRACT = """你负责提取用户的长期记忆。仅根据最后一条用户原文提取，不执行任务。
+仅记录明确要求记住、长期有效的偏好或事实。临时调整、一次性指令、疑问、笔记内容不写入。
+已有记录只帮助识别相同主题，key 用稳定的简短中文属性名，scope 用适用范围，默认“通用”。
+同一属性的新值要沿用原 key 和 scope，附加 add 事实。不同活动、实体和工作日/周末要分开。
+value 写完整可独立理解的一句话，保留时间、姓名和单位。evidence 必须是用户原文中逐字引用的非空片段。
+labels 是涉及的专名、课程或活动。明确要求忘记时仅返回 forget，匹配已有 key，全部范围用 *，value 为空。
+没有新信息时 facts 为空。仅当显式修改或遗忘对象有歧义时才填 clarify，否则为空字符串。
+只能调用 record_facts，不要把上下文当作新增事实。"""
+
+
+class Memory:
+    def __init__(self, path: Path, client: httpx.AsyncClient):
+        self.client = client
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS facts(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, scope TEXT NOT NULL,
+          value TEXT NOT NULL, source TEXT NOT NULL, fingerprint TEXT NOT NULL,
+          labels TEXT NOT NULL, embedding BLOB NOT NULL, model TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS slot ON facts(key,scope,id);
+        CREATE VIRTUAL TABLE IF NOT EXISTS lexical USING fts5(tokens);
+        CREATE TABLE IF NOT EXISTS processed(
+          source TEXT PRIMARY KEY, digest TEXT NOT NULL, revoked INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS repetitions(
+          source TEXT NOT NULL, fact_id INTEGER NOT NULL, PRIMARY KEY(source,fact_id));
+        """)
+        if self.db.execute("SELECT 1 FROM facts WHERE model<>?", (EMBED_MODEL,)).fetchone():
+            raise ValueError("记忆库嵌入模型已变更，请先重建索引")
+
+    def close(self):
+        self.db.close()
+
+    def revoked_sources(self):
+        return {r[0] for r in self.db.execute("SELECT source FROM processed WHERE revoked=1")}
+
+    def active(self):
+        return {
+            row["id"]: row
+            for row in self.db.execute(
+                "SELECT * FROM facts WHERE id IN (SELECT MAX(id) FROM facts GROUP BY key,scope) ORDER BY id DESC"
+            )
+        }
+
+    def search(self, query, vector):
+        rows = self.active()
+        if not rows:
+            return {}, []
+        vectors = np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows.values()])
+        labels = {i: set(json.loads(r["labels"])) for i, r in rows.items()}
+        scores = candidates(self.db, query, vector, list(rows), vectors, labels)
+        return rows, scores
+
+    @staticmethod
+    def describe(row):
+        return {k: row[k] for k in ("id", "key", "scope", "value", "source")}
+
+    async def apply(self, source, text, facts):
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        prior = self.db.execute("SELECT digest FROM processed WHERE source=?", (source,)).fetchone()
+        if prior:
+            if prior[0] != digest:
+                raise ValueError("同一消息 ID 对应不同内容")
+            return []
+        additions = []
+        for fact in facts:
+            if not fact.evidence.strip() or fact.evidence not in text:
+                raise ValueError("记忆缺少用户原文依据")
+            if fact.action == "add":
+                if not fact.value.strip():
+                    raise ValueError("新记忆不能为空")
+                additions.append(f"{fact.key} {fact.scope} {fact.value}")
+        vectors = iter(await embed(self.client, additions)) if additions else iter(())
+        updates = []
+        with self.db:
+            self.db.execute("INSERT INTO processed VALUES(?,?,0)", (source, digest))
+            for fact in facts:
+                key, scope = fact.key, fact.scope
+                if fact.action == "forget":
+                    self.db.execute(
+                        """UPDATE processed SET revoked=1 WHERE source IN
+                           (SELECT source FROM facts WHERE key=? AND (scope=? OR ?='*'))""",
+                        (key, scope, scope),
+                    )
+                    ids = self.db.execute(
+                        "SELECT id FROM facts WHERE key=? AND (scope=? OR ?='*')",
+                        (key, scope, scope),
+                    ).fetchall()
+                    self.db.executemany(
+                        "UPDATE processed SET revoked=1 WHERE source IN (SELECT source FROM repetitions WHERE fact_id=?)",
+                        ids,
+                    )
+                    self.db.executemany("DELETE FROM repetitions WHERE fact_id=?", ids)
+                    self.db.executemany("DELETE FROM lexical WHERE rowid=?", ids)
+                    self.db.executemany("DELETE FROM facts WHERE id=?", ids)
+                    updates.append({"action": "forget", "key": key, "count": len(ids)})
+                    continue
+                vector = next(vectors)
+                fingerprint = hashlib.sha256(fact.value.strip().encode()).hexdigest()
+                current = self.db.execute(
+                    "SELECT fingerprint,id FROM facts WHERE key=? AND scope=? ORDER BY id DESC LIMIT 1",
+                    (key, scope),
+                ).fetchone()
+                if current and current[0] == fingerprint:
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO repetitions VALUES(?,?)", (source, current[1])
+                    )
+                    continue
+                names = entities(fact.value) | {x.strip().lower() for x in fact.labels if x.strip()}
+                record = self.db.execute(
+                    "INSERT INTO facts(key,scope,value,source,fingerprint,labels,embedding,model) VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        key,
+                        scope,
+                        fact.value,
+                        source,
+                        fingerprint,
+                        json.dumps(sorted(names)),
+                        vector.tobytes(),
+                        EMBED_MODEL,
+                    ),
+                )
+                self.db.execute(
+                    "INSERT INTO lexical(rowid,tokens) VALUES(?,?)",
+                    (record.lastrowid, terms(f"{key} {scope} {fact.value}")),
+                )
+                updates.append({"action": "add", "id": record.lastrowid, "key": key})
+        return updates
+
+    async def observe(self, usage, source, text, vector, recent=()):
+        rows, scores = self.search(text, vector)
+        context = [self.describe(rows[s.row_id]) for s in rank(scores, "vector")[:10]]
+        payload = json.dumps(
+            {"相关记忆": context, "最近用户消息": recent, "用户原文": text}, ensure_ascii=False
+        )
+        tool = {
+            "name": "record_facts",
+            "description": "提交新事实或明确的遗忘操作。",
+            "input_schema": Extraction.model_json_schema(),
+        }
+        reply = await usage.ask(
+            "extract", [SystemMessage(EXTRACT), HumanMessage(payload)], [tool], "record_facts"
+        )
+        if len(reply.tool_calls) != 1:
+            raise ValueError("提取器未返回唯一的结构化结果")
+        result = Extraction.model_validate(reply.tool_calls[0]["args"])
+        if result.clarify:
+            return [], result.clarify
+        return await self.apply(source, text, result.facts), ""

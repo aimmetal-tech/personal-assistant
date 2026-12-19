@@ -2,7 +2,27 @@
 
 [项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
 
-用 Python 在本地管理日程、待办和笔记。每个用户的业务数据存入独立的 SQLite 文件。
+基于 Python LangGraph 的命令行助理。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
+
+## 启动
+
+使用 Python 3.12、uv 和 Ollama。设置 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。嵌入在本机完成，记忆提取和对话会把相关内容发送给已配置的模型服务。
+
+```powershell
+uv sync --locked
+ollama pull qwen3-embedding:0.6b
+uv run --locked python -m assistant
+```
+
+输入“我平时喜欢上午九点复习算法”，随后用 `/new` 打开新会话。输入“按我的习惯明天安排一个小时复习算法，再加一个关联复盘待办”，然后说“把这条日程改成90分钟”。`/trace` 显示实际召回、预算、工具结果和用量。`/resume main` 回到首次会话，`/exit` 退出。
+
+当前项目目录对应一个本地用户。对话检查点、长期偏好、业务记录分别位于 `.local/profile/` 的 `checkpoints.sqlite`、`memory.sqlite`、`tools.sqlite`。显式遗忘删除匹配的偏好版本与索引，令先前对话上下文失效，保留原始检查点和已建日程。
+
+### 记忆与上下文
+
+参考 [Mem0 OSS 的追加写入与混合检索](https://docs.mem0.ai/migration/oss-v2-to-v3)，自行实现事实提取、版本处理和检索。每条新用户消息一次提取，按用户独立数据库、属性和范围选择有效版本。语义候选最多 60 条，FTS5 关键词匹配及实体匹配只影响候选排序。按相关性选前 5 条。中文切分采用双字词，专名优先使用提取时的标签。
+
+图的工具回路从模型决策经过 ToolNode 回到上下文构建。预算按本地估算控制，优先保留指令、业务 ID 和成对的调用记录。超过窗口才压缩旧轮次。诊断与评测使用服务返回的实际用量。
 
 ## 本地 MCP 服务
 

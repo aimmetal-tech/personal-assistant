@@ -11,14 +11,23 @@ digital-assistant/
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- assistant/
 |   |-- __init__.py
+|   |-- __main__.py               交互入口，会话切换和追踪
+|   |-- graph.py                  LangGraph 节点、状态和工具循环
+|   |-- model.py                  Messages API 与分步用量
+|   |-- context.py                预算、滑动窗口和增量摘要
+|   |-- memory.py                 用户事实、作用域、显式遗忘
+|   |-- retrieval.py              向量候选、FTS5 和实体加分
 |   |-- mcp_server.py             本地日程、待办和笔记，事务写入 SQLite
 |   `-- tools.py                  stdio 客户端和工具发现
 |-- tests/
+|   |-- test_graph.py             图状态恢复和真实 MCP 联调
+|   |-- test_memory.py            记忆版本、排序与压缩
 |   `-- test_tools.py             跨进程读写与重放
 `-- .local/                      运行与评测数据，禁止提交
 ```
 
 - 从根目录执行 `uv sync --locked`。运行 `uv run --locked python -m pytest -q`、`uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
+- `uv run --locked python -m assistant` 启动本地助理。检查点、有效记忆和业务记录分别保存在 .local/profile 下的三个数据库。工具循环回到上下文构建，只有新用户输入触发提取。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - 使用环境变量提供模型配置，禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。
