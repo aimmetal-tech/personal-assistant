@@ -20,7 +20,7 @@ digital-assistant/
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
 |   |-- context.py                预算、滑动窗口和增量摘要
-|   |-- memory.py                 提取触发、用户事实、作用域、显式遗忘
+|   |-- memory.py                 提取、临时指令及时长范围、用户事实、显式遗忘
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
 |   |-- mcp_server.py             本地日程、待办和笔记，事务写入 SQLite
 |   `-- tools.py                  stdio 客户端和工具发现

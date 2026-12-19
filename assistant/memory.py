@@ -80,11 +80,18 @@ def task_only(text: str) -> bool:
 _ONE_OFF = re.compile(
     r"本次|这次|此次|这回|本轮|今天|今晚|明天|明早|明晚|后天|[本下这](?:周|星期|礼拜|个月)"
 )
-_MISSING = re.compile(r"缺|没有|没说|未提供|未给|未知|不足|不清楚|不明确|不详|不确定|不完整|找不到")
+_MISSING = re.compile(
+    r"缺|没有|没说|没默认|未提供|未给|未知|不足|不清楚|不明确|不详|不确定|不完整|找不到"
+)
 _ASK = re.compile(r"问我|先问|询问|追问|先.{0,5}确认|向我确认|跟我确认|与我确认")
+_LENGTH = re.compile(
+    r"(?<![\d.])(?:(\d{1,4}(?:\.\d{1,2})?|[零一二两三四五六七八九十百]{1,5})\s*(分钟|个?半?小时)|半小时)"
+)
+_REFERENCE = re.compile(r"(?:按照?|根据|沿用)(?:我的?)?(?:平时的?|平常的?|原来的?)?(?:习惯|偏好)")
 _SCOPE_CUE = re.compile(
     rf"(?P<standing>从(?:{_ONE_OFF.pattern})[一二三四五六日天]?(?:起|开始)"
-    r"|记住|以后|今后|每次|每逢|长期|一直|一律|始终|总是|习惯|平时|通常|往后)"
+    r"|记住|以后|今后|每[次逢天周月晚日]|长期|一直|一律|始终|总是|习惯|平时|通常|往后"
+    r"|固定|一向|一般|惯例|默认时长|偏好是|我偏好|喜欢)"
     rf"|(?P<task>{_ONE_OFF.pattern}|不要记住|别记住|不用记住)"
 )
 _KEEP_RULE = re.compile(
@@ -93,25 +100,75 @@ _KEEP_RULE = re.compile(
 )
 
 
-def temporary_clarification(text: str, fact: Fact) -> bool:
-    """An instruction to ask for missing details in a specific task can look like a rule."""
+def _minutes(match: re.Match) -> float:
+    """Compare common Chinese and numeric duration spellings across a quote and a fact."""
+    number, unit = match.groups()
+    if number is None:
+        return 30  # 半小时
+    if number[0].isdigit():
+        amount = float(number)
+    else:
+        total = digit = 0
+        for char in number.replace("两", "二"):
+            if char in "十百":
+                total += (digit or 1) * (10 if char == "十" else 100)
+                digit = 0
+            else:
+                digit = "零一二三四五六七八九".index(char)
+        amount = total + digit
+    return amount if unit == "分钟" else amount * 60 + (30 if "半" in unit else 0)
+
+
+def temporary_instruction(text: str, fact: Fact) -> bool:
+    """A single event's duration or clarification policy can look like a standing rule."""
     if fact.action != "add" or not _ONE_OFF.search(text):
         return False
     quote = fact.evidence.strip()
-    if not (_MISSING.search(quote) and _ASK.search(quote) and _ASK.search(fact.value)):
-        return False
+    clarification = _MISSING.search(quote) and _ASK.search(quote) and _ASK.search(fact.value)
+    valid_starts = None
+    if not clarification:
+        lengths = list(_LENGTH.finditer(quote))
+        values = {_minutes(m) for m in _LENGTH.finditer(fact.value)}
+        if not lengths or not (values or "时长" in fact.key):
+            return False
+        if len(lengths) > 1:
+            # A single quotation may include both the usual and exceptional durations.
+            lengths = [m for m in lengths if _minutes(m) in values]
+            if len(lengths) != 1:
+                return False
+        # A later clause may change scope again, e.g. "tomorrow only, keep the default".
+        quote = quote[: lengths[0].end()]
+        # A short quotation like "5分钟" must not inherit the scope of "45分钟".
+        valid_starts = {
+            duration.start() - lengths[0].start()
+            for duration in _LENGTH.finditer(text)
+            if duration.group() == lengths[0].group()
+        }
     # The nearest scope cue can precede the quotation, including a rule on the
     # next line after a colon. Don't borrow scope from an unrelated sentence.
     for match in re.finditer(re.escape(quote), text):
+        if valid_starts is not None and match.start() not in valid_starts:
+            continue
         prefix = re.sub(r"([:：])\s+", r"\1", text[: match.start()])
         sentence = re.split(r"[。！？；;\n]", prefix)[-1] + quote
-        if _KEEP_RULE.match(text[match.end() :]):
+        tail = text[match.end() :]
+        if _KEEP_RULE.match(tail):
             return False
-        cues = list(_SCOPE_CUE.finditer(sentence))
+        cues = list(_SCOPE_CUE.finditer(_REFERENCE.sub("", sentence)))
         if cues and cues[-1].lastgroup == "standing":
             return False
-        if not cues and ("所有" in sentence or not _ONE_OFF.search(text[: match.end()])):
-            return False
+        if not cues:
+            suffix = re.split(r"[。！？；;\n]", tail)[0]
+            if "所有" in sentence:
+                return False
+            if clarification:
+                if not _ONE_OFF.search(text[: match.end()] + suffix):
+                    return False
+            elif not (
+                (_ONE_OFF.search(suffix) and re.search(r"安排|创建|改为|排一", sentence))
+                or (_ONE_OFF.search(prefix) and re.match(r"\s*(?:时长|持续|改为|只需)", sentence))
+            ):
+                return False
     return True
 
 
@@ -214,7 +271,7 @@ class Memory:
                 raise UngroundedFact("记忆缺少用户原文依据")
             if fact.action == "add" and not fact.value.strip():
                 raise AssistantError("新记忆不能为空")
-        proposals = [(f, temporary_clarification(text, f)) for f in facts]
+        proposals = [(f, temporary_instruction(text, f)) for f in facts]
         vectors = await self._vectors([f for f, temporary in proposals if not temporary])
         updates = []
         with self.db:

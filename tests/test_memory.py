@@ -137,7 +137,67 @@ async def test_explicit_followup_rule_and_later_forgetting_are_preserved(embeddi
 )
 def test_explicit_instruction_survives_other_dated_tasks(text):
     rule = change("若缺地点请先询问我")
-    assert not memory.temporary_clarification(text, rule)
+    assert not memory.temporary_instruction(text, rule)
+
+
+@pytest.mark.parametrize(
+    ("text", "quote", "temporary"),
+    [
+        ("请按我的偏好安排下周二复习，时长45分钟。", "时长45分钟", True),
+        ("明天按我的习惯安排45分钟古琴。", "安排45分钟古琴", True),
+        ("帮我安排45分钟排练，时间放在明天。", "45分钟", True),
+        ("从明天开始每次排练45分钟。", "排练45分钟", False),
+        ("我一般排练45分钟。明天的安排另说。", "45分钟", False),
+        ("我通常练琴45分钟，明天临时取消", "我通常练琴45分钟，明天临时取消", False),
+        ("明天只安排45分钟，默认时长不变", "明天只安排45分钟，默认时长不变", True),
+        ("明天安排看展。我的通勤需要45分钟。", "45分钟", False),
+        ("我的通勤时长是45分钟，明天安排散步。", "45分钟", False),
+        ("明天安排看展。时长45分钟。", "45分钟", True),
+        ("明天先改期。以后默认时长45分钟。", "45分钟", False),
+        ("今天有访谈。我的写作偏好是每天45分钟。", "45分钟", False),
+    ],
+)
+def test_duration_scope_comes_from_the_user_not_the_generated_claim(text, quote, temporary):
+    fact = change("用户偏好每次练习45分钟").model_copy(update={"evidence": quote})
+    assert memory.temporary_instruction(text, fact) is temporary
+
+
+async def test_quoted_usual_and_exceptional_durations_are_handled_separately(embeddings):
+    text = "我通常写作40分钟，明天只安排20分钟。没默认时间就问我。"
+    quoted = text.split("。")[0]
+    facts = [
+        change(f"写作{length}分钟").model_copy(update={"evidence": quoted}) for length in [40, 20]
+    ]
+    facts.append(change("缺时间先询问用户").model_copy(update={"evidence": "没默认时间就问我"}))
+    store = Memory(":memory:", embeddings)
+    await store.apply("source", text, facts)
+    assert [r["value"] for r in store.active().values()] == ["写作40分钟"]
+    assert store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 1
+    store.close()
+
+
+@pytest.mark.parametrize(
+    ("text", "usual", "exception"),
+    [
+        ("每次热身5分钟，明天改为45分钟。", 5, 45),
+        ("每次练习四十五分钟，明天改成半小时。", 45, 30),
+        ("每次训练1.5小时，明天改成两小时。", 90, 120),
+        ("每次练习一小时，明天安排一个半小时。", 60, 90),
+    ],
+)
+def test_duration_match_uses_whole_values_and_units(text, usual, exception):
+    for minutes, temporary in [(usual, False), (exception, True)]:
+        fact = change(f"用户每次练习{minutes}分钟").model_copy(update={"evidence": text})
+        assert memory.temporary_instruction(text, fact) is temporary
+
+
+@pytest.mark.parametrize("usual,exception", [("45分钟", "5分钟"), ("一个半小时", "半小时")])
+async def test_short_quote_cannot_match_the_end_of_a_longer_duration(embeddings, usual, exception):
+    store = Memory(":memory:", embeddings)
+    text = f"我平时每天写作{usual}，明天只安排{exception}。"
+    await store.apply("mixed", text, [change(usual), change(exception)])
+    assert [r["value"] for r in store.active().values()] == [usual]
+    store.close()
 
 
 async def test_restated_preference_keeps_source_and_is_forgotten(embeddings):
