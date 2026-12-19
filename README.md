@@ -2,7 +2,7 @@
 
 [项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
 
-[评测报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md) · [可复核的实测数据](docs/results/summary.json)
+[Qwen 验收与模型比较](docs/QWEN_EVALUATION.md) · [本轮逐项指标](docs/results/qwen/summary.json) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
 
 基于 Python LangGraph 的命令行助理。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
 

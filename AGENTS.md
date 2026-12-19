@@ -7,8 +7,9 @@ digital-assistant/
 |-- docs/
 |   |-- PLAN.md, DESIGN.md        完整计划与技术设计
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
-|   |-- EVALUATION.md, RESUME.md  实测报告与简历材料
-|   |-- results/                  首轮及同集复验的逐项指标与清单
+|   |-- EVALUATION.md, RESUME.md  历史实测报告与简历材料
+|   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
+|   |-- results/                  历史逐项指标与清单，qwen/ 单列新组合的七份脱敏表与清单
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- assistant/
@@ -36,6 +37,7 @@ digital-assistant/
 |   |-- test_cli.py               接口自检、故障脱敏和终端恢复
 |   |-- test_embeddings.py        接口协议、批量顺序、配置与索引隔离
 |   |-- test_eval.py              评分器、数据隔离和标签检查
+|   |-- test_evidence.py          离线复核发布表、逐题排名与跨轮模型比较
 |   |-- test_report.py            配对、用量、判分复核与新旧清单兼容
 |   |-- test_rank_audit.py        排名变化、同会话多片段及只读缓存复算
 |   |-- test_graph.py             图状态恢复和真实 MCP 联调
