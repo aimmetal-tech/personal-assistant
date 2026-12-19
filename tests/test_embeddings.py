@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -6,7 +7,7 @@ import httpx
 import numpy as np
 import pytest
 
-from assistant.embeddings import embedding_client
+from assistant.embeddings import Embeddings, embedding_client
 from assistant.memory import Fact, Memory
 from evals.longmemeval import cached_vectors
 
@@ -35,6 +36,22 @@ async def test_ollama_default(monkeypatch):
     async with embedding_client(transport=httpx.MockTransport(local)) as client:
         assert client.identity == "qwen3-embedding:0.6b"
         np.testing.assert_allclose(await client.embed(["测试"]), [[0.6, 0.8]])
+
+
+async def test_legacy_cache_keeps_ollama_dimensions_on_upgrade():
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"embeddings": [[1, 0, 0]]}))
+    with closing(sqlite3.connect(":memory:")) as cache:
+        cache.execute("CREATE TABLE cache(id BLOB PRIMARY KEY,vector BLOB)")
+        key = hashlib.sha256("qwen3-embedding:0.6b\n甲".encode()).digest()
+        cache.execute(
+            "INSERT INTO cache VALUES (?, ?)", (key, np.array([1, 0], np.float32).tobytes())
+        )
+        async with httpx.AsyncClient(transport=transport) as http:
+            client = Embeddings(http)
+            assert (await cached_vectors(client, cache, ["甲"])).shape == (1, 2)
+            with pytest.raises(ValueError, match="维度"):
+                await cached_vectors(client, cache, ["乙"])
+            assert cache.execute("SELECT count(*) FROM cache").fetchone()[0] == 1
 
 
 async def test_remote_orders_each_batch_and_normalizes(remote):

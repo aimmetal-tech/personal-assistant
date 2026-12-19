@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from assistant.embeddings import embedding_client
+from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.retrieval import SIGNALS, candidates, entities, rank, terms
 
 SOURCE = Path(".local/data/longmemeval_s_cleaned.json")
@@ -53,17 +53,21 @@ async def cached_vectors(client, cache, texts):
     space = client.identity
     keys = [hashlib.sha256((space + "\n" + s).encode()).digest() for s in texts]
     cache.execute("CREATE TABLE IF NOT EXISTS dimensions(space TEXT PRIMARY KEY, size INTEGER)")
+    # Before remote support this cache contained only Ollama float32 vectors.
+    if not cache.execute("SELECT 1 FROM dimensions LIMIT 1").fetchone():
+        with cache:
+            cache.execute(
+                "INSERT OR IGNORE INTO dimensions SELECT ?, length(vector) / ? FROM cache LIMIT 1",
+                (OLLAMA_MODEL, np.dtype(np.float32).itemsize),
+            )
     stored = cache.execute("SELECT size FROM dimensions WHERE space=?", (space,)).fetchone()
-    size = stored[0] if stored else None
     rows = {}
     missing = {}
     for key, text in zip(keys, texts, strict=True):
         row = cache.execute("SELECT vector FROM cache WHERE id=?", (key,)).fetchone()
         if row:
             rows[key] = np.frombuffer(row[0], dtype=np.float32)
-            if size is None:
-                size = rows[key].size
-            if rows[key].size != size:
+            if not stored or rows[key].size != stored[0]:
                 raise ValueError("嵌入缓存维度不一致")
         else:
             missing[key] = text
@@ -71,12 +75,16 @@ async def cached_vectors(client, cache, texts):
     for start in range(0, len(unique), 8):
         batch = unique[start : start + 8]
         vectors = await client.embed([missing[k] for k in batch])
-        if size is None:
-            size = vectors.shape[1]
-        if vectors.shape[1] != size:
-            raise ValueError("新向量与嵌入缓存维度不一致")
         with cache:
-            cache.execute("INSERT OR IGNORE INTO dimensions VALUES(?,?)", (space, size))
+            if not stored:
+                cache.execute(
+                    "INSERT OR IGNORE INTO dimensions VALUES(?,?)", (space, vectors.shape[1])
+                )
+                stored = cache.execute(
+                    "SELECT size FROM dimensions WHERE space=?", (space,)
+                ).fetchone()
+            if vectors.shape[1] != stored[0]:
+                raise ValueError("新向量与嵌入缓存维度不一致")
             for key, vec in zip(batch, vectors, strict=True):
                 cache.execute("INSERT INTO cache VALUES(?,?)", (key, vec.tobytes()))
                 rows[key] = vec

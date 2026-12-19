@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 import httpx
 import numpy as np
 
+OLLAMA_MODEL = "qwen3-embedding:0.6b"
+
 
 @dataclass(frozen=True)
 class Embeddings:
     http: httpx.AsyncClient
-    model: str = "qwen3-embedding:0.6b"
+    model: str = OLLAMA_MODEL
     endpoint: str = "http://127.0.0.1:11434/api/embed"
     api_key: str = field(default="", repr=False)
 
