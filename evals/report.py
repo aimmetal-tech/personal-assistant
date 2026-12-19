@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 import statistics
 from collections import Counter
 from pathlib import Path
@@ -25,22 +26,17 @@ EMBED_METRICS = (
 # Frozen ordered sample and evidence sets. Used only during scoring.
 SAMPLE_SHA256 = "5aac18d7b74fe66242069998052a1cf9c86e11e626aa883df7e5921351b9b61b"
 SCORE_FIELDS = {"status", "stale", "covered", "pool_size", "hit", "injected"}
-MANIFEST_FIELDS = {
-    "suite",
+COMMON_FIELDS = {"model", "commit", "dirty", "lock_sha256"}
+PUBLIC_FIELDS = COMMON_FIELDS | {"source", "ids", "sha256", "seed", "embedding_id"}
+CONTEXT_FIELDS = COMMON_FIELDS | {"suite", "day"}
+TASK_FIELDS = CONTEXT_FIELDS | {
     "variants",
     "seed",
-    "model",
     "embedding",
     "embedding_id",
-    "day",
     "sha256",
     "tasks",
     "workers",
-    "commit",
-    "dirty",
-    "lock_sha256",
-    "source",
-    "ids",
 }
 
 
@@ -48,11 +44,11 @@ def records(folder):
     return [json.loads(s) for s in (folder / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
-def manifest(folder):
+def manifest(folder, fields):
     info = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     if info.get("dirty"):
         raise ValueError("运行时存在未提交的源码修改，不能用于正式汇总")
-    return {key: value for key, value in info.items() if key in MANIFEST_FIELDS}
+    return {key: value for key, value in info.items() if key in fields}
 
 
 def usage(calls):
@@ -229,8 +225,32 @@ def rescore(r, case, info):
     return measured
 
 
-def task_rows(folder, suite, variants, baseline=None):
-    info = manifest(folder)
+def check_revision(info, baseline):
+    # Standalone runs have no three-way baseline to supply missing provenance.
+    if any(
+        not isinstance(info.get(k), str) or not info[k].strip()
+        for k in ("model", "embedding", "embedding_id")
+    ):
+        raise ValueError("单独复验缺少模型或嵌入服务标识")
+    if type(info.get("workers")) is not int or info["workers"] < 1:
+        raise ValueError("复验工作进程数无效")
+    if (
+        info.get("dirty") is not False
+        or not isinstance(info.get("commit"), str)
+        or not re.fullmatch("[0-9a-f]{40}", info["commit"])
+        or (baseline and info["commit"] != baseline["commit"])
+    ):
+        raise ValueError("单独复验需要同一提交的干净源码")
+    if not isinstance(info.get("lock_sha256"), str) or not re.fullmatch(
+        "[0-9a-f]{64}", info["lock_sha256"]
+    ):
+        raise ValueError("单独复验缺少有效依赖锁摘要")
+
+
+def task_rows(folder, suite, variants, baseline=None, *, standalone=False):
+    info = manifest(folder, TASK_FIELDS)
+    if standalone:
+        check_revision(info, baseline)
     raw = records(folder)
     if baseline is not None:
         check_environment(info, baseline)
@@ -267,7 +287,7 @@ def sample_digest(raw):
 
 
 def public_rows(folder, baseline, audit_ranks=False):
-    info = manifest(folder)
+    info = manifest(folder, PUBLIC_FIELDS)
     check_environment({**info, "embedding": info["model"]}, baseline)
     raw = records(folder)
     if (
@@ -305,7 +325,7 @@ def public_rows(folder, baseline, audit_ranks=False):
 def context_rows(folder, baseline):
     info = None
     if (folder / "manifest.json").exists() or "lock_sha256" in baseline:
-        info = manifest(folder)
+        info = manifest(folder, CONTEXT_FIELDS)
         if info["suite"] != "context" or any(
             info[k] != baseline[k] for k in ("day", "model", "lock_sha256")
         ):
@@ -334,7 +354,7 @@ def context_rows(folder, baseline):
     return info, probes
 
 
-def export(paired, public, context, out, recheck=None, holdout=None, audit_ranks=False):
+def primary_results(paired, public, context, audit_ranks):
     baseline, rows = task_rows(paired, "paired", "ABC")
     public_meta, questions, rankings = public_rows(public, baseline, audit_ranks)
     context_meta, probes = context_rows(context, baseline)
@@ -360,10 +380,26 @@ def export(paired, public, context, out, recheck=None, holdout=None, audit_ranks
     tables = {"tasks": rows, "public": questions, "context": probes}
     if rankings:
         tables["rankings"] = rankings
+    return evidence, tables
+
+
+def export(paired, public, context, out, recheck=None, holdout=None, audit_ranks=False):
+    """Publish a complete comparison or a separate set of C-only regression runs."""
+    if any((paired, public, context, audit_ranks)):
+        if not all((paired, public, context)):
+            raise ValueError("三组对照及排名复算需要同时提供 --paired、--public 和 --context")
+        evidence, tables = primary_results(paired, public, context, audit_ranks)
+    elif recheck or holdout:
+        evidence, tables = {}, {}
+    else:
+        raise ValueError("单独复验至少提供 --recheck 或 --holdout")
+    baseline = evidence.get("paired")
     for name, path, suite in (("recheck", recheck, "paired"), ("holdout", holdout, "holdout")):
         if path is None:
             continue
-        info, cases = task_rows(path, suite, "C", baseline)
+        info, cases = task_rows(path, suite, "C", baseline, standalone=paired is None)
+        if baseline is None:
+            baseline = info
         tables[name] = cases
         evidence[name] = {
             "run": path.name,
@@ -379,14 +415,18 @@ def export(paired, public, context, out, recheck=None, holdout=None, audit_ranks
     (out / "summary.json").write_text(
         json.dumps(evidence, indent=2, ensure_ascii=False) + "\n", encoding="utf8"
     )
-    print(json.dumps(metrics, indent=2, ensure_ascii=False))
+    print(json.dumps(evidence.get("metrics", evidence), indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--recheck", type=Path)
-    parser.add_argument("--holdout", type=Path)
+    parser.add_argument("--recheck", type=Path, help="正式题 C 组复验目录，可单独汇总")
+    parser.add_argument("--holdout", type=Path, help="独立题 C 组目录，可单独汇总")
     parser.add_argument("--audit-ranks", action="store_true", help="从只读缓存复算公开题排名")
-    for key in ("paired", "public", "context", "out"):
-        parser.add_argument("--" + key, type=Path, required=True)
-    export(**vars(parser.parse_args()))
+    parser.add_argument("--out", type=Path, required=True, help="尚未创建的输出目录")
+    for key in ("paired", "public", "context"):
+        parser.add_argument("--" + key, type=Path)
+    try:
+        export(**vars(parser.parse_args()))
+    except (ValueError, FileExistsError) as exc:
+        parser.error(str(exc))

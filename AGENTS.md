@@ -9,8 +9,11 @@ digital-assistant/
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
 |   |-- EVALUATION.md, RESUME.md  历史实测报告与简历材料
 |   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
+|   |-- DEEPSEEK_EVALUATION.md    DeepSeek 1214 验收、费用和同版双模型复验
 |   |-- results/                  历史逐项指标与清单
-|   |   `-- qwen/                Qwen 六份脱敏 CSV 与一份 JSON 汇总清单
+|   |   |-- qwen/                 Qwen 六份脱敏 CSV 与一份 JSON 汇总清单
+|   |   |-- deepseek-1214/        DeepSeek 四份脱敏 CSV 与一份 JSON 汇总清单
+|   |   `-- revisions/            按源码提交和模型分别保存 C 组复验与独立题
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- assistant/
@@ -30,7 +33,7 @@ digital-assistant/
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
-|   |-- report.py                 核对冻结清单，按快照复算，导出分阶段和独立题指标
+|   |-- report.py                 核对冻结清单，按快照复算，导出三组对照或单独复验
 |   |-- rank_audit.py             只读向量缓存，离线核对公开题排名与分项得分
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
 |-- tests/
@@ -54,4 +57,5 @@ digital-assistant/
 - 使用环境变量提供模型配置，禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。
 - 评测命令见 README.md。每次运行在 .local/runs/ 下生成独立目录。正式任务和独立题不能用于调参，公开题的答案标注仅用于评分。
+- 用 `uv run --locked python -m evals.report` 导出到新目录。单独复验可用 `--recheck` 或 `--holdout`，两者同报时必须是同一版本。用 `uv run --locked python -m pytest -q tests/test_evidence.py` 离线核算已发布的脱敏表。
 - 每轮完成后通过测试、Lint、格式和 Codex 子智能体代码审核。检查状态、工作区及暂存差异，只提交本轮文件，采用 Conventional Commits。

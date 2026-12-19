@@ -2,7 +2,7 @@
 
 [项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
 
-[Qwen 验收与模型比较](docs/QWEN_EVALUATION.md) · [本轮逐项指标](docs/results/qwen/summary.json) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
+[DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
 
 基于 Python LangGraph 的命令行助理。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
 
@@ -107,5 +107,13 @@ uv run --locked python -m evals.report --paired ".local/runs/paired-三组编号
 新清单记录 Git 提交、源码修改状态及依赖锁摘要。汇总时核验嵌入服务标识、日期、种子、任务集合、公开样本顺序和证据集合摘要，拒绝标记为有未提交源码的运行。程序按本机快照和候选记录复算业务状态与来源命中，核对逐轮用量、工具轨迹及长对话预期日程。旧日志未记录的嵌入计量保留为空。聊天和嵌入用量分别列出，`embedding_input_known` 只合计已返回的输入 Token，`embedding_unknown` 记录缺失次数。
 
 同集 C 组复验与独立题分别写入 `recheck.csv` 和 `holdout.csv`。不含独立题的旧实验省略 `--holdout` 和对应路径。仅汇总首轮时再省略 `--recheck` 和对应路径。
+
+仅复验记忆写入逻辑时，可单独导出 C 组，保留此前三组对照的原目录。下列命令的两个输入可只提供其一。若同时提供，运行时的源码提交、依赖、模型、嵌入服务、日期和种子必须相同。公开题排名复算只适用于含三组对照的完整汇总。
+
+```powershell
+uv run --locked python -m evals.report --recheck ".local/runs/paired-复验编号" --holdout ".local/runs/holdout-独立题编号" --out .local/revision
+```
+
+无需凭据或运行日志即可执行 `uv run --locked python -m pytest -q tests/test_evidence.py`，从仓库的脱敏表复算各组通过数、用量、公开题名次和跨版本差异。完整复核业务快照则需要原始日志。
 
 若本机保留了清洗版公开数据和该次运行使用的 `.local/data/embeddings.sqlite`，可在汇总命令中追加 `--audit-ranks`。程序以只读方式复算 20 道题的三种排序，校验前五名的会话 ID 和顺序后输出 `rankings.csv`。任一缓存缺失或排序不一致就停止，不会调用模型补算。每题用向量排名标识会话，列出至少在一种排序里进入前五的会话。各列使用该策略在此会话中得分最高的片段。同一会话在不同策略下可能选中不同片段。

@@ -72,7 +72,7 @@
 
 # 交接后的增量验证
 
-两轮模型与嵌入的量化对照见 [Qwen 验收报告](QWEN_EVALUATION.md)。使用 `uv run --locked python -m pytest -q tests/test_evidence.py` 可直接从已发布的脱敏表核对记录与跨轮差异。
+历史组合与远程嵌入的量化对照见 [Qwen 验收报告](QWEN_EVALUATION.md)，最新同版对照见 [DeepSeek 1214 验收与双模型复验](DEEPSEEK_EVALUATION.md)。使用 `uv run --locked python -m pytest -q tests/test_evidence.py` 可直接从已发布的脱敏表核对记录与跨轮差异。
 
 - [x] 简单查询、改时长和明确单次改期跳过提取，保留来源校验、召回和工具调用。验证混合指令分流与重述来源遗忘。
 - [x] 在聊天服务和嵌入服务分别验证鉴权及响应。覆盖远程分批、乱序还原、错误响应、旧版 Ollama 配置和跨服务索引隔离。
@@ -87,6 +87,9 @@
 - [x] 核验独立的 DeepSeek 官方聊天密钥和模型别名。默认聊天变量完全移除时 `--deepseek --check` 仍能成功，开发集 C 组通过 6/6。
 - [x] 用独立开发样例验证临时任务中的“缺信息先询问”不应成为长期规则。覆盖混合指令、跨行长期规则、重述与随后的遗忘。
 - [x] 补齐一次性时长与常规时长的原文范围检查。两套聊天模型各跑 8 条独立开发语句，测试覆盖混合时长、单位换算和无关事实。
+- [x] 使用官方 DeepSeek Flash 和远程嵌入完成三组对照、独立题和长对话验收。逐条核对失败项，按缓存命中量估算费用。公开题复用相同嵌入运行。
+- [x] 在同一版本复验两套模型的记忆组。正式题均通过 60/60，独立题 DeepSeek 18/20、Qwen 19/20。分别保留中间修订与最终复验记录。
+- [x] 从原始快照重算首轮和复验数据，逐一核对发布表。离线测试覆盖复验清单、来源命中、分阶段用量和费用，历史报告保持原样。
 
 # 每轮提交前的检查
 
@@ -95,12 +98,15 @@
 | 目的 | 命令 |
 | --- | --- |
 | 服务自检 | `uv run --locked python -m assistant --check` |
+| 官方 DeepSeek 自检 | `uv run --locked python -m assistant --deepseek --check` |
 | 本地演示 | `uv run --locked python -m assistant` |
 | 试跑开发样例 | `uv run --locked python -m evals.run --suite dev` |
 | 三组中文对照与检索消融 | `uv run --locked python -m evals.run --suite paired` |
 | 公开基准子集 | `uv run --locked python -m evals.longmemeval --sample-size 20` |
 | 长对话对照 | `uv run --locked python -m evals.context_probe` |
 | 独立合成任务 | `uv run --locked python -m evals.run --suite holdout --variants C --workers 3` |
+| C 组正式题复验 | `uv run --locked python -m evals.run --suite paired --variants C --workers 5` |
+| 离线核算发布结果 | `uv run --locked python -m pytest -q tests/test_evidence.py` |
 
 每次评测保存独立运行目录和清单。正式样本的 ID 与种子固定，重复执行不能覆盖首次报告。提交前执行以下检查。
 

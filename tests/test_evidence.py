@@ -1,4 +1,4 @@
-"""Recount the published Qwen tables offline, without private logs or the exporter."""
+"""Recount the published tables offline, without private logs or the exporter."""
 
 import csv
 import json
@@ -13,8 +13,9 @@ from evals.run import FROZEN, load_cases
 
 RESULTS = Path(__file__).resolve().parents[1] / "docs" / "results"
 QWEN = RESULTS / "qwen"
-REPORT = json.loads((QWEN / "summary.json").read_text(encoding="utf8"))
-METRICS = REPORT["metrics"]
+DEEPSEEK = RESULTS / "deepseek-1214"
+REVISIONS = RESULTS / "revisions"
+PROVIDERS = {"qwen": QWEN, "deepseek": DEEPSEEK}
 MODES = ("vector", "bm25", "hybrid")
 EMBEDDING = (
     "embedding_calls",
@@ -34,19 +35,38 @@ def total(rows, key):
     return sum(int(row[key]) for row in rows)
 
 
-@pytest.mark.parametrize("name", ["tasks", "recheck", "holdout"])
-def test_task_tables_match_frozen_populations_and_stage_costs(name):
-    rows = table(name)
+def summary(root):
+    return json.loads((root / "summary.json").read_text(encoding="utf8"))
+
+
+REPORT = summary(QWEN)
+METRICS = REPORT["metrics"]
+
+
+@pytest.mark.parametrize(
+    "root,name",
+    [(QWEN, name) for name in ("tasks", "recheck", "holdout")]
+    + [(DEEPSEEK, name) for name in ("tasks", "holdout")]
+    + [(REVISIONS / "4092af5" / provider, "holdout") for provider in PROVIDERS]
+    + [
+        (REVISIONS / "5f4057f" / provider, name)
+        for provider in PROVIDERS
+        for name in ("recheck", "holdout")
+    ],
+)
+def test_task_tables_match_frozen_populations_and_stage_costs(root, name):
+    report = summary(root)
+    rows = table(name, root)
     suite = "holdout" if name == "holdout" else "paired"
     cases = {c["id"]: c for c in load_cases(suite)}
-    manifest = REPORT["paired"] if name == "tasks" else REPORT[name]["manifest"]
+    manifest = report["paired"] if name == "tasks" else report[name]["manifest"]
     variants = "ABC" if name == "tasks" else "C"
     assert manifest["sha256"] == FROZEN[suite][1] and manifest["variants"] == variants
     assert len(rows) == manifest["tasks"] == len(cases) * len(variants)
     for v in variants:
         group = [r for r in rows if r["variant"] == v]
         assert {r["case"] for r in group} == set(cases)
-        stats = METRICS[v] if name == "tasks" else REPORT[name]
+        stats = report["metrics"][v] if name == "tasks" else report[name]
         passed = [r for r in group if r["status"] == "ok"]
         pairs = Counter(r["case"].rsplit("-", 1)[0] for r in passed)
         assert stats["total"] == len(group) and stats["ok"] == len(passed)
@@ -76,6 +96,8 @@ def test_task_tables_match_frozen_populations_and_stage_costs(name):
         for r in group:
             case = cases[r["case"]]
             assert r["group"] == case["group"]
+            for key in ("stale", "covered", *MODES, "injected"):
+                assert r[key] in ("", "True", "False")
             assert bool(r["stale"]) == bool(case["expected"]["stale"])
             assert int(r["input"]) == sum(
                 int(r[k]) for k in ("extract_input", "decision_input", "summary_input")
@@ -85,16 +107,20 @@ def test_task_tables_match_frozen_populations_and_stage_costs(name):
             for key in ("covered", *MODES, "injected", "pool_size"):
                 assert bool(r[key]) == target
         if v == "C":
-            retrieval = METRICS["retrieval"] if name == "tasks" else stats["retrieval"]
+            retrieval = report["metrics"]["retrieval"] if name == "tasks" else stats["retrieval"]
             targets = [r for r in group if r["covered"]]
             assert len(targets) == retrieval["n"] == retrieval["injected_n"]
             assert retrieval["pool_gt5"] == sum(int(r["pool_size"]) > 5 for r in targets)
             for key in ("covered", *MODES, "injected"):
                 assert retrieval[key] == sum(r[key] == "True" for r in targets)
+            if name != "tasks":
+                assert stats["injected"] == retrieval["injected"]
 
 
-def test_cost_comparisons_use_the_same_tasks():
-    rows = table("tasks")
+@pytest.mark.parametrize("root", PROVIDERS.values())
+def test_cost_comparisons_use_the_same_tasks(root):
+    metrics = summary(root)["metrics"]
+    rows = table("tasks", root)
     index = {(r["case"], r["variant"]): r for r in rows}
     complete = {
         name
@@ -103,7 +129,7 @@ def test_cost_comparisons_use_the_same_tasks():
     }
     passed = {name for name in complete if all(index[name, v]["status"] == "ok" for v in "BC")}
     for key, selected in (("complete", complete), ("bc_success", passed)):
-        stats = METRICS[key]
+        stats = metrics[key]
         assert len(selected) == stats["n"]
         for v in "ABC":
             matching = [index[name, v] for name in selected]
@@ -114,6 +140,12 @@ def test_cost_comparisons_use_the_same_tasks():
 
 def test_public_rankings_recover_order_hits_and_macro_recall():
     questions, rankings = table("public"), table("rankings")
+    deepseek = summary(DEEPSEEK)
+    assert deepseek["runs"][1] == REPORT["runs"][1]
+    assert deepseek["public"] == REPORT["public"]
+    assert (DEEPSEEK / "public.csv").read_bytes() == (QWEN / "public.csv").read_bytes()
+    for key in ("public", "public_usage"):
+        assert deepseek["metrics"][key] == METRICS[key]
     identity = lambda r: (r["id"], r["kind"], r["total"])
     assert list(map(identity, questions)) == list(map(identity, table("public", RESULTS)))
     assert [q["id"] for q in questions] == REPORT["public"]["ids"]
@@ -169,18 +201,57 @@ def test_two_model_runs_compare_like_for_like():
         )
 
 
-def test_context_records_and_provenance():
-    runs = [REPORT[k] for k in ("paired", "public", "context")]
-    runs.extend(REPORT[k]["manifest"] for k in ("recheck", "holdout"))
+@pytest.mark.parametrize("root", PROVIDERS.values())
+def test_context_records_and_provenance(root):
+    report = summary(root)
+    runs = [report[k] for k in ("paired", "public", "context")]
+    runs.extend(report[k]["manifest"] for k in ("recheck", "holdout") if k in report)
     assert len({run["lock_sha256"] for run in runs}) == 1
     assert all(run["dirty"] is False and len(run["commit"]) == 40 for run in runs)
     assert len({run["embedding_id"] for run in runs if "embedding_id" in run}) == 1
-    rows = table("context")
+    rows = table("context", root)
     assert len(rows) == 9
-    for mode, stats in METRICS["context"].items():
+    for mode, stats in report["metrics"]["context"].items():
         group = [r for r in rows if r["mode"] == mode]
         assert len({r["task"] for r in group}) == 3
         assert stats["ok"] == sum(r["ok"] == "True" for r in group)
         assert stats["seconds"] == pytest.approx(sum(float(r["seconds"]) for r in group))
         for key in ("calls", "input", "output", "summary_input", "summary_calls"):
             assert stats[key] == total(group, key)
+
+
+@pytest.mark.parametrize("revision", ["4092af5", "5f4057f"])
+def test_revision_runs_use_matching_settings(revision):
+    runs = set()
+    manifests = []
+    for provider, root in PROVIDERS.items():
+        original = summary(root)["paired"]
+        records = summary(REVISIONS / revision / provider)
+        assert set(records) == ({"holdout"} if revision == "4092af5" else {"holdout", "recheck"})
+        for name, record in records.items():
+            info = record["manifest"]
+            assert record["run"] not in runs
+            runs.add(record["run"])
+            assert info["dirty"] is False and info["commit"].startswith(revision)
+            assert info["workers"] == (5 if name == "recheck" else 3)
+            assert info["model"] == original["model"]
+            for key in ("embedding_id", "lock_sha256", "day", "seed"):
+                assert info[key] == original[key]
+            manifests.append(info)
+    for key in ("commit", "embedding_id", "lock_sha256", "day", "seed"):
+        assert len({m[key] for m in manifests}) == 1
+
+
+def test_deepseek_published_chat_usage_and_off_peak_estimate():
+    primary = [r for name in ("tasks", "context", "holdout") for r in table(name, DEEPSEEK)]
+    revisions = table("holdout", REVISIONS / "4092af5" / "deepseek")
+    for name in ("holdout", "recheck"):
+        revisions.extend(table(name, REVISIONS / "5f4057f" / "deepseek"))
+    for rows, counts, cost in (
+        (primary, (1074, 1571129, 1059707, 94977), 0.91252414),
+        (revisions, (749, 879498, 488047, 85480), 0.74313194),
+    ):
+        assert all(0 <= int(r["cached"]) <= int(r["input"]) for r in rows)
+        assert tuple(total(rows, k) for k in ("calls", "input", "cached", "output")) == counts
+        _, tokens, cached, output = counts
+        assert (tokens - cached + 0.02 * cached + 4 * output) / 1e6 == pytest.approx(cost)

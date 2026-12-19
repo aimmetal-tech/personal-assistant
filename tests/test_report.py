@@ -46,6 +46,99 @@ def write_run(path, metadata, rows):
     (path / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
 
+def test_standalone_regressions_validate_runs_before_writing(tmp_path, monkeypatch, capsys):
+    case = {
+        "id": "sample-0",
+        "group": "sample",
+        "requests": ["test"],
+        "expected": {"start": None, "stale": None, "source": None},
+        "note": None,
+    }
+    monkeypatch.setattr(report, "load_cases", lambda _: [case])
+    call = {"stage": "decision", "input": 25, "output": 9, "cache_read": 0}
+    row = {
+        "case": case["id"],
+        "group": case["group"],
+        "variant": "C",
+        "tools": [],
+        "build_calls": 0,
+        "seconds": 1,
+        "usage": [call],
+        "trace": [{"calls": [call], "tools": []}],
+        "embeddings": [],
+        "states": [{"events": [], "todos": [], "notes": []}],
+        "reply": "请问几点开始？",
+        "status": "ok",
+    }
+    paired, independent, out = (tmp_path / k for k in ("paired", "holdout", "results"))
+    for path in (paired, independent):
+        info = {
+            "suite": path.name,
+            "variants": "C",
+            "day": report.DAY,
+            "seed": report.SEED,
+            "sha256": report.FROZEN[path.name][1],
+            "model": "m",
+            "embedding": "e",
+            "embedding_id": "e",
+            "workers": 1,
+            "tasks": 1,
+            "dirty": False,
+            "commit": "a" * 40,
+            "lock_sha256": "b" * 64,
+            "private": "仅本地",
+            "source": "仅本地",
+            "ids": ["仅本地"],
+        }
+        write_run(path, info, [row])
+    for override, reason in (
+        ({"model": "other"}, "模型"),
+        ({"embedding_id": "other"}, "嵌入"),
+        ({"commit": "c" * 40}, "同一提交"),
+        ({"lock_sha256": "other"}, "依赖锁"),
+        ({"dirty": True}, "未提交"),
+    ):
+        write_run(independent, info | override, [row])
+        with pytest.raises(ValueError, match=reason):
+            report.export(None, None, None, out, paired, independent)
+        assert not out.exists()
+    for key in ("model", "embedding", "embedding_id", "workers", "commit", "dirty", "lock_sha256"):
+        write_run(independent, {k: v for k, v in info.items() if k != key}, [row])
+        with pytest.raises(ValueError):
+            report.export(None, None, None, out, holdout=independent)
+        assert not out.exists()
+    for extra in ({"model": " "}, {"commit": "x"}, {"lock_sha256": "x"}, {"workers": False}):
+        write_run(independent, info | extra, [row])
+        with pytest.raises(ValueError):
+            report.export(None, None, None, out, holdout=independent)
+        assert not out.exists()
+    write_run(independent, info, [row])
+    report.export(None, None, None, out, paired, independent)
+    assert {p.name for p in out.iterdir()} == {"summary.json", "recheck.csv", "holdout.csv"}
+    result = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert set(result) == {"recheck", "holdout"}
+    assert result["recheck"]["input"] == 25 and result["holdout"]["ok"] == 1
+    assert not {"private", "source", "ids"}.intersection(result["holdout"]["manifest"])
+    assert "仅本地" not in capsys.readouterr().out
+    assert "请问" not in (out / "holdout.csv").read_text(encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        report.export(None, None, None, out, holdout=independent)
+    solo = tmp_path / "solo"
+    report.export(None, None, None, solo, holdout=independent)
+    assert {p.name for p in solo.iterdir()} == {"summary.json", "holdout.csv"}
+
+
+def test_export_rejects_incomplete_comparisons(tmp_path):
+    out = tmp_path / "results"
+    with pytest.raises(ValueError, match="至少"):
+        report.export(None, None, None, out)
+    with pytest.raises(ValueError, match="同时"):
+        report.export(tmp_path, None, None, out, holdout=tmp_path)
+    with pytest.raises(ValueError, match="同时"):
+        report.export(None, None, None, out, recheck=tmp_path, audit_ranks=True)
+    assert not out.exists()
+
+
 def test_usage_preserves_unknown_embedding_costs_and_stage_boundaries():
     calls = [
         {"stage": stage, "input": amount, "output": 1, "cache_read": 1}
