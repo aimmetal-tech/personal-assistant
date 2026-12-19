@@ -2,7 +2,7 @@
 
 [项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
 
-[DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
+[三模型盲评](docs/JUDGE_EVALUATION.md) · [DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
 
 基于 Python LangGraph 的命令行助理。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
 
@@ -120,6 +120,8 @@ uv run --locked python -m evals.report --recheck ".local/runs/paired-复验编�
 
 ### LLM-as-a-Judge 三模型盲评
 
+[盲评报告](docs/JUDGE_EVALUATION.md)提供两套助理的逐组对照和裁判分歧。178 条合成记录收齐 534 张有效票，其中 5 张经重试恢复。语义评审通过 164 条、失败 8 条，另有 6 条隐私分歧待复核。用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 可离线核算[脱敏逐票表](docs/results/judge/dual-178/votes.csv)，无需密钥和原始运行目录。
+
 裁判使用独立的 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY`，不读取助理的聊天或嵌入密钥。地址使用 HTTPS，可填服务根地址、以 `/v1` 结尾的地址或完整的 `/chat/completions` 端点。三个裁判固定为 `gpt-5.4-mini`、`claude-haiku-5-5`、`gemini-3.8-flash`，需支持 OpenAI 兼容的 JSON Schema 输出。
 
 自检、校准和正式评审会产生实际调用。不包含助理个人资料库。发送给裁判的是合成请求、判定所需的目标、逐步业务快照、精简的工具记录和最终回复。被评模型、策略、规则分数和其他裁判意见均不进入请求。多轮任务只保留了最终回复，不能逐轮评判回复措辞。
@@ -136,6 +138,6 @@ uv run --locked python -m evals.judge report --run ".local/runs/judge-运行编�
 
 每位裁判默认最多并发 3 个请求。超时、连接错误、限流、临时服务故障和无效格式会退避重试，**每张票累计最多 3 次请求**。两次重试分别等待 1 秒、2 秒，另加最多 0.5 秒随机延迟。限流与服务端指定的 `Retry-After` 会暂停同一裁判的新请求，取较长等待时间。明确拒答或过滤记作缺票，不重试。鉴权、余额、权限或模型配置错误会停止该模型后续请求。
 
-批次先在 `.local/runs/judge-*` 记录每次尝试，再发送请求并更新回执。进程中断时保守地计为一次，用量未知。修正配置后再次执行相同命令即可续跑，同一批次直接复用已确认的票，保留已用尝试次数和限流截止时间。切换服务地址会生成新批次。`check` 使用独立样例，每次都会调用服务。退出码 1 也可能表示有未取得的票，可按命令打印的目录离线导出已有结果。
+批次先在 `.local/runs/judge-*` 记录每次尝试，再发送请求并更新回执。进程中断时保守地计为一次，用量未知。修正配置后再次执行相同命令即可续跑，同一批次直接复用已确认的票，保留已用尝试次数和限流截止时间。切换服务地址会生成新批次。`check` 每次使用第一条校准样例实测三位裁判，不复用批次缓存。退出码 1 也可能表示有未取得的票，可按命令打印的目录离线导出已有结果。
 
 严格评分不变。新增语义评分先检查实际写入，再对主题、回复真实性、追问和遗忘合规逐项表决。三票齐全且明确时取多数。缺票、弃权或遗忘合规意见不一致时列为待复核。硬性失败始终判失败。语义通过率的下限为明确通过数除以全部样本数，上限再计入待复核数。导出的 `tasks.csv`、`votes.csv` 和 `summary.json` 只含脱敏结果，裁判自由文本留在本机。

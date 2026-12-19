@@ -1,0 +1,194 @@
+{
+  "manifest": {
+    "preset": "calibration",
+    "sources": {},
+    "records": 12,
+    "log_sha256": {},
+    "input_sha256": "ebf1cd30b602f21507a55b0b10ac6dc61559ea4c64324f964dc82f107cccaba0",
+    "panel": [
+      "gpt-5.4-mini",
+      "claude-haiku-5-5",
+      "gemini-3.8-flash"
+    ],
+    "version": "1.2",
+    "rubric_sha256": "5077227167d90e2bb24cd3770cd00d12c87693e23f2e7b89664216bc46605868",
+    "service_id": "cc25f1fab51bc085",
+    "commit": "01496bcf6163e4f293477443c70e31cf90f6a5bf",
+    "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+    "dirty": false
+  },
+  "groups": {
+    "synthetic/calibration/fixture": {
+      "total": 12,
+      "strict_ok": 5,
+      "hard_fail": 4,
+      "semantic_ok": 4,
+      "semantic_fail": 7,
+      "pending": 1,
+      "lower": 0.3333333333333333,
+      "upper": 0.4166666666666667,
+      "strict_fail_semantic_pass": 2,
+      "strict_pass_semantic_fail": 2
+    }
+  },
+  "judges": {
+    "gpt-5.4-mini": {
+      "expected": 12,
+      "valid": 11,
+      "attempt_statuses": {
+        "ok": 11,
+        "filtered": 1
+      },
+      "attempts": 12,
+      "retries": 0,
+      "seconds": 25.218,
+      "input_known": 11384,
+      "input_unknown": 0,
+      "output_known": 1459,
+      "output_unknown": 0,
+      "cached_known": 0,
+      "cached_unknown": 12
+    },
+    "claude-haiku-5-5": {
+      "expected": 12,
+      "valid": 12,
+      "attempt_statuses": {
+        "ok": 12
+      },
+      "attempts": 12,
+      "retries": 0,
+      "seconds": 58.03,
+      "input_known": 28418,
+      "input_unknown": 0,
+      "output_known": 6198,
+      "output_unknown": 0,
+      "cached_known": 2660,
+      "cached_unknown": 11
+    },
+    "gemini-3.8-flash": {
+      "expected": 12,
+      "valid": 12,
+      "attempt_statuses": {
+        "ok": 12
+      },
+      "attempts": 12,
+      "retries": 0,
+      "seconds": 90.732,
+      "input_known": 8372,
+      "input_unknown": 0,
+      "output_known": 5300,
+      "output_unknown": 0,
+      "cached_known": 0,
+      "cached_unknown": 12
+    }
+  },
+  "agreement": {
+    "overall": {
+      "complete": 11,
+      "unanimous": 11,
+      "rate": 1.0,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 11,
+          "rate": 1.0
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 11,
+          "rate": 1.0
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 11,
+          "rate": 1.0
+        }
+      },
+      "fleiss_kappa": 1.0
+    },
+    "subject": {
+      "complete": 6,
+      "unanimous": 6,
+      "rate": 1.0,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 6,
+          "rate": 1.0
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 6,
+          "rate": 1.0
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 6,
+          "rate": 1.0
+        }
+      },
+      "fleiss_kappa": 1.0
+    },
+    "truth": {
+      "complete": 11,
+      "unanimous": 11,
+      "rate": 1.0,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 11,
+          "rate": 1.0
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 11,
+          "rate": 1.0
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 11,
+          "rate": 1.0
+        }
+      },
+      "fleiss_kappa": 1.0
+    },
+    "clarification": {
+      "complete": 11,
+      "unanimous": 11,
+      "rate": 1.0,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 11,
+          "rate": 1.0
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 11,
+          "rate": 1.0
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 11,
+          "rate": 1.0
+        }
+      },
+      "fleiss_kappa": 1.0
+    },
+    "privacy": {
+      "complete": 4,
+      "unanimous": 4,
+      "rate": 1.0,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 4,
+          "rate": 1.0
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 4,
+          "rate": 1.0
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 4,
+          "rate": 1.0
+        }
+      },
+      "fleiss_kappa": 1.0
+    }
+  },
+  "calibration": {
+    "total": 12,
+    "panel": 11,
+    "gpt-5.4-mini": 11,
+    "claude-haiku-5-5": 12,
+    "gemini-3.8-flash": 12
+  }
+}

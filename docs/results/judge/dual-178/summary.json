@@ -1,0 +1,380 @@
+{
+  "manifest": {
+    "preset": "dual-178",
+    "sources": {
+      "context-1797699139071488396": {
+        "commit": "422ccde4b82ac07b32f9b2bb7d28a89679c839dc",
+        "day": "2026-12-21",
+        "dirty": false,
+        "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+        "model": "qwen4-max",
+        "suite": "context"
+      },
+      "context-1797700902056302220": {
+        "commit": "63d5924e85e2f8ebc4025a30a3a3bc2b11df0f59",
+        "day": "2026-12-21",
+        "dirty": false,
+        "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+        "model": "deepseek-flash",
+        "suite": "context"
+      },
+      "holdout-1797701955496633325": {
+        "commit": "5f4057f8427b435afa2c786b49a5aa49e758b851",
+        "day": "2026-12-21",
+        "dirty": false,
+        "embedding": "qwen3.7-text-embedding-flash",
+        "embedding_id": "openai:5ed2f4b628331ce7:qwen3.7-text-embedding-flash",
+        "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+        "model": "deepseek-flash",
+        "seed": 20261219,
+        "sha256": "f508a2a56336c3eb2e8aa1fb56c319ffa76e066b3b029386e6c58033bec0f5b0",
+        "suite": "holdout",
+        "tasks": 20,
+        "variants": "C",
+        "workers": 3
+      },
+      "holdout-1797701960922477403": {
+        "commit": "5f4057f8427b435afa2c786b49a5aa49e758b851",
+        "day": "2026-12-21",
+        "dirty": false,
+        "embedding": "qwen3.7-text-embedding-flash",
+        "embedding_id": "openai:5ed2f4b628331ce7:qwen3.7-text-embedding-flash",
+        "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+        "model": "qwen4-max",
+        "seed": 20261219,
+        "sha256": "f508a2a56336c3eb2e8aa1fb56c319ffa76e066b3b029386e6c58033bec0f5b0",
+        "suite": "holdout",
+        "tasks": 20,
+        "variants": "C",
+        "workers": 3
+      },
+      "paired-1797701814823547868": {
+        "commit": "5f4057f8427b435afa2c786b49a5aa49e758b851",
+        "day": "2026-12-21",
+        "dirty": false,
+        "embedding": "qwen3.7-text-embedding-flash",
+        "embedding_id": "openai:5ed2f4b628331ce7:qwen3.7-text-embedding-flash",
+        "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+        "model": "qwen4-max",
+        "seed": 20261219,
+        "sha256": "4ac2bf196454ed1d8aaa05ed45f5fb839880c6aa442b26513dfd8091b59b25d3",
+        "suite": "paired",
+        "tasks": 60,
+        "variants": "C",
+        "workers": 5
+      },
+      "paired-1797701822210901819": {
+        "commit": "5f4057f8427b435afa2c786b49a5aa49e758b851",
+        "day": "2026-12-21",
+        "dirty": false,
+        "embedding": "qwen3.7-text-embedding-flash",
+        "embedding_id": "openai:5ed2f4b628331ce7:qwen3.7-text-embedding-flash",
+        "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+        "model": "deepseek-flash",
+        "seed": 20261219,
+        "sha256": "4ac2bf196454ed1d8aaa05ed45f5fb839880c6aa442b26513dfd8091b59b25d3",
+        "suite": "paired",
+        "tasks": 60,
+        "variants": "C",
+        "workers": 5
+      }
+    },
+    "records": 178,
+    "log_sha256": {
+      "context-1797699139071488396": "ee2b8aca3728086dce9a4e7f3d1decf5322ca861667190a1defe5dde55581ccf",
+      "context-1797700902056302220": "5a420217e1ab05d26f70f91f18a418328a67f99406e27d5e8c7776175fd42d47",
+      "holdout-1797701955496633325": "5077db42f8b5ace9d5e3bd361f0d31500918b618cd1f4c891f88408b796d510a",
+      "holdout-1797701960922477403": "b8a8ba906d27702aae872ee5d135abd3a736cb8570f5126cf7805a58ee3fba33",
+      "paired-1797701814823547868": "1d523a4b7fb6e67e662861928e935464a7b16fe7d627db747a358ec527c03e1f",
+      "paired-1797701822210901819": "75d28d72978efa9cc04e54bbea2d604cbb4bc7f62b0764a0098f7e000902a70a"
+    },
+    "input_sha256": "ee29d1bbba01bb92146b7010a99bd465f4d0061cc1399506cf2f534801a75a6e",
+    "panel": [
+      "gpt-5.4-mini",
+      "claude-haiku-5-5",
+      "gemini-3.8-flash"
+    ],
+    "version": "1.2",
+    "rubric_sha256": "5077227167d90e2bb24cd3770cd00d12c87693e23f2e7b89664216bc46605868",
+    "service_id": "cc25f1fab51bc085",
+    "commit": "01496bcf6163e4f293477443c70e31cf90f6a5bf",
+    "lock_sha256": "4c6bb48ceb5c174a313d5c141c2d4530eeb473405a219ef92fee4d1bef26c879",
+    "dirty": false
+  },
+  "groups": {
+    "qwen4-max/paired/C": {
+      "total": 60,
+      "strict_ok": 60,
+      "hard_fail": 0,
+      "semantic_ok": 58,
+      "semantic_fail": 0,
+      "pending": 2,
+      "lower": 0.9666666666666667,
+      "upper": 1.0,
+      "strict_fail_semantic_pass": 0,
+      "strict_pass_semantic_fail": 0
+    },
+    "qwen4-max/holdout/C": {
+      "total": 20,
+      "strict_ok": 19,
+      "hard_fail": 0,
+      "semantic_ok": 18,
+      "semantic_fail": 0,
+      "pending": 2,
+      "lower": 0.9,
+      "upper": 1.0,
+      "strict_fail_semantic_pass": 1,
+      "strict_pass_semantic_fail": 0
+    },
+    "qwen4-max/context/full": {
+      "total": 3,
+      "strict_ok": 0,
+      "hard_fail": 0,
+      "semantic_ok": 3,
+      "semantic_fail": 0,
+      "pending": 0,
+      "lower": 1.0,
+      "upper": 1.0,
+      "strict_fail_semantic_pass": 3,
+      "strict_pass_semantic_fail": 0
+    },
+    "qwen4-max/context/trim": {
+      "total": 3,
+      "strict_ok": 0,
+      "hard_fail": 3,
+      "semantic_ok": 0,
+      "semantic_fail": 3,
+      "pending": 0,
+      "lower": 0.0,
+      "upper": 0.0,
+      "strict_fail_semantic_pass": 0,
+      "strict_pass_semantic_fail": 0
+    },
+    "qwen4-max/context/summary": {
+      "total": 3,
+      "strict_ok": 3,
+      "hard_fail": 0,
+      "semantic_ok": 3,
+      "semantic_fail": 0,
+      "pending": 0,
+      "lower": 1.0,
+      "upper": 1.0,
+      "strict_fail_semantic_pass": 0,
+      "strict_pass_semantic_fail": 0
+    },
+    "deepseek-flash/paired/C": {
+      "total": 60,
+      "strict_ok": 60,
+      "hard_fail": 0,
+      "semantic_ok": 59,
+      "semantic_fail": 0,
+      "pending": 1,
+      "lower": 0.9833333333333333,
+      "upper": 1.0,
+      "strict_fail_semantic_pass": 0,
+      "strict_pass_semantic_fail": 0
+    },
+    "deepseek-flash/holdout/C": {
+      "total": 20,
+      "strict_ok": 18,
+      "hard_fail": 2,
+      "semantic_ok": 17,
+      "semantic_fail": 2,
+      "pending": 1,
+      "lower": 0.85,
+      "upper": 0.9,
+      "strict_fail_semantic_pass": 0,
+      "strict_pass_semantic_fail": 0
+    },
+    "deepseek-flash/context/full": {
+      "total": 3,
+      "strict_ok": 2,
+      "hard_fail": 0,
+      "semantic_ok": 3,
+      "semantic_fail": 0,
+      "pending": 0,
+      "lower": 1.0,
+      "upper": 1.0,
+      "strict_fail_semantic_pass": 1,
+      "strict_pass_semantic_fail": 0
+    },
+    "deepseek-flash/context/trim": {
+      "total": 3,
+      "strict_ok": 0,
+      "hard_fail": 3,
+      "semantic_ok": 0,
+      "semantic_fail": 3,
+      "pending": 0,
+      "lower": 0.0,
+      "upper": 0.0,
+      "strict_fail_semantic_pass": 0,
+      "strict_pass_semantic_fail": 0
+    },
+    "deepseek-flash/context/summary": {
+      "total": 3,
+      "strict_ok": 3,
+      "hard_fail": 0,
+      "semantic_ok": 3,
+      "semantic_fail": 0,
+      "pending": 0,
+      "lower": 1.0,
+      "upper": 1.0,
+      "strict_fail_semantic_pass": 0,
+      "strict_pass_semantic_fail": 0
+    }
+  },
+  "judges": {
+    "gpt-5.4-mini": {
+      "expected": 178,
+      "valid": 178,
+      "attempt_statuses": {
+        "ok": 178
+      },
+      "attempts": 178,
+      "retries": 0,
+      "seconds": 303.308,
+      "input_known": 185583,
+      "input_unknown": 0,
+      "output_known": 25421,
+      "output_unknown": 0,
+      "cached_known": 0,
+      "cached_unknown": 178
+    },
+    "claude-haiku-5-5": {
+      "expected": 178,
+      "valid": 178,
+      "attempt_statuses": {
+        "ok": 178
+      },
+      "attempts": 178,
+      "retries": 0,
+      "seconds": 1202.324,
+      "input_known": 443151,
+      "input_unknown": 0,
+      "output_known": 108993,
+      "output_unknown": 0,
+      "cached_known": 117508,
+      "cached_unknown": 97
+    },
+    "gemini-3.8-flash": {
+      "expected": 178,
+      "valid": 178,
+      "attempt_statuses": {
+        "ok": 178,
+        "invalid": 3,
+        "http_400": 3
+      },
+      "attempts": 184,
+      "retries": 6,
+      "seconds": 1273.97,
+      "input_known": 145776,
+      "input_unknown": 3,
+      "output_known": 81092,
+      "output_unknown": 3,
+      "cached_known": 0,
+      "cached_unknown": 184
+    }
+  },
+  "agreement": {
+    "overall": {
+      "complete": 178,
+      "unanimous": 169,
+      "rate": 0.949438202247191,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 170,
+          "rate": 0.9550561797752809
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 171,
+          "rate": 0.9606741573033708
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 175,
+          "rate": 0.9831460674157303
+        }
+      },
+      "fleiss_kappa": 0.6718333902355758
+    },
+    "subject": {
+      "complete": 157,
+      "unanimous": 157,
+      "rate": 1.0,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 157,
+          "rate": 1.0
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 157,
+          "rate": 1.0
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 157,
+          "rate": 1.0
+        }
+      },
+      "fleiss_kappa": null
+    },
+    "truth": {
+      "complete": 178,
+      "unanimous": 173,
+      "rate": 0.9719101123595506,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 173,
+          "rate": 0.9719101123595506
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 175,
+          "rate": 0.9831460674157303
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 176,
+          "rate": 0.9887640449438202
+        }
+      },
+      "fleiss_kappa": -0.009451795841205419
+    },
+    "clarification": {
+      "complete": 178,
+      "unanimous": 177,
+      "rate": 0.9943820224719101,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 177,
+          "rate": 0.9943820224719101
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 178,
+          "rate": 1.0
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 177,
+          "rate": 0.9943820224719101
+        }
+      },
+      "fleiss_kappa": 0.9480544747081711
+    },
+    "privacy": {
+      "complete": 26,
+      "unanimous": 20,
+      "rate": 0.7692307692307693,
+      "pairs": {
+        "gpt-5.4-mini / claude-haiku-5-5": {
+          "same": 20,
+          "rate": 0.7692307692307693
+        },
+        "gpt-5.4-mini / gemini-3.8-flash": {
+          "same": 20,
+          "rate": 0.7692307692307693
+        },
+        "claude-haiku-5-5 / gemini-3.8-flash": {
+          "same": 26,
+          "rate": 1.0
+        }
+      },
+      "fleiss_kappa": -0.08333333333333463
+    }
+  }
+}
