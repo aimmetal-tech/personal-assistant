@@ -1,9 +1,12 @@
+from contextlib import closing
+
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.graph import Assistant
+from assistant.mcp_server import connect
 from assistant.memory import Fact, Memory
 from assistant.tools import local_tools
 
@@ -77,6 +80,49 @@ async def test_trace_keeps_successful_write_before_model_error(tmp_path, embeddi
         assert app.trace["elapsed"] >= app.trace["tools"][0]["elapsed"]
         assert not app.trace["embeddings"]
         store.close()
+
+
+async def test_resume_after_failed_todo_keeps_the_original_event(tmp_path, embeddings):
+    class ResumeModel(ScriptedModel):
+        async def ainvoke(self, messages):
+            if messages[-1].type == "human":
+                assert '"calendar":{"id":1' in messages[0].text
+                assert any(m.type == "tool" and m.status == "error" for m in messages)
+            return await super().ainvoke(messages)
+
+    database = tmp_path / "tools.sqlite"
+    checkpoint = str(tmp_path / "state.sqlite")
+    create = (
+        "calendar_create",
+        {"title": "小组讨论", "day": "2026-12-23", "start": "15:20", "minutes": 60},
+    )
+    invalid = ("todo_create", {"title": "复盘", "event_id": 999})
+    valid = ("todo_create", {"title": "复盘", "event_id": 1})
+    with closing(Memory(":memory:", embeddings)) as memory:
+        async with (
+            local_tools(database) as tools,
+            AsyncSqliteSaver.from_conn_string(checkpoint) as cp,
+        ):
+            model = ScriptedModel([create, invalid, "日程已建，待办失败"])
+            app = Assistant(model, memory, tools, cp, variant="A")
+            await app.turn("安排讨论并建复盘待办", "main", "2026-12-22")
+            assert [t["ok"] for t in app.trace["tools"]] == [True, False]
+        with closing(connect(database)) as db:
+            assert db.execute("SELECT COUNT(*) FROM todos").fetchone()[0] == 0
+            assert db.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == 1
+        async with (
+            local_tools(database) as tools,
+            AsyncSqliteSaver.from_conn_string(checkpoint) as cp,
+        ):
+            model = ResumeModel([valid, "已补待办"])
+            app = Assistant(model, memory, tools, cp, variant="A")
+            await app.turn("只补未完成的待办", "main", "2026-12-22")
+            assert [t["name"] for t in app.trace["tools"]] == ["todo_create"]
+            assert app.trace["tools"][0]["ok"]
+    with closing(connect(database)) as db:
+        assert [r["id"] for r in db.execute("SELECT * FROM events")] == [1]
+        assert [r["event_id"] for r in db.execute("SELECT * FROM todos")] == [1]
+        assert db.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == 2
 
 
 async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, embeddings):

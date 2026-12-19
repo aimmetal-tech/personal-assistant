@@ -17,6 +17,7 @@ from anthropic import APIError
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from assistant import AssistantError
 from assistant.embeddings import embedding_client
 from assistant.graph import Assistant
 from assistant.mcp_server import connect
@@ -174,7 +175,7 @@ async def replay(case, variant, model, client, tools, db):
         result.update(score(case, variant, states, reply, steps, trace), reply=reply)
     except (ValueError, httpx.HTTPError, APIError) as error:
         # Network exception bodies can echo request credentials or user content.
-        detail = str(error)[:240] if isinstance(error, ValueError) else type(error).__name__
+        detail = str(error)[:240] if isinstance(error, AssistantError) else type(error).__name__
         if getattr(error, "status_code", None):
             detail += f" HTTP {error.status_code}"
         result.update(

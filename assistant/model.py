@@ -3,15 +3,31 @@
 import os
 import time
 
+import httpx
 from langchain_anthropic import ChatAnthropic
+
+from assistant import AssistantError
 
 
 def chat_model():
+    names = ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL")
+    missing = [name for name in names if not os.getenv(name, "").strip()]
+    if missing:
+        raise AssistantError("聊天配置缺少 " + "、".join(missing))
+    key = os.environ["LLM_API_KEY"]
+    if not key.isascii() or not key.isprintable() or " " in key:
+        raise AssistantError("LLM_API_KEY 格式无效")
     base = os.environ["LLM_BASE_URL"].rstrip("/")
+    try:
+        url = httpx.URL(base)
+    except httpx.InvalidURL:
+        raise AssistantError("LLM_BASE_URL 地址无效") from None
+    if url.scheme not in ("http", "https") or not url.host or url.userinfo:
+        raise AssistantError("LLM_BASE_URL 需要不带登录信息的 HTTP 或 HTTPS 地址")
     if base == "https://api.deepseek.com":
         base += "/anthropic"
     return ChatAnthropic(
-        api_key=os.environ["LLM_API_KEY"],
+        api_key=key,
         base_url=base,
         model=os.environ["LLM_MODEL"],
         max_tokens=1024,
@@ -29,10 +45,18 @@ class Usage:
     async def ask(self, stage, messages, tools=None, choice=None):
         runnable = self.model.bind_tools(tools, tool_choice=choice) if tools else self.model
         start = time.perf_counter()
-        result = await runnable.ainvoke(messages)
-        usage = result.usage_metadata
-        if not usage:
-            raise ValueError("模型未返回实际 token 用量，无法完成计量")
+        try:
+            result = await runnable.ainvoke(messages)
+            usage = result.usage_metadata
+        except (AttributeError, TypeError, KeyError, IndexError):
+            # Some gateways return a 200 HTML page or an incomplete Messages envelope.
+            raise AssistantError("聊天响应格式无效，请检查 Messages 接口地址") from None
+        # The adapter may supply a non-empty dictionary of zeros for missing counters.
+        if not isinstance(usage, dict) or any(
+            type(usage.get(key)) is not int or usage[key] <= 0
+            for key in ("input_tokens", "output_tokens")
+        ):
+            raise AssistantError("模型未返回实际 token 用量，无法完成计量")
         self.calls.append(
             {
                 "stage": stage,
@@ -43,5 +67,5 @@ class Usage:
             }
         )
         if result.response_metadata.get("stop_reason") == "max_tokens":
-            raise ValueError("模型输出超出上限，未执行未完成的工具调用")
+            raise AssistantError("模型输出超出上限，未执行未完成的工具调用")
         return result

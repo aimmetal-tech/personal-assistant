@@ -11,6 +11,7 @@ import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from assistant import AssistantError
 from assistant.context import dump
 from assistant.embeddings import Embeddings
 from assistant.retrieval import candidates, entities, rank, terms
@@ -47,7 +48,7 @@ RECORD_FACTS = {
 }
 
 
-class UngroundedFact(ValueError):
+class UngroundedFact(AssistantError):
     """An extracted quotation must match the current user turn."""
 
 
@@ -108,7 +109,7 @@ class Memory:
             "SELECT 1 FROM facts WHERE model<>?", (self.client.identity,)
         ).fetchone():
             self.db.close()
-            raise ValueError("记忆库嵌入服务或模型已变更，请恢复原配置或使用独立数据目录")
+            raise AssistantError("记忆库嵌入服务或模型已变更，请恢复原配置或使用独立数据目录")
 
     def close(self):
         self.db.close()
@@ -130,7 +131,7 @@ class Memory:
             return {}, []
         vectors = np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows.values()])
         if vectors.shape[1] != vector.size:
-            raise ValueError("查询向量与记忆库维度不一致，请检查嵌入模型")
+            raise AssistantError("查询向量与记忆库维度不一致，请检查嵌入模型")
         labels = {i: set(json.loads(r["labels"])) for i, r in rows.items()}
         scores = candidates(self.db, query, vector, list(rows), vectors, labels)
         return rows, scores
@@ -143,7 +144,7 @@ class Memory:
         digest = hashlib.sha256(text.encode()).hexdigest()
         prior = self.db.execute("SELECT digest FROM processed WHERE source=?", (source,)).fetchone()
         if prior and prior[0] != digest:
-            raise ValueError("同一消息 ID 对应不同内容")
+            raise AssistantError("同一消息 ID 对应不同内容")
         return prior is not None
 
     async def _vectors(self, facts):
@@ -174,7 +175,7 @@ class Memory:
             if not fact.evidence.strip() or fact.evidence not in text:
                 raise UngroundedFact("记忆缺少用户原文依据")
             if fact.action == "add" and not fact.value.strip():
-                raise ValueError("新记忆不能为空")
+                raise AssistantError("新记忆不能为空")
         vectors = await self._vectors(facts)
         updates = []
         with self.db:
@@ -190,7 +191,7 @@ class Memory:
                     existing[0] != self.client.identity
                     or any(len(blob) != existing[1] for blob in vectors.values())
                 ):
-                    raise ValueError("新向量与记忆库的模型或维度不一致")
+                    raise AssistantError("新向量与记忆库的模型或维度不一致")
             for fact in facts:
                 key, scope = fact.key, fact.scope
                 if fact.action == "forget":
@@ -264,7 +265,7 @@ class Memory:
                 "record_facts",
             )
             if len(reply.tool_calls) != 1 or reply.tool_calls[0]["name"] != "record_facts":
-                raise ValueError("提取器未返回唯一的结构化结果")
+                raise AssistantError("提取器未返回唯一的结构化结果")
             result = Extraction.model_validate(reply.tool_calls[0]["args"])
             if result.clarify:
                 return await self.apply(source, text, []), result.clarify

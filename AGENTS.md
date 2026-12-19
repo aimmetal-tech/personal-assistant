@@ -12,8 +12,8 @@ digital-assistant/
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- assistant/
-|   |-- __init__.py
-|   |-- __main__.py               交互入口，会话切换和追踪
+|   |-- __init__.py               可安全显示的应用错误
+|   |-- __main__.py               服务自检、交互入口、会话切换和追踪
 |   |-- graph.py                  LangGraph 节点、状态和工具循环
 |   |-- model.py                  Messages API 与分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
@@ -33,6 +33,7 @@ digital-assistant/
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
 |-- tests/
 |   |-- conftest.py               离线测试用固定向量
+|   |-- test_cli.py               接口自检、故障脱敏和终端恢复
 |   |-- test_embeddings.py        接口协议、批量顺序、配置与索引隔离
 |   |-- test_eval.py              评分器、数据隔离和标签检查
 |   |-- test_report.py            配对、用量、判分复核与新旧清单兼容
@@ -44,7 +45,7 @@ digital-assistant/
 ```
 
 - 从根目录执行 `uv sync --locked`。运行 `uv run --locked python -m pytest -q`、`uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
-- `uv run --locked python -m assistant` 启动本地助理。检查点、有效记忆和业务记录分别保存在 .local/profile 下的三个数据库。工具循环回到上下文构建，只有新用户输入触发提取。
+- `uv run --locked python -m assistant --check` 用合成输入实测两个服务，可能产生费用。`uv run --locked python -m assistant` 启动本地助理。检查点、有效记忆和业务记录分别保存在 .local/profile 下的三个数据库。工具循环回到上下文构建，只有新用户输入触发提取。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - 使用环境变量提供模型配置，禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。

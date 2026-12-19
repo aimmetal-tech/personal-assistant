@@ -1,0 +1,122 @@
+import sys
+from contextlib import asynccontextmanager
+
+import httpx
+import pytest
+from anthropic import APIStatusError
+from langchain_core.messages import AIMessage
+
+from assistant import __main__ as cli
+from assistant.model import chat_model
+
+
+def provider_error():
+    request = httpx.Request("POST", "https://private.example/messages")
+    return APIStatusError(
+        "do-not-print",
+        response=httpx.Response(401, request=request),
+        body={"detail": "also-private"},
+    )
+
+
+@pytest.mark.parametrize(
+    "mode", ["ok", "auth", "wrong_tool", "no_usage", "zero", "malformed", "html", "missing_content"]
+)
+async def test_preflight_uses_no_profile_and_checks_services_independently(
+    mode, embeddings, tmp_path, monkeypatch, capsys
+):
+    class Chat:
+        def bind_tools(self, tools, tool_choice):
+            assert tools[0]["name"] == tool_choice == "confirm"
+            return self
+
+        async def ainvoke(self, messages):
+            if mode == "auth":
+                raise provider_error()
+            if mode == "malformed":
+                raise ValueError("private provider response")
+            if mode == "html":
+                raise AttributeError("private HTML response")
+            if mode == "missing_content":
+                raise TypeError("private content missing")
+            reply = AIMessage(
+                "",
+                tool_calls=[{"id": "test", "name": "confirm", "args": {"value": "ok"}}],
+                usage_metadata={"input_tokens": 12, "output_tokens": 4, "total_tokens": 16},
+            )
+            if mode == "wrong_tool":
+                reply.tool_calls[0]["args"] = {"value": "wrong"}
+            if mode == "no_usage":
+                reply.usage_metadata = None
+            if mode == "zero":
+                reply.usage_metadata = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+            return reply
+
+    @asynccontextmanager
+    async def client():
+        yield embeddings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["assistant", "--check"])
+    monkeypatch.setattr(cli, "chat_model", Chat)
+    monkeypatch.setattr(cli, "embedding_client", client)
+    assert await cli.main() == int(mode != "ok")
+    out, err = capsys.readouterr()
+    assert "嵌入检查通过" in out and not (tmp_path / ".local").exists()
+    assert ("聊天检查通过" in out) == (mode == "ok")
+    assert "private" not in err and "do-not-print" not in err
+    if mode == "auth":
+        assert "HTTP 401" in err
+    if mode in ("html", "missing_content"):
+        assert "Messages" in err
+
+
+async def test_missing_chat_and_partial_embedding_configuration(monkeypatch, capsys):
+    for name in ("LLM_MODEL", "LLM_API_KEY", "EMBEDDING_BASE_URL", "EMBEDDING_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("EMBEDDING_API_KEY", "never-echo")
+    assert await cli.check_services() == 1
+    err = capsys.readouterr().err
+    assert "LLM_API_KEY" in err and "EMBEDDING_MODEL" in err and "never-echo" not in err
+
+
+def test_rejects_malformed_key_before_opening_http_client(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "never-echo\n")
+    monkeypatch.setenv("LLM_MODEL", "test")
+    monkeypatch.setenv("LLM_BASE_URL", "https://private.example")
+    with pytest.raises(ValueError, match="LLM_API_KEY") as exc:
+        chat_model()
+    assert "never-echo" not in str(exc.value)
+
+
+def test_missing_or_credentialed_chat_url_is_rejected_before_sending(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "synthetic")
+    monkeypatch.setenv("LLM_MODEL", "test")
+    for value in ("bad-url", "https://private:never-echo@example.com"):
+        monkeypatch.setenv("LLM_BASE_URL", value)
+        with pytest.raises(ValueError, match="LLM_BASE_URL") as exc:
+            chat_model()
+        assert "never-echo" not in str(exc.value)
+
+
+async def test_cli_keeps_running_and_only_prints_confirmed_write_ids(monkeypatch, capsys):
+    class App:
+        def __init__(self):
+            self.trace = {
+                "tools": [
+                    {"ok": True, "name": "calendar_create", "id": 7, "args": {"title": "private"}},
+                    {"ok": False, "name": "todo_create"},
+                ]
+            }
+
+        async def turn(self, text, thread, day):
+            if text == "安排日程":
+                raise provider_error()
+            return "后续请求已处理"
+
+    prompts = iter(["安排日程", "查日程", "/exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(prompts))
+    await cli.interact(App())
+    out = capsys.readouterr().out
+    assert "calendar_create #7" in out and "HTTP 401" in out and "后续请求已处理" in out
+    assert all(s not in out for s in ["private", "do-not-print", "todo_create"])

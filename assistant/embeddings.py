@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 import httpx
 import numpy as np
 
+from assistant import AssistantError
+
 OLLAMA_MODEL = "qwen3-embedding:0.6b"
 
 
@@ -52,7 +54,7 @@ class Embeddings:
                 response, call = await self._post(payload, headers)
             except httpx.RequestError:
                 if attempt == 2:
-                    raise ValueError("无法连接嵌入服务，请检查服务和网络配置") from None
+                    raise AssistantError("无法连接嵌入服务，请检查服务和网络配置") from None
                 await asyncio.sleep(2**attempt)
                 continue
             if response.status_code not in (429, 502, 503, 504) or attempt == 2:
@@ -62,7 +64,7 @@ class Embeddings:
                 break
             await asyncio.sleep(int(delay))
         if not response.is_success:
-            raise ValueError(f"嵌入服务请求失败（HTTP {response.status_code}）")
+            raise AssistantError(f"嵌入服务请求失败（HTTP {response.status_code}）")
         try:
             body = response.json()
             if not isinstance(body, dict):
@@ -84,12 +86,12 @@ class Embeddings:
                 raise ValueError
             return rows
         except (KeyError, TypeError, ValueError):
-            raise ValueError("嵌入服务返回的向量或索引格式错误") from None
+            raise AssistantError("嵌入服务返回的向量或索引格式错误") from None
 
     async def embed(self, texts: list[str]) -> np.ndarray:
         # Bound remote batches even when a single turn adds many facts.
         if not texts:
-            raise ValueError("嵌入输入不能为空")
+            raise AssistantError("嵌入输入不能为空")
         size = 8 if self.api_key else len(texts)
         rows = []
         for start in range(0, len(texts), size):
@@ -100,10 +102,10 @@ class Embeddings:
                 raise ValueError
             vectors = vectors.astype(np.float32)
         except (TypeError, ValueError, OverflowError):
-            raise ValueError("嵌入向量格式错误") from None
+            raise AssistantError("嵌入向量格式错误") from None
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
         if (norms == 0).any() or not np.isfinite(norms).all():
-            raise ValueError("嵌入向量范数无效")
+            raise AssistantError("嵌入向量范数无效")
         return vectors / norms
 
 
@@ -116,16 +118,16 @@ async def embedding_client(*, transport=None):
             yield Embeddings(http)
         return
     if not all(values):
-        raise ValueError("远程嵌入需要同时配置 " + "、".join(names))
+        raise AssistantError("远程嵌入需要同时配置 " + "、".join(names))
     base, key, model = values
     if not key.isascii() or not key.isprintable() or " " in key:
-        raise ValueError("EMBEDDING_API_KEY 格式无效")
+        raise AssistantError("EMBEDDING_API_KEY 格式无效")
     try:
         url = httpx.URL(base)
     except httpx.InvalidURL:
-        raise ValueError("EMBEDDING_BASE_URL 地址无效") from None
+        raise AssistantError("EMBEDDING_BASE_URL 地址无效") from None
     if url.scheme != "https" or not url.host or url.userinfo or url.query or url.fragment:
-        raise ValueError("EMBEDDING_BASE_URL 需要不带凭据、查询和片段的 HTTPS 地址")
+        raise AssistantError("EMBEDDING_BASE_URL 需要不带凭据、查询和片段的 HTTPS 地址")
     endpoint = str(url).rstrip("/")
     if not endpoint.endswith("/embeddings"):
         endpoint += "/embeddings"

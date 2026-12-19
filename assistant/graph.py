@@ -5,7 +5,7 @@ import copy
 import hashlib
 import json
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from dataclasses import asdict
 from pathlib import Path
 from typing import TypedDict
@@ -17,6 +17,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from assistant import AssistantError
 from assistant.context import compose, dump, estimate, turns
 from assistant.embeddings import embedding_client
 from assistant.memory import Memory
@@ -236,7 +237,7 @@ class Assistant:
         # A receipt is valid only in its own thread, while its evidence remains valid.
         revoked = self.memory.revoked_sources()
         if source in revoked:
-            raise ValueError("该消息已被遗忘，不能重放")
+            raise AssistantError("该消息已被遗忘，不能重放")
         state = (await self.graph.aget_state(config)).values
         history = valid_history(state.get("messages", []), state.get("dependencies", {}), revoked)
         for group in reversed(turns(history)):
@@ -245,8 +246,8 @@ class Assistant:
                 if isinstance(last, AIMessage) and not last.tool_calls:
                     self.trace["replayed"] = True
                     return last.text
-                raise ValueError("当前回执不完整或涉及已遗忘的偏好，不能重放")
-        raise ValueError("该消息已处理，当前会话没有完整回执，请核对写入后用新请求继续")
+                raise AssistantError("当前回执不完整或涉及已遗忘的偏好，不能重放")
+        raise AssistantError("该消息已处理，当前会话没有完整回执，请核对写入后用新请求继续")
 
     async def turn(self, text, thread, day, *, history=None, source=None):
         async with self.turn_lock:
@@ -273,14 +274,13 @@ class Assistant:
 
 @asynccontextmanager
 async def assistant(root: Path):
+    model = chat_model()
     root.mkdir(parents=True, exist_ok=True)
-    async with (
-        embedding_client() as client,
-        local_tools(root / "tools.sqlite") as tools,
-        AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite")) as cp,
-    ):
-        memory = Memory(root / "memory.sqlite", client)
-        try:
-            yield Assistant(chat_model(), memory, tools, cp)
-        finally:
-            memory.close()
+    async with embedding_client() as client:
+        # Check the saved embedding space before launching the MCP process.
+        with closing(Memory(root / "memory.sqlite", client)) as memory:
+            async with (
+                local_tools(root / "tools.sqlite") as tools,
+                AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite")) as cp,
+            ):
+                yield Assistant(model, memory, tools, cp)
