@@ -1,7 +1,9 @@
 """One embedding space per profile. The local Ollama model needs no credentials."""
 
+import asyncio
 import hashlib
 import os
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
@@ -17,6 +19,7 @@ class Embeddings:
     model: str = OLLAMA_MODEL
     endpoint: str = "http://127.0.0.1:11434/api/embed"
     api_key: str = field(default="", repr=False)
+    calls: list[dict] = field(default_factory=list, init=False, repr=False, compare=False)
 
     @property
     def identity(self) -> str:
@@ -25,6 +28,17 @@ class Embeddings:
         service = hashlib.sha256(self.endpoint.encode()).hexdigest()[:16]
         return f"openai:{service}:{self.model}"
 
+    async def _post(self, payload, headers):
+        call = {"items": len(payload["input"]), "input": None, "status": None}
+        start = time.perf_counter()
+        try:
+            response = await self.http.post(self.endpoint, json=payload, headers=headers)
+            call["status"] = response.status_code
+            return response, call
+        finally:
+            call["elapsed"] = round(time.perf_counter() - start, 3)
+            self.calls.append(call)
+
     async def _batch(self, texts: list[str]):
         payload = {"model": self.model, "input": texts}
         headers = {}
@@ -32,14 +46,32 @@ class Embeddings:
             headers["Authorization"] = f"Bearer {self.api_key}"
         else:
             payload["truncate"] = False
-        try:
-            response = await self.http.post(self.endpoint, json=payload, headers=headers)
-        except httpx.RequestError:
-            raise ValueError("无法连接嵌入服务，请检查服务和网络配置") from None
+        # Retry transient failures only. Do not shorten a provider's Retry-After.
+        for attempt in range(3):
+            try:
+                response, call = await self._post(payload, headers)
+            except httpx.RequestError:
+                if attempt == 2:
+                    raise ValueError("无法连接嵌入服务，请检查服务和网络配置") from None
+                await asyncio.sleep(2**attempt)
+                continue
+            if response.status_code not in (429, 502, 503, 504) or attempt == 2:
+                break
+            delay = response.headers.get("retry-after", str(2**attempt))
+            if not delay.isdecimal() or len(delay) > 2 or int(delay) > 30:
+                break
+            await asyncio.sleep(int(delay))
         if not response.is_success:
             raise ValueError(f"嵌入服务请求失败（HTTP {response.status_code}）")
         try:
             body = response.json()
+            if not isinstance(body, dict):
+                raise TypeError
+            usage = body.get("usage") if self.api_key else body
+            if isinstance(usage, dict):
+                tokens = usage.get("prompt_tokens" if self.api_key else "prompt_eval_count")
+                if type(tokens) is int and tokens >= 0:
+                    call["input"] = tokens
             if self.api_key:
                 rows = sorted(body["data"], key=lambda item: item["index"])
                 if len(rows) != len(texts) or any(

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import time
 from contextlib import closing
 from pathlib import Path
@@ -16,6 +17,7 @@ from assistant.mcp_server import connect
 from assistant.memory import Memory
 from assistant.model import chat_model
 from assistant.tools import local_tools
+from evals.manifest import write_manifest
 from evals.run import DAY, TOMORROW, prepare, snapshot
 
 
@@ -93,6 +95,7 @@ def history(title, start, minutes):
 async def main():
     root = Path(".local/runs") / f"context-{time.time_ns()}"
     root.mkdir(parents=True)
+    write_manifest(root, {"suite": "context", "model": os.environ["LLM_MODEL"], "day": DAY})
     print(root, flush=True)
     path = root / "tools.sqlite"
     model = chat_model()

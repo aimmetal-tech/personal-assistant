@@ -26,6 +26,7 @@ digital-assistant/
 |   |-- __init__.py
 |   |-- cases/                    dev.jsonl 开发题与 paired.jsonl 冻结正式题
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
+|   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
 |   |-- report.py                 从独立运行目录生成可核验的汇总表
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索

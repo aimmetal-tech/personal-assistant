@@ -7,12 +7,14 @@ import json
 import random
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
 
 from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.retrieval import SIGNALS, candidates, entities, rank, terms
+from evals.manifest import write_manifest
 
 SOURCE = Path(".local/data/longmemeval_s_cleaned.json")
 SHA256 = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
@@ -123,7 +125,37 @@ def load_sample(n):
     return select(json.loads(SOURCE.read_text(encoding="utf-8")), n)
 
 
+async def measure(client, cache, case, out):
+    first = len(client.calls)
+    start = time.perf_counter()
+    try:
+        predicted = await retrieve(client, cache, case)
+    except Exception as error:
+        # Earlier batches may already be cached and won't be billed again on retry.
+        failure = {
+            "id": case["question_id"],
+            "seconds": round(time.perf_counter() - start, 3),
+            "embeddings": client.calls[first:],
+            "error": type(error).__name__,
+        }
+        (out / "failure.json").write_text(json.dumps(failure, indent=2), encoding="utf8")
+        raise
+    expected = set(case["answer_session_ids"])
+    return {
+        "id": case["question_id"],
+        "kind": case["question_type"],
+        "expected": sorted(expected),
+        "retrieved": predicted,
+        "hits": {m: len(expected.intersection(v)) for m, v in predicted.items()},
+        "total": len(expected),
+        "seconds": round(time.perf_counter() - start, 3),
+        "embeddings": client.calls[first:],
+    }
+
+
 async def main(n):
+    if n < 1:
+        raise ValueError("公开题样本量必须大于 0")
     sample = load_sample(n)
     out = Path(".local/runs") / f"public-{time.time_ns()}"
     out.mkdir(parents=True)
@@ -136,28 +168,19 @@ async def main(n):
             "embedding_id": client.identity,
             "ids": [c["question_id"] for c in sample],
         }
-        (out / "manifest.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
-        cache = sqlite3.connect(".local/data/embeddings.sqlite")
-        cache.execute("CREATE TABLE IF NOT EXISTS cache(id BLOB PRIMARY KEY,vector BLOB)")
+        write_manifest(out, info)
         records = []
         print(out, flush=True)
-        with (out / "runs.jsonl").open("w", encoding="utf-8") as f:
+        with (
+            closing(sqlite3.connect(".local/data/embeddings.sqlite")) as cache,
+            (out / "runs.jsonl").open("w", encoding="utf-8") as f,
+        ):
+            cache.execute("CREATE TABLE IF NOT EXISTS cache(id BLOB PRIMARY KEY,vector BLOB)")
             for case in sample:
-                predicted = await retrieve(client, cache, case)
-                expected = set(case["answer_session_ids"])
-                hits = {m: len(expected.intersection(v)) for m, v in predicted.items()}
-                record = {
-                    "id": case["question_id"],
-                    "kind": case["question_type"],
-                    "expected": sorted(expected),
-                    "retrieved": predicted,
-                    "hits": hits,
-                    "total": len(expected),
-                }
+                record = await measure(client, cache, case, out)
                 records.append(record)
                 print(json.dumps(record), file=f, flush=True)
-                print(len(records), record["kind"], hits, len(expected), flush=True)
-    cache.close()
+                print(len(records), record["kind"], record["hits"], record["total"], flush=True)
     report = {m: sum(r["hits"][m] / r["total"] for r in records) / len(records) for m in SIGNALS}
     (out / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(report)

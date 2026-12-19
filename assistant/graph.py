@@ -191,10 +191,16 @@ class Assistant:
                 key = json.dumps([state["source"], name, args], sort_keys=True)
                 args["operation_id"] = hashlib.sha256(key.encode()).hexdigest()
             msg = AIMessage(content="", tool_calls=[{**call, "args": args}])
+            started = time.perf_counter()
             result = await self.executor.ainvoke({"messages": [msg]}, config)
             tool = result["messages"][0]
             ok = tool.status == "success"
-            entry = {"name": name, "args": call["args"], "ok": ok}
+            entry = {
+                "name": name,
+                "args": call["args"],
+                "ok": ok,
+                "elapsed": round(time.perf_counter() - started, 3),
+            }
             if ok:
                 value = json.loads(tool.text)
                 if "operation_id" in args:
@@ -218,16 +224,21 @@ class Assistant:
         async with self.turn_lock:
             start = time.perf_counter()
             first = len(self.usage.calls)
+            first_embed = len(self.memory.client.calls)
             self.trace = {"contexts": [], "tools": []}
             request = {"request": text, "source": source or uuid4().hex, "day": day}
             if history is not None:
                 request["messages"] = history
-            result = await self.graph.ainvoke(
-                request, {"configurable": {"thread_id": thread}, "recursion_limit": 34}
-            )
-            self.trace.update(
-                calls=self.usage.calls[first:], elapsed=round(time.perf_counter() - start, 3)
-            )
+            try:
+                result = await self.graph.ainvoke(
+                    request, {"configurable": {"thread_id": thread}, "recursion_limit": 34}
+                )
+            finally:
+                self.trace.update(
+                    calls=self.usage.calls[first:],
+                    embeddings=self.memory.client.calls[first_embed:],
+                    elapsed=round(time.perf_counter() - start, 3),
+                )
             return result["messages"][-1].text
 
 

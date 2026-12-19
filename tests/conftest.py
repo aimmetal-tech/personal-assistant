@@ -6,6 +6,7 @@ import pytest
 def embeddings():
     class FixedEmbeddings:
         model = identity = "test"
+        calls = ()
 
         async def embed(self, texts):
             return np.array([[1, 0]] * len(texts), dtype=np.float32)

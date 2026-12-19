@@ -1,3 +1,4 @@
+import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -55,6 +56,26 @@ async def test_graph_resumes_and_replays_only_once(tmp_path, embeddings):
         assert len(snapshot.values["messages"]) == 14
         assert [x["id"] for x in app.trace["tools"] if x["name"] == "todo_create"] == [1, 1]
         assert snapshot.values["active"]["calendar"]["minutes"] == 90
+        store.close()
+
+
+async def test_trace_keeps_successful_write_before_model_error(tmp_path, embeddings):
+    class Interrupted(ScriptedModel):
+        async def ainvoke(self, messages):
+            if messages[-1].type == "tool":
+                raise ValueError("模型中断")
+            return await super().ainvoke(messages)
+
+    async with local_tools(tmp_path / "tools.sqlite") as tools:
+        store = Memory(":memory:", embeddings)
+        model = Interrupted([("todo_create", {"title": "整理"})])
+        app = Assistant(model, store, tools, InMemorySaver(), variant="A")
+        with pytest.raises(ValueError, match="模型中断"):
+            await app.turn("建待办", "case", "2026-12-22")
+        assert [c["stage"] for c in app.trace["calls"]] == ["decision"]
+        assert app.trace["tools"][0]["id"] == 1
+        assert app.trace["elapsed"] >= app.trace["tools"][0]["elapsed"]
+        assert not app.trace["embeddings"]
         store.close()
 
 

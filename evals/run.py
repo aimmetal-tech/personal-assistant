@@ -7,9 +7,9 @@ import json
 import os
 import random
 import re
-import subprocess
 import time
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -24,6 +24,7 @@ from assistant.memory import Memory
 from assistant.model import chat_model
 from assistant.retrieval import SIGNALS, Score, rank
 from assistant.tools import local_tools
+from evals.manifest import write_manifest
 
 DAY = "2026-12-21"
 TOMORROW = "2026-12-22"
@@ -119,12 +120,18 @@ async def replay(case, variant, model, client, tools, db):
                 )
         built = len(app.usage.calls)
         for i, question in enumerate(case["requests"]):
-            reply = await app.turn(
-                question, "case", DAY, history=history if i == 0 else None, source=f"request-{i}"
-            )
+            try:
+                reply = await app.turn(
+                    question,
+                    "case",
+                    DAY,
+                    history=history if i == 0 else None,
+                    source=f"request-{i}",
+                )
+            finally:
+                steps += app.trace["tools"]
+                trace.append(app.trace)
             states.append(snapshot(db))
-            steps += app.trace["tools"]
-            trace.append(app.trace)
         status = judge(case, states, reply, steps)
         result.update(status=status, reply=reply)
         if variant == "C" and case["expected"]["source"] is not None:
@@ -152,9 +159,14 @@ async def replay(case, variant, model, client, tools, db):
                 e["start"] == case["expected"]["stale"] for e in states[-1]["events"]
             )
     except (ValueError, httpx.HTTPError, APIError) as error:
+        # Network exception bodies can echo request credentials or user content.
+        detail = str(error)[:240] if isinstance(error, ValueError) else type(error).__name__
+        if getattr(error, "status_code", None):
+            detail += f" HTTP {error.status_code}"
         result.update(
             status="error",
-            error=type(error).__name__ + ": " + str(error)[:240],
+            error=detail,
+            error_stage="history" if built is None else "turn",
             state_at_failure=snapshot(db),
         )
     finally:
@@ -163,6 +175,7 @@ async def replay(case, variant, model, client, tools, db):
         "seconds": round(time.perf_counter() - started, 3),
         "build_calls": built if built is not None else len(app.usage.calls),
         "usage": app.usage.calls,
+        "embeddings": client.calls,
         "tools": steps,
         "states": states,
         "trace": trace,
@@ -178,6 +191,8 @@ def load_cases(suite):
 
 
 async def evaluate(suite, workers, variants):
+    if workers < 1:
+        raise ValueError("至少需要一个 worker")
     async with embedding_client() as client:
         await _evaluate(suite, workers, variants, client)
 
@@ -201,13 +216,8 @@ async def _evaluate(suite, workers, variants, client):
         "sha256": hashlib.sha256(source).hexdigest(),
         "tasks": len(plan),
         "workers": workers,
-        "commit": (
-            await asyncio.to_thread(
-                subprocess.check_output, ["git", "rev-parse", "HEAD"], text=True
-            )
-        ).strip(),
     }
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    write_manifest(out, manifest)
     print(out, flush=True)
     tasks = iter(plan)
     results = []
@@ -217,7 +227,8 @@ async def _evaluate(suite, workers, variants, client):
         with closing(connect(path)) as db:
             async with local_tools(path) as tools:
                 for case, variant in tasks:
-                    row = await replay(case, variant, model, client, tools, db)
+                    # Share the HTTP connection pool, never the per-case counters.
+                    row = await replay(case, variant, model, replace(client), tools, db)
                     print(json.dumps(row, ensure_ascii=False), file=log, flush=True)
                     results.append(row)
                     print(

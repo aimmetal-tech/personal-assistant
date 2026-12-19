@@ -2,6 +2,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 
 import httpx
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 
 from assistant.embeddings import Embeddings, embedding_client
 from assistant.memory import Fact, Memory
-from evals.longmemeval import cached_vectors
+from evals.longmemeval import cached_vectors, measure
 
 
 @pytest.fixture
@@ -73,6 +74,63 @@ async def test_remote_orders_each_batch_and_normalizes(remote):
     assert vectors.dtype == np.float32
     np.testing.assert_allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-6)
     np.testing.assert_allclose(vectors[:, 0] / vectors[:, 1], np.arange(9))
+
+
+async def test_per_case_embedding_usage_includes_retries_without_text_or_auth(remote):
+    answers = iter(
+        [
+            httpx.Response(503, headers={"Retry-After": "0"}),
+            httpx.Response(
+                200,
+                json={"data": [{"index": 0, "embedding": [3, 4]}], "usage": {"prompt_tokens": 17}},
+            ),
+            httpx.Response(200, json={"data": [{"index": 0, "embedding": [3, 4]}]}),
+        ]
+    )
+    async with embedding_client(transport=httpx.MockTransport(lambda _: next(answers))) as pool:
+        a, b = replace(pool), replace(pool)
+        await a.embed(["保密测试"])
+        await b.embed(["另一条"])
+        assert not pool.calls
+        assert [(c["status"], c["input"], c["items"]) for c in a.calls] == [
+            (503, None, 1),
+            (200, 17, 1),
+        ]
+        assert len(b.calls) == 1 and b.calls[0]["input"] is None
+        assert all(set(c) == {"elapsed", "status", "input", "items"} for c in a.calls)
+
+
+async def test_do_not_retry_before_long_retry_after(remote):
+    transport = httpx.MockTransport(lambda _: httpx.Response(429, headers={"Retry-After": "600"}))
+    async with embedding_client(transport=transport) as client:
+        with pytest.raises(ValueError, match="429"):
+            await client.embed(["测试"])
+        assert len(client.calls) == 1
+
+
+async def test_public_failure_accounts_for_completed_batches(remote, tmp_path):
+    def service(request):
+        if len(json.loads(request.content)["input"]) == 8:
+            rows = [{"index": i, "embedding": [1]} for i in range(8)]
+            return httpx.Response(200, json={"data": rows, "usage": {"prompt_tokens": 112}})
+        return httpx.Response(503, headers={"Retry-After": "0"}, text="hidden")
+
+    case = {
+        "question_id": "mock",
+        "question": "测试",
+        "haystack_session_ids": list(range(8)),
+        "haystack_sessions": [[{"role": "user", "content": str(i)}] for i in range(8)],
+    }
+    with closing(sqlite3.connect(":memory:")) as cache:
+        cache.execute("CREATE TABLE cache(id BLOB PRIMARY KEY,vector BLOB)")
+        async with embedding_client(transport=httpx.MockTransport(service)) as client:
+            with pytest.raises(ValueError, match="503"):
+                await measure(client, cache, case, tmp_path)
+        assert cache.execute("SELECT COUNT(*) FROM cache").fetchone()[0] == 8
+    failure = json.loads((tmp_path / "failure.json").read_text())
+    assert [e["status"] for e in failure["embeddings"]] == [200, 503, 503, 503]
+    assert failure["embeddings"][0]["input"] == 112
+    assert "hidden" not in str(failure) and not (tmp_path / "runs.jsonl").exists()
 
 
 @pytest.mark.parametrize(
