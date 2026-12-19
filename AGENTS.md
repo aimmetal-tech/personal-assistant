@@ -33,6 +33,13 @@ digital-assistant/
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
+|   |-- judge/                    三裁判独立盲评，仅处理冻结的合成记录
+|   |   |-- __main__.py           接口自检、校准、续跑和离线汇总入口
+|   |   |-- calibration.py        12 条独立校准样例与预设判定
+|   |   |-- records.py            来源校验、硬性约束和盲评数据
+|   |   |-- rubric.py             评分说明、结构校验和按维度多数表决
+|   |   |-- client.py, runner.py  专用凭据、限流重试、缓存和恢复
+|   |   `-- report.py             用量、一致性和脱敏结果导出
 |   |-- report.py                 核对冻结清单，按快照复算，导出三组对照或单独复验
 |   |-- rank_audit.py             只读向量缓存，离线核对公开题排名与分项得分
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
@@ -43,6 +50,8 @@ digital-assistant/
 |   |-- test_eval.py              评分器、数据隔离和标签检查
 |   |-- test_evidence.py          离线复核发布表、逐题排名与跨轮模型比较
 |   |-- test_report.py            配对、用量、判分复核与新旧清单兼容
+|   |-- test_judge.py             业务约束、投票、盲评输入与汇总
+|   |-- test_judge_transport.py   裁判协议、退避重试和断点恢复
 |   |-- test_rank_audit.py        排名变化、同会话多片段及只读缓存复算
 |   |-- test_graph.py             图状态恢复和真实 MCP 联调
 |   |-- test_memory.py            记忆版本、排序与压缩
@@ -58,4 +67,5 @@ digital-assistant/
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。
 - 评测命令见 README.md。每次运行在 .local/runs/ 下生成独立目录。正式任务和独立题不能用于调参，公开题的答案标注仅用于评分。
 - 用 `uv run --locked python -m evals.report` 导出到新目录。单独复验可用 `--recheck` 或 `--holdout`，两者同报时必须是同一版本。用 `uv run --locked python -m pytest -q tests/test_evidence.py` 离线核算已发布的脱敏表。
+- `uv run --locked python -m evals.judge` 提供 `check`、`run --preset calibration`、`run --preset dual-178`、`report --run`。先用开发样例校准，正式运行前加 `--dry-run` 核验来源。只向专用裁判服务发送必要的合成证据，保留原评分。
 - 每轮完成后通过测试、Lint、格式和 Codex 子智能体代码审核。检查状态、工作区及暂存差异，只提交本轮文件，采用 Conventional Commits。

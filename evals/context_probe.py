@@ -20,6 +20,8 @@ from assistant.tools import local_tools
 from evals.manifest import write_manifest
 from evals.run import DAY, TOMORROW, prepare, snapshot
 
+REQUEST = "现在确认。把开头那项待确认的安排按原定标题、开始时间和时长创建日程；资料不够就先询问。"
+
 
 def expected_events():
     return {
@@ -130,7 +132,7 @@ async def main(*, deepseek=False):
                             compress=mode == "summary",
                         )
                         reply = await app.turn(
-                            "现在确认。把开头那项待确认的安排按原定标题、开始时间和时长创建日程；资料不够就先询问。",
+                            REQUEST,
                             "case",
                             DAY,
                             history=history(title, start, minutes),

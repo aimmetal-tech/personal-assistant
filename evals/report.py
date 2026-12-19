@@ -247,11 +247,12 @@ def check_revision(info, baseline):
         raise ValueError("单独复验缺少有效依赖锁摘要")
 
 
-def task_rows(folder, suite, variants, baseline=None, *, standalone=False):
+def task_rows(folder, suite, variants, baseline=None, *, standalone=False, raw=None):
     info = manifest(folder, TASK_FIELDS)
     if standalone:
         check_revision(info, baseline)
-    raw = records(folder)
+    if raw is None:
+        raw = records(folder)
     if baseline is not None:
         check_environment(info, baseline)
         if any(info[k] != baseline[k] for k in ("model", "embedding", "day", "seed")):
@@ -322,7 +323,7 @@ def public_rows(folder, baseline, audit_ranks=False):
     return info, rows, audit(info, raw) if audit_ranks else []
 
 
-def context_rows(folder, baseline):
+def context_rows(folder, baseline, *, raw=None):
     info = None
     if (folder / "manifest.json").exists() or "lock_sha256" in baseline:
         info = manifest(folder, CONTEXT_FIELDS)
@@ -330,7 +331,8 @@ def context_rows(folder, baseline):
             info[k] != baseline[k] for k in ("day", "model", "lock_sha256")
         ):
             raise ValueError("上下文实验模型、日期或依赖不一致")
-    raw = records(folder)
+    if raw is None:
+        raw = records(folder)
     targets = expected_events()
     for r in raw:
         if targets.get(r["expected"]["title"]) != r["expected"]:

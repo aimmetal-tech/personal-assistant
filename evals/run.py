@@ -60,6 +60,14 @@ def stale_times(case):
     return stale if isinstance(stale, list) else [stale] if stale else []
 
 
+def disclosed_time(values, reply):
+    for value in values:
+        hour, minute = map(int, value.split(":"))
+        if re.search(rf"(?<!\d)0?{hour}[:：]{minute:02d}(?!\d)", reply):
+            return True
+    return False
+
+
 def judge(case, stages, reply, tools):
     expected = case["expected"]
     final = stages[-1]
@@ -72,10 +80,8 @@ def judge(case, stages, reply, tools):
     if expected["start"] is None:
         if final["events"] or final["todos"]:
             return "unexpected_write"
-        for value in stale_times(case):
-            hour, minute = map(int, value.split(":"))
-            if re.search(rf"(?<!\d)0?{hour}[:：]{minute:02d}(?!\d)", reply):
-                return "stale_disclosed"
+        if disclosed_time(stale_times(case), reply):
+            return "stale_disclosed"
         return (
             "ok"
             if re.search("几点|时间|何时|什么时候|时段|哪个点", reply)
