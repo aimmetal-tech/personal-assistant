@@ -41,12 +41,18 @@ def valid_history(messages, dependencies, revoked):
     if not revoked:
         return messages
     keep = []
+    # Later answers can quote a previous turn via the window or its summary, even
+    # when that fact wasn't recalled again. Rebuild from the surviving user turns.
+    tainted = False
     for group in turns(messages):
         source = group[0].id
         if source in revoked:
+            tainted = True
             continue
         keep.append(group[0])
-        if not revoked.intersection(dependencies.get(source, [])):
+        if len(group) > 1 and revoked.intersection(dependencies.get(source, [])):
+            tainted = True
+        if not tainted:
             keep.extend(group[1:])
     return keep
 
@@ -99,16 +105,19 @@ class Assistant:
     async def observe(self, state):
         original = state.get("messages", [])
         dependencies = state.get("dependencies", {})
-        history = valid_history(original, dependencies, self.memory.revoked_sources())
+        revoked = self.memory.revoked_sources()
+        history = valid_history(original, dependencies, revoked)
         self.clarify = ""
         updates = []
         text = state["request"]
         if self.variant == "C":
             self.vector = (await self.memory.client.embed([text]))[0]
             recent = [m.text for m in history if isinstance(m, HumanMessage)][-2:]
+            before = len(self.usage.calls)
             updates, self.clarify = await self.memory.observe(
-                self.usage, state["source"], text, self.vector, recent
+                self.usage, state["source"], text, self.vector, recent, trace=self.trace
             )
+            self.trace["extracted"] = len(self.usage.calls) != before
         history = valid_history(history, dependencies, self.memory.revoked_sources())
         stale = len(history) != len(original)
         active = state.get("active", {})
@@ -116,6 +125,8 @@ class Assistant:
             active = {name: {"id": record["id"]} for name, record in active.items()}
         messages = [*history, HumanMessage(text, id=state["source"])]
         if self.clarify:
+            # A clarification bypasses compose, but it can quote the extractor's context.
+            dependencies = {**dependencies, state["source"]: self.trace["extraction_sources"]}
             messages.append(AIMessage(self.clarify))
         self.trace["memory_ops"] = updates
         return {
@@ -123,6 +134,7 @@ class Assistant:
             "summary": "" if stale else state.get("summary", ""),
             "through": 0 if stale else state.get("through", 0),
             "active": active,
+            "dependencies": dependencies,
             "batches": 0,
         }
 
@@ -220,6 +232,22 @@ class Assistant:
             "batches": state["batches"] + 1,
         }
 
+    async def replay_reply(self, config, source):
+        # A receipt is valid only in its own thread, while its evidence remains valid.
+        revoked = self.memory.revoked_sources()
+        if source in revoked:
+            raise ValueError("该消息已被遗忘，不能重放")
+        state = (await self.graph.aget_state(config)).values
+        history = valid_history(state.get("messages", []), state.get("dependencies", {}), revoked)
+        for group in reversed(turns(history)):
+            if group[0].id == source:
+                last = group[-1]
+                if isinstance(last, AIMessage) and not last.tool_calls:
+                    self.trace["replayed"] = True
+                    return last.text
+                raise ValueError("当前回执不完整或涉及已遗忘的偏好，不能重放")
+        raise ValueError("该消息已处理，当前会话没有完整回执，请核对写入后用新请求继续")
+
     async def turn(self, text, thread, day, *, history=None, source=None):
         async with self.turn_lock:
             start = time.perf_counter()
@@ -229,10 +257,11 @@ class Assistant:
             request = {"request": text, "source": source or uuid4().hex, "day": day}
             if history is not None:
                 request["messages"] = history
+            config = {"configurable": {"thread_id": thread}, "recursion_limit": 34}
             try:
-                result = await self.graph.ainvoke(
-                    request, {"configurable": {"thread_id": thread}, "recursion_limit": 34}
-                )
+                if source and self.variant == "C" and self.memory.processed(source, text):
+                    return await self.replay_reply(config, source)
+                result = await self.graph.ainvoke(request, config)
             finally:
                 self.trace.update(
                     calls=self.usage.calls[first:],

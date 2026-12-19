@@ -29,7 +29,12 @@ def test_long_term_and_mixed_requests_still_use_extractor(text):
 async def test_task_only_turns_keep_source_checks(embeddings):
     store = Memory(":memory:", embeddings)
     for source, text in enumerate(
-        ["请帮我看看今天的待办。", "把刚才的日程时长改为 90 分钟，其他不变。", "本次改为19:30"]
+        [
+            "请帮我看看今天的待办。",
+            "把刚才的日程时长改为 90 分钟，其他不变。",
+            "本次改为19:30",
+            "把这条日程改成一个半小时",
+        ]
     ):
         assert await store.observe(None, str(source), text, None) == ([], "")
         with pytest.raises(ValueError, match="同一消息 ID"):
@@ -108,6 +113,47 @@ async def test_restated_preference_keeps_source_and_is_forgotten(embeddings):
     store.close()
 
 
+async def test_replays_and_duplicate_values_do_not_require_model_calls(embeddings):
+    store = Memory(":memory:", embeddings)
+    await store.apply("first", "早上", [change("早上")])
+
+    async def fail(_):
+        pytest.fail("重复值不应重新请求嵌入")
+
+    embeddings.embed = fail
+    assert await store.observe(None, "first", "早上", None) == ([], "")
+    assert not await store.apply("again", "还是早上", [change("早上")])
+    await store.apply("forget", "忘掉我早上学习的习惯", [change("")])
+    history = [HumanMessage("忘掉我早上学习的习惯", id="forget"), AIMessage("已忘掉")]
+    assert store.revoked_sources() == {"first", "again", "forget"}
+    assert not valid_history(history, {}, store.revoked_sources())
+    store.close()
+
+
+async def test_source_ids_are_traced_but_not_sent_to_models(embeddings):
+    store = Memory(":memory:", embeddings)
+    await store.apply("private-id", "早上", [change("早上")])
+
+    class Noop:
+        async def ask(self, stage, messages, tools, choice):
+            assert "private-id" not in messages[-1].text
+            assert "学习时间" in messages[-1].text
+            assert "title" not in tools[0]["input_schema"]
+            return AIMessage(
+                "",
+                tool_calls=[
+                    {"id": "x", "name": "record_facts", "args": {"facts": [], "clarify": ""}}
+                ],
+            )
+
+    await store.observe(Noop(), "new", "学习内容", np.ones(2))
+    entry = store.describe(next(iter(store.active().values())))
+    ctx = await compose(None, [HumanMessage("学习")], [entry], "", 0, "", 0)
+    assert ctx.selected == [1]
+    assert "private-id" not in ctx.messages[0].text and "学习时间" in ctx.messages[0].text
+    store.close()
+
+
 async def test_revert_replay_forget_and_relearn(tmp_path, embeddings):
     store = Memory(tmp_path / "memory.sqlite", embeddings)
     for source, value in [
@@ -127,7 +173,7 @@ async def test_revert_replay_forget_and_relearn(tmp_path, embeddings):
     with pytest.raises(ValueError, match="依据"):
         await store.apply("t5", "没说过", [change("下午")])
     await store.apply("t6", "忘掉", [change("")])
-    assert store.revoked_sources() == {"t1", "t2", "t3", "t4"}
+    assert store.revoked_sources() == {"t1", "t2", "t3", "t4", "t6"}
     assert not store.active()
     assert not store.db.execute("SELECT * FROM lexical").fetchall()
     await store.apply("t1", "早上", [change("早上")])
@@ -214,3 +260,13 @@ async def test_budget_preserves_tool_pairs_and_only_summarizes_on_overflow():
     assert not ctx2.summarized and spy.calls == first_count
     with pytest.raises(ValueError, match="完整历史"):
         await compose(spy, history, [], "", 0, "", 0, budget=1200, full=True, compress=False)
+
+
+def test_history_drops_indirect_answers_only_until_it_has_been_cleaned():
+    before = [HumanMessage("其他项目", id="a"), AIMessage("已完成")]
+    later = HumanMessage("再说一遍", id="c")
+    history = [*before, HumanMessage("几点", id="b"), AIMessage("九点"), later, AIMessage("九点")]
+    clean = valid_history(history, {"b": ["revoked"]}, {"revoked"})
+    assert clean == [*before, history[2], later]
+    after = clean + [HumanMessage("新的请求", id="d"), AIMessage("已完成")]
+    assert valid_history(after, {"b": ["revoked"]}, {"revoked"}) == after

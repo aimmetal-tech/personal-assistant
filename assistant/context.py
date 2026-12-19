@@ -68,14 +68,18 @@ async def compose(
     remaining = budget - minimum
     costs = [estimate(render(group)) for group in groups[:-1]]
     reserve = 0
-    all_cost = sum(costs[through:]) + sum(estimate(dump(m)) + 10 for m in memories)
+    # Database and message IDs are trace metadata. Keep them out of the model input.
+    visible = [{k: v for k, v in m.items() if k not in ("id", "source")} for m in memories]
+    memory_costs = [estimate(dump(m)) + 10 for m in visible]
+    all_cost = sum(costs[through:]) + sum(memory_costs)
     if compress and groups[:-1] and (summary or all_cost > remaining):
         reserve = min(remaining, max(200, estimate(summary) + 12))
     selected = []
-    for memory in memories:
-        cost = estimate(dump(memory)) + 10
+    selected_ids = []
+    for memory, fields, cost in zip(memories, visible, memory_costs, strict=True):
         if cost <= remaining - reserve:
-            selected.append(memory)
+            selected.append(fields)
+            selected_ids.append(memory["id"])
             remaining -= cost
     start = len(groups) - 1
     # Reserve space for a summary only when old turns would otherwise spill.
@@ -128,7 +132,7 @@ async def compose(
         [SystemMessage(fixed), *recent],
         summary,
         through,
-        [x["id"] for x in selected],
+        selected_ids,
         estimated,
         summarized,
     )

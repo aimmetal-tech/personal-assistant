@@ -11,6 +11,7 @@ import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from assistant.context import dump
 from assistant.embeddings import Embeddings
 from assistant.retrieval import candidates, entities, rank, terms
 
@@ -29,6 +30,23 @@ class Extraction(BaseModel):
     clarify: str
 
 
+def extraction_schema():
+    # Generated field titles repeat the property names in every extraction request.
+    schema = Extraction.model_json_schema()
+    for obj in (schema, *schema["$defs"].values()):
+        obj.pop("title", None)
+        for prop in obj["properties"].values():
+            prop.pop("title", None)
+    return schema
+
+
+RECORD_FACTS = {
+    "name": "record_facts",
+    "description": "提交新事实或明确的遗忘操作。",
+    "input_schema": extraction_schema(),
+}
+
+
 class UngroundedFact(ValueError):
     """An extracted quotation must match the current user turn."""
 
@@ -38,11 +56,12 @@ _CLOCK = (
     r"(?:凌晨|早上|上午|中午|下午|晚上)?"
     r"(?:\d{1,2}[:：]\d{2}|[零一二两三四五六七八九十\d]{1,3}点(?:半|\d{1,2}分)?)"
 )
+_DURATION = r"(?:\d+分钟|(?:\d+|[一二两三四五六七八九十])个?半?小时|半小时)"
 _TASK_ONLY = (
     r"(?:查|查一下|查询|看看|看一下|列出)(?:我|我的)?(?:今天|明天|后天)?的?(?:日程|待办|待办事项)",
     (
-        r"(?:把|将)?(?:刚才的|刚刚的|这条|这个|该)(?:日程|安排|事件)的?时长"
-        r"改[成为到]\d+(?:分钟|小时)(?:[，,]其[他余]不变)?"
+        r"(?:把|将)?(?:刚才的|刚刚的|这条|这个|该)(?:日程|安排|事件)(?:的?时长)?"
+        rf"改[成为到]{_DURATION}(?:[，,]其[他余]不变)?"
     ),
     (
         rf"(?:这次|本次|仅这次|就这次)(?:临时)?改[成到为]{_CLOCK}"
@@ -60,7 +79,7 @@ def task_only(text: str) -> bool:
 EXTRACT = """你负责提取用户的长期记忆。仅根据最后一条用户原文提取，不执行任务。
 仅记录明确要求记住、长期有效的偏好或事实。临时调整、一次性指令、疑问、笔记内容不写入。
 临时调整时若明确重述已有偏好值，沿用原 key、scope、value 提交 add，引用本轮重述。只说默认不变则不添加。
-已有记录只帮助识别相同主题，key 用稳定的简短中文属性名，scope 用适用范围，默认“通用”。
+相关记忆每行依次是 key、scope、value，只帮助识别相同主题。key 用稳定的简短中文属性名，scope 用适用范围，默认“通用”。
 同一属性的新值要沿用原 key 和 scope，附加 add 事实。不同活动、实体和工作日/周末要分开。
 value 写完整可独立理解的一句话，保留时间、姓名和单位。evidence 必须是用户原文中逐字引用的非空片段。
 labels 是涉及的专名、课程或活动。明确要求忘记时仅返回 forget，匹配已有 key，全部范围用 *，value 为空。
@@ -120,33 +139,56 @@ class Memory:
     def describe(row):
         return {k: row[k] for k in ("id", "key", "scope", "value", "source")}
 
-    async def apply(self, source, text, facts):
+    def processed(self, source, text):
         digest = hashlib.sha256(text.encode()).hexdigest()
         prior = self.db.execute("SELECT digest FROM processed WHERE source=?", (source,)).fetchone()
-        if prior:
-            if prior[0] != digest:
-                raise ValueError("同一消息 ID 对应不同内容")
+        if prior and prior[0] != digest:
+            raise ValueError("同一消息 ID 对应不同内容")
+        return prior is not None
+
+    async def _vectors(self, facts):
+        # Only the current version controls deduplication. Exact repeats need no network call.
+        vectors = {}
+        pending = {}
+        for fact in facts:
+            if fact.action != "add":
+                continue
+            slot = (fact.key, fact.scope, fact.value.strip())
+            prior = self.db.execute(
+                "SELECT value,embedding FROM facts WHERE key=? AND scope=? ORDER BY id DESC LIMIT 1",
+                slot[:2],
+            ).fetchone()
+            if prior and prior["value"].strip() == slot[2]:
+                vectors[slot] = prior["embedding"]
+            else:
+                pending[slot] = " ".join(slot)
+        if pending:
+            batch = await self.client.embed(list(pending.values()))
+            vectors.update({slot: v.tobytes() for slot, v in zip(pending, batch, strict=True)})
+        return vectors
+
+    async def apply(self, source, text, facts):
+        if self.processed(source, text):
             return []
-        additions = []
         for fact in facts:
             if not fact.evidence.strip() or fact.evidence not in text:
                 raise UngroundedFact("记忆缺少用户原文依据")
-            if fact.action == "add":
-                if not fact.value.strip():
-                    raise ValueError("新记忆不能为空")
-                additions.append(f"{fact.key} {fact.scope} {fact.value}")
-        additions_vectors = await self.client.embed(additions) if additions else ()
-        vectors = iter(additions_vectors)
+            if fact.action == "add" and not fact.value.strip():
+                raise ValueError("新记忆不能为空")
+        vectors = await self._vectors(facts)
         updates = []
         with self.db:
-            self.db.execute("INSERT INTO processed VALUES(?,?,0)", (source, digest))
-            if additions:
+            # A forget request can itself quote the value. Exclude that turn from future prompts.
+            forget = any(f.action == "forget" for f in facts)
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            self.db.execute("INSERT INTO processed VALUES(?,?,?)", (source, digest, forget))
+            if vectors:
                 existing = self.db.execute(
                     "SELECT model, length(embedding) FROM facts LIMIT 1"
                 ).fetchone()
-                if existing and tuple(existing) != (
-                    self.client.identity,
-                    additions_vectors[0].nbytes,
+                if existing and (
+                    existing[0] != self.client.identity
+                    or any(len(blob) != existing[1] for blob in vectors.values())
                 ):
                     raise ValueError("新向量与记忆库的模型或维度不一致")
             for fact in facts:
@@ -170,7 +212,6 @@ class Memory:
                     self.db.executemany("DELETE FROM facts WHERE id=?", ids)
                     updates.append({"action": "forget", "key": key, "count": len(ids)})
                     continue
-                vector = next(vectors)
                 fingerprint = hashlib.sha256(fact.value.strip().encode()).hexdigest()
                 current = self.db.execute(
                     "SELECT fingerprint,id FROM facts WHERE key=? AND scope=? ORDER BY id DESC LIMIT 1",
@@ -191,7 +232,7 @@ class Memory:
                         source,
                         fingerprint,
                         json.dumps(sorted(names)),
-                        vector.tobytes(),
+                        vectors[key, scope, fact.value.strip()],
                         self.client.identity,
                     ),
                 )
@@ -202,30 +243,31 @@ class Memory:
                 updates.append({"action": "add", "id": record.lastrowid, "key": key})
         return updates
 
-    async def observe(self, usage, source, text, vector, recent=()):
+    async def observe(self, usage, source, text, vector, recent=(), *, trace=None):
+        if self.processed(source, text):
+            return [], ""
         if task_only(text):
             # Retain the source/digest check even when no facts can be written.
             return await self.apply(source, text, []), ""
         rows, scores = self.search(text, vector)
-        context = [self.describe(rows[s.row_id]) for s in rank(scores, "vector")[:10]]
-        payload = json.dumps(
-            {"相关记忆": context, "最近用户消息": recent, "用户原文": text}, ensure_ascii=False
-        )
-        tool = {
-            "name": "record_facts",
-            "description": "提交新事实或明确的遗忘操作。",
-            "input_schema": Extraction.model_json_schema(),
-        }
+        related = [rows[s.row_id] for s in rank(scores, "vector")[:10]]
+        if trace is not None:
+            trace["extraction_sources"] = sorted({row["source"] for row in related})
+        context = [[row[k] for k in ("key", "scope", "value")] for row in related]
+        payload = dump({"相关记忆": context, "最近用户消息": recent, "用户原文": text})
 
         async def extract(stage, prompt):
             reply = await usage.ask(
-                stage, [SystemMessage(prompt), HumanMessage(payload)], [tool], "record_facts"
+                stage,
+                [SystemMessage(prompt), HumanMessage(payload)],
+                [RECORD_FACTS],
+                "record_facts",
             )
-            if len(reply.tool_calls) != 1:
+            if len(reply.tool_calls) != 1 or reply.tool_calls[0]["name"] != "record_facts":
                 raise ValueError("提取器未返回唯一的结构化结果")
             result = Extraction.model_validate(reply.tool_calls[0]["args"])
             if result.clarify:
-                return [], result.clarify
+                return await self.apply(source, text, []), result.clarify
             return await self.apply(source, text, result.facts), ""
 
         try:

@@ -118,3 +118,83 @@ async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, emb
             ("original", "早上七点")
         ]
         store.close()
+
+
+async def test_replay_after_restart_uses_receipt_without_resending_revoked_data(
+    tmp_path, embeddings
+):
+    path = str(tmp_path / "state.sqlite")
+    store = Memory(tmp_path / "memory.sqlite", embeddings)
+    pref = Fact(
+        action="add", key="课程时间", scope="通用", value="上午", evidence="上午", labels=[]
+    )
+    await store.apply("pref", "我喜欢上午上课", [pref])
+    request = "查一下明天的日程"
+    async with local_tools(tmp_path / "tools.sqlite") as tools:
+        async with AsyncSqliteSaver.from_conn_string(path) as cp:
+            app = Assistant(ScriptedModel(["明天上午有课"]), store, tools, cp)
+            assert await app.turn(request, "a", "2026-12-22", source="r") == "明天上午有课"
+        async with AsyncSqliteSaver.from_conn_string(path) as cp:
+            app = Assistant(ScriptedModel([]), store, tools, cp)
+            assert await app.turn(request, "a", "2026-12-22", source="r") == "明天上午有课"
+            assert app.trace["replayed"] and not app.trace["calls"] and not app.trace["tools"]
+            with pytest.raises(ValueError, match="当前会话"):
+                await app.turn(request, "b", "2026-12-22", source="r")
+            with pytest.raises(ValueError, match="同一消息"):
+                await app.turn("改时间", "a", "2026-12-22", source="r")
+            forget = pref.model_copy(update={"action": "forget", "value": "", "evidence": "忘掉"})
+            await store.apply("f", "忘掉我喜欢上午上课的偏好", [forget])
+            for source, text in [("r", request), ("pref", "我喜欢上午上课")]:
+                with pytest.raises(ValueError, match="遗忘"):
+                    await app.turn(text, "a", "2026-12-22", source=source)
+    store.close()
+
+
+async def test_clarification_replay_cannot_become_a_delete(tmp_path, embeddings):
+    ask = ("record_facts", {"facts": [], "clarify": "想忘掉早饭喝豆浆的偏好吗？"})
+    async with local_tools(tmp_path / "tools.sqlite") as tools:
+        store = Memory(":memory:", embeddings)
+        pref = Fact(
+            action="add", key="早餐", scope="通用", value="豆浆", evidence="豆浆", labels=[]
+        )
+        await store.apply("p", "早饭喝豆浆", [pref])
+        app = Assistant(ScriptedModel([ask]), store, tools, InMemorySaver())
+        for _ in range(2):
+            answer = await app.turn("忘掉那个偏好", "a", "2026-12-22", source="request")
+            assert answer == "想忘掉早饭喝豆浆的偏好吗？"
+        assert app.trace["replayed"] and not app.trace["calls"]
+        with pytest.raises(ValueError, match="当前会话"):
+            await app.turn("忘掉那个偏好", "b", "2026-12-22", source="request")
+        await store.apply(
+            "f",
+            "忘掉早餐偏好",
+            [pref.model_copy(update={"action": "forget", "value": "", "evidence": "忘掉"})],
+        )
+        with pytest.raises(ValueError, match="遗忘"):
+            await app.turn("忘掉那个偏好", "a", "2026-12-22", source="request")
+        store.close()
+
+
+async def test_indirect_answer_cannot_replay_after_forgetting(tmp_path, embeddings):
+    from langchain_core.messages import HumanMessage
+
+    async with local_tools(tmp_path / "tools.sqlite") as tools:
+        store = Memory(":memory:", embeddings)
+        pref = Fact(
+            action="add", key="早餐", scope="通用", value="豆浆", evidence="豆浆", labels=[]
+        )
+        await store.apply("p", "我喜欢豆浆", [pref])
+        app = Assistant(ScriptedModel(["早饭喝豆浆"]), store, tools, InMemorySaver())
+        history = [HumanMessage("我喜欢豆浆", id="p"), AIMessage("已了解")]
+        request = "查一下明天的日程"
+        app.memory.search = lambda *args: ({}, [])
+        await app.turn(request, "a", "2026-12-22", source="r", history=history)
+        assert not app.trace["contexts"][0]["selected"]
+        await store.apply(
+            "f",
+            "忘掉早餐偏好",
+            [pref.model_copy(update={"action": "forget", "value": "", "evidence": "忘掉"})],
+        )
+        with pytest.raises(ValueError, match="已遗忘"):
+            await app.turn(request, "a", "2026-12-22", source="r")
+        store.close()
