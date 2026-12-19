@@ -183,5 +183,24 @@
         "seconds": 9.635
       }
     }
+  },
+  "recheck": {
+    "run": "paired-1797696234344461400",
+    "manifest": {
+      "suite": "paired",
+      "variants": "C",
+      "seed": 20261219,
+      "model": "deepseek-flash",
+      "embedding": "qwen3-embedding:0.6b",
+      "day": "2026-12-21",
+      "sha256": "4ac2bf196454ed1d8aaa05ed45f5fb839880c6aa442b26513dfd8091b59b25d3",
+      "tasks": 60,
+      "workers": 6,
+      "commit": "6868ca8fa9ef462d5ec8cdf42c7f6d9e129390a1"
+    },
+    "ok": 60,
+    "input": 580234,
+    "injected": 54,
+    "repairs": 0
   }
 }

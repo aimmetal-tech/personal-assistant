@@ -7,7 +7,8 @@ digital-assistant/
 |-- docs/
 |   |-- PLAN.md, DESIGN.md        完整计划与技术设计
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
-|   |-- results/                  首轮冻结的脱敏逐项指标与运行清单
+|   |-- EVALUATION.md, RESUME.md  实测报告与简历材料
+|   |-- results/                  首轮及同集复验的逐项指标与清单
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- assistant/

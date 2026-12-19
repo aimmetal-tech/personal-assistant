@@ -2,6 +2,8 @@
 
 [项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
 
+[评测报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md) · [可复核的实测数据](docs/results/summary.json)
+
 基于 Python LangGraph 的命令行助理。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
 
 ## 启动
@@ -40,7 +42,7 @@ uv run --locked python -m assistant
 
 ```powershell
 uv run --locked python -m evals.run --suite dev --workers 4
-uv run --locked python -m evals.run --suite paired --workers 5
+uv run --locked python -m evals.run --suite paired --workers 6
 uv run --locked python -m evals.context_probe
 ```
 
@@ -58,11 +60,17 @@ uv run --locked python -m evals.longmemeval --sample-size 20
 
 ### 汇总与复验
 
-查看[首轮逐项指标](docs/results/summary.json)。汇总只保留测量值、合成任务 ID 与公开问题 ID。原始对话和运行数据库留在本机。下列占位符替换为上面三条实验命令打印的目录，输出位置必须尚未存在。
+查看[首轮逐项指标](docs/results/summary.json)。汇总只保留测量值、合成任务 ID 与公开问题 ID。原始对话和运行数据库留在本机。直接在当前版本执行上面的命令可测量当前实现。要按报告复现实验条件，请分别检出两个版本，每个版本先执行 `uv sync --locked`。
+
+| 代码版本 | 执行内容 |
+| --- | --- |
+| [2ba86b8](https://github.com/aimmetal-tech/personal-assistant/tree/2ba86b8) | 运行 `uv run --locked python -m evals.run --suite paired --workers 6` 以及前述公开题、长对话命令。 |
+| [6868ca8](https://github.com/aimmetal-tech/personal-assistant/tree/6868ca8) | 运行 `uv run --locked python -m evals.run --suite paired --variants C --workers 6`，只重跑 C 组。 |
+
+在带有 `evals/report.py` 的当前版本汇总。将占位路径换成各次命令打印的目录，使用全新输出目录。模型服务的输出会波动。
 
 ```powershell
-uv run --locked python -m evals.report --paired <三组运行目录> --public <公开题目录> --context <长对话目录> --out .local/report
-uv run --locked python -m evals.run --suite paired --variants C --workers 6
+uv run --locked python -m evals.report --paired ".local/runs/paired-三组编号" --public ".local/runs/public-公开题编号" --context ".local/runs/context-长对话编号" --recheck ".local/runs/paired-复验编号" --out .local/report
 ```
 
-最后一条只复验记忆组。三组对照需使用完整的 paired 运行，不能把两次不同版本的 C 混在同一批里。
+程序会校验样本、模型和日期，再把修订后的 C 组计数独立写入 `recheck.csv`。仅汇总首轮时省略 `--recheck` 及对应路径。
