@@ -11,6 +11,45 @@ from assistant.memory import Fact, Memory
 from assistant.retrieval import candidates, rank, terms
 
 
+async def test_invalid_quote_corrected_once(monkeypatch):
+    async def fake_embed(client, texts):
+        return np.array([[1, 0]] * len(texts), dtype=np.float32)
+
+    monkeypatch.setattr(memory, "embed", fake_embed)
+
+    class Quoter:
+        def __init__(self, fix):
+            self.fix = fix
+            self.stages = []
+
+        async def ask(self, stage, *args):
+            self.stages.append(stage)
+            value = change("早上").model_dump()
+            if stage == "extract" or not self.fix:
+                value["evidence"] = "未出现的引用"
+            return AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "id": "q",
+                        "name": "record_facts",
+                        "args": {"facts": [value], "clarify": ""},
+                        "type": "tool_call",
+                    }
+                ],
+            )
+
+    store = Memory(":memory:", None)
+    invalid = Quoter(False)
+    with pytest.raises(memory.UngroundedFact):
+        await store.observe(invalid, "a", "早上", np.zeros(2))
+    assert invalid.stages == ["extract", "repair"] and not store.active()
+    fixed = Quoter(True)
+    await store.observe(fixed, "b", "早上", np.zeros(2))
+    assert fixed.stages == ["extract", "repair"] and len(store.active()) == 1
+    store.close()
+
+
 def change(value):
     return Fact(
         action="add" if value else "forget",

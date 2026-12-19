@@ -11,4 +11,4 @@
 
 ## 下一检查点
 
-已冻结 30 对中文任务。6 个独立开发样例已完成三组共 18 次运行。公开题为清洗版 LongMemEval_S，抽测 20 道。按 [README](../README.md) 复现三组正式对照、上下文和检索消融。正式报告将写入 `docs/EVALUATION.md`，简历描述将写入 `docs/RESUME.md`。勿将开发集得分写作正式结果。
+首轮 60 条 × 3 组任务已执行，评测代码为 `2ba86b8`，原始计数见 [results/summary.json](results/summary.json)。当前组、完整历史组和自研记忆组分别完成 5、59、59 条。另有 20 道公开题及 3 组长对话对照。正式样本已经冻结，修复后的复验单独记录。后续完成 C 组复验并汇总到 `docs/EVALUATION.md` 和 `docs/RESUME.md`。

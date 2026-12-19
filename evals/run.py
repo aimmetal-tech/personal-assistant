@@ -104,7 +104,7 @@ async def replay(case, variant, model, client, tools, db):
     steps = []
     states = []
     trace = []
-    built = 0
+    built = None
     result = {"case": case["id"], "group": case["group"], "variant": variant}
     started = time.perf_counter()
     try:
@@ -138,7 +138,14 @@ async def replay(case, variant, model, client, tools, db):
                 mode: any(sources[s.row_id] == target for s in rank(scores, mode)[:5])
                 for mode in SIGNALS
             }
-            result.update(pool_size=len(pool), covered=target in sources.values(), hit=hit)
+            contexts = trace[0]["contexts"]
+            selected = contexts[0]["selected"] if contexts else []
+            result.update(
+                pool_size=len(pool),
+                covered=target in sources.values(),
+                hit=hit,
+                injected=any(sources[k] == target for k in selected),
+            )
         if case["expected"]["stale"]:
             result["stale"] = any(
                 e["start"] == case["expected"]["stale"] for e in states[-1]["events"]
@@ -153,7 +160,7 @@ async def replay(case, variant, model, client, tools, db):
         memory.close()
     return result | {
         "seconds": round(time.perf_counter() - started, 3),
-        "build_calls": built,
+        "build_calls": built if built is not None else len(app.usage.calls),
         "usage": app.usage.calls,
         "tools": steps,
         "states": states,
@@ -169,16 +176,17 @@ def load_cases(suite):
     return cases
 
 
-async def evaluate(suite, workers):
+async def evaluate(suite, workers, variants):
     model = chat_model()
     cases = load_cases(suite)
     out = Path(".local/runs") / f"{suite}-{time.time_ns()}"
     out.mkdir(parents=True)
-    plan = [(case, v) for case in cases for v in "ABC"]
+    plan = [(case, v) for case in cases for v in variants]
     random.Random(SEED).shuffle(plan)
     source = json.dumps([PROFILE, cases], sort_keys=True, ensure_ascii=False).encode()
     manifest = {
         "suite": suite,
+        "variants": variants,
         "seed": SEED,
         "model": os.environ["LLM_MODEL"],
         "embedding": EMBED_MODEL,
@@ -225,5 +233,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--suite", choices=("dev", "paired"), required=True)
     parser.add_argument("--workers", type=int, default=5)
+    parser.add_argument("--variants", choices=["ABC", "C"], default="ABC")
     args = parser.parse_args()
-    asyncio.run(evaluate(args.suite, args.workers))
+    asyncio.run(evaluate(args.suite, args.workers, args.variants))

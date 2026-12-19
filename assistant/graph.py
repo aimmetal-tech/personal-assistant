@@ -133,13 +133,17 @@ class Assistant:
             self.trace["candidates"] = [
                 {**asdict(s), "source": rows[s.row_id]["source"]} for s in scores
             ]
-            self.memories = [self.memory.describe(rows[s.row_id]) for s in rank(scores)[:5]]
+            # Keep weak candidates for offline diagnostics, not for personalization.
+            eligible = [s for s in scores if s.semantic >= 0.50]
+            self.memories = [self.memory.describe(rows[s.row_id]) for s in rank(eligible)[:5]]
         return {}
 
     async def build(self, state):
         header = f"今天是 {state['day']}。当前会话已确认的最近对象：{dump(state['active'])}。"
         if self.trace["memory_ops"]:
             header += "本轮已执行的记忆操作：" + dump(self.trace["memory_ops"])
+        if self.memories:
+            header += "仅在本次任务需要时使用匹配的偏好，回复中不要列出其他记忆。"
         full = self.variant == "B"
         ctx = await compose(
             self.usage,

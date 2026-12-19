@@ -7,6 +7,7 @@ digital-assistant/
 |-- docs/
 |   |-- PLAN.md, DESIGN.md        完整计划与技术设计
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
+|   |-- results/                  首轮冻结的脱敏逐项指标与运行清单
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- assistant/
@@ -24,9 +25,11 @@ digital-assistant/
 |   |-- cases/                    dev.jsonl 开发题与 paired.jsonl 冻结正式题
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
+|   |-- report.py                 从独立运行目录生成可核验的汇总表
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
 |-- tests/
 |   |-- test_eval.py              评分器、数据隔离和标签检查
+|   |-- test_report.py            配对口径与不完整记录
 |   |-- test_graph.py             图状态恢复和真实 MCP 联调
 |   |-- test_memory.py            记忆版本、排序与压缩
 |   `-- test_tools.py             跨进程读写与重放

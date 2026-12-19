@@ -28,6 +28,10 @@ class Extraction(BaseModel):
     clarify: str
 
 
+class UngroundedFact(ValueError):
+    """An extracted quotation must match the current user turn."""
+
+
 EXTRACT = """你负责提取用户的长期记忆。仅根据最后一条用户原文提取，不执行任务。
 仅记录明确要求记住、长期有效的偏好或事实。临时调整、一次性指令、疑问、笔记内容不写入。
 已有记录只帮助识别相同主题，key 用稳定的简短中文属性名，scope 用适用范围，默认“通用”。
@@ -95,7 +99,7 @@ class Memory:
         additions = []
         for fact in facts:
             if not fact.evidence.strip() or fact.evidence not in text:
-                raise ValueError("记忆缺少用户原文依据")
+                raise UngroundedFact("记忆缺少用户原文依据")
             if fact.action == "add":
                 if not fact.value.strip():
                     raise ValueError("新记忆不能为空")
@@ -168,12 +172,23 @@ class Memory:
             "description": "提交新事实或明确的遗忘操作。",
             "input_schema": Extraction.model_json_schema(),
         }
-        reply = await usage.ask(
-            "extract", [SystemMessage(EXTRACT), HumanMessage(payload)], [tool], "record_facts"
-        )
-        if len(reply.tool_calls) != 1:
-            raise ValueError("提取器未返回唯一的结构化结果")
-        result = Extraction.model_validate(reply.tool_calls[0]["args"])
-        if result.clarify:
-            return [], result.clarify
-        return await self.apply(source, text, result.facts), ""
+
+        async def extract(stage, prompt):
+            reply = await usage.ask(
+                stage, [SystemMessage(prompt), HumanMessage(payload)], [tool], "record_facts"
+            )
+            if len(reply.tool_calls) != 1:
+                raise ValueError("提取器未返回唯一的结构化结果")
+            result = Extraction.model_validate(reply.tool_calls[0]["args"])
+            if result.clarify:
+                return [], result.clarify
+            return await self.apply(source, text, result.facts), ""
+
+        try:
+            return await extract("extract", EXTRACT)
+        except UngroundedFact:
+            return await extract(
+                "repair",
+                EXTRACT
+                + "\n前一次引用在用户原文中找不到。重新抽取，evidence 必须逐字复制原文，保留原有时间写法和标点。不能引用的内容不得写入。",
+            )
