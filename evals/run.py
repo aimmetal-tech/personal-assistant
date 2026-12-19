@@ -108,6 +108,35 @@ def judge(case, stages, reply, tools):
     return "ok"
 
 
+def score(case, variant, states, reply, steps, trace):
+    """Score completed runs from stored snapshots. Labels never enter the assistant."""
+    status = judge(case, states, reply, steps)
+    result = {"status": status}
+    if variant == "C" and case["expected"]["source"] is not None:
+        target = str(case["expected"]["source"])
+        pool = trace[0].get("candidates", [])
+        sources = {s["row_id"]: s["source"] for s in pool}
+        scores = [
+            Score(**{k: s[k] for k in ("row_id", "semantic", "keyword", "entity")}) for s in pool
+        ]
+        hit = {
+            mode: any(sources[s.row_id] == target for s in rank(scores, mode)[:5])
+            for mode in SIGNALS
+        }
+        contexts = trace[0]["contexts"]
+        selected = contexts[0]["selected"] if contexts else []
+        result.update(
+            pool_size=len(pool),
+            covered=target in sources.values(),
+            hit=hit,
+            injected=any(sources[k] == target for k in selected),
+        )
+    forbidden = stale_times(case)
+    if forbidden:
+        result["stale"] = any(e["start"] in forbidden for e in states[-1]["events"])
+    return result
+
+
 async def replay(case, variant, model, client, tools, db):
     prepare(db, case)
     memory = Memory(":memory:", client)
@@ -142,31 +171,7 @@ async def replay(case, variant, model, client, tools, db):
                 steps += app.trace["tools"]
                 trace.append(app.trace)
             states.append(snapshot(db))
-        status = judge(case, states, reply, steps)
-        result.update(status=status, reply=reply)
-        if variant == "C" and case["expected"]["source"] is not None:
-            target = str(case["expected"]["source"])
-            pool = trace[0].get("candidates", [])
-            sources = {s["row_id"]: s["source"] for s in pool}
-            scores = [
-                Score(**{k: s[k] for k in ("row_id", "semantic", "keyword", "entity")})
-                for s in pool
-            ]
-            hit = {
-                mode: any(sources[s.row_id] == target for s in rank(scores, mode)[:5])
-                for mode in SIGNALS
-            }
-            contexts = trace[0]["contexts"]
-            selected = contexts[0]["selected"] if contexts else []
-            result.update(
-                pool_size=len(pool),
-                covered=target in sources.values(),
-                hit=hit,
-                injected=any(sources[k] == target for k in selected),
-            )
-        forbidden = stale_times(case)
-        if forbidden:
-            result["stale"] = any(e["start"] in forbidden for e in states[-1]["events"])
+        result.update(score(case, variant, states, reply, steps, trace), reply=reply)
     except (ValueError, httpx.HTTPError, APIError) as error:
         # Network exception bodies can echo request credentials or user content.
         detail = str(error)[:240] if isinstance(error, ValueError) else type(error).__name__

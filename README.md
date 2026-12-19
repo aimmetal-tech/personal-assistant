@@ -73,7 +73,7 @@ uv run --locked python -m evals.longmemeval --sample-size 20
 
 ### 汇总与复验
 
-查看[首轮逐项指标](docs/results/summary.json)。汇总只保留测量值、合成任务 ID 与公开问题 ID。原始对话和运行数据库留在本机。直接在当前版本执行上面的命令可测量当前实现。要按报告复现实验条件，请分别检出两个版本，每个版本先执行 `uv sync --locked`。
+查看[首轮逐项指标](docs/results/summary.json)。汇总保留运行版本与配置标识、测量值、合成任务标识与公开问题 ID。原始对话和运行数据库留在本机。直接在当前版本执行上面的命令可测量当前实现。复现旧报告需要 `deepseek-flash` 和本机 `qwen3-embedding:0.6b`。分别检出下列两个版本，每个版本先执行 `uv sync --locked`。
 
 | 代码版本 | 执行内容 |
 | --- | --- |
@@ -83,7 +83,9 @@ uv run --locked python -m evals.longmemeval --sample-size 20
 在带有 `evals/report.py` 的当前版本汇总。将占位路径换成各次命令打印的目录，使用全新输出目录。模型服务的输出会波动。
 
 ```powershell
-uv run --locked python -m evals.report --paired ".local/runs/paired-三组编号" --public ".local/runs/public-公开题编号" --context ".local/runs/context-长对话编号" --recheck ".local/runs/paired-复验编号" --out .local/report
+uv run --locked python -m evals.report --paired ".local/runs/paired-三组编号" --public ".local/runs/public-公开题编号" --context ".local/runs/context-长对话编号" --recheck ".local/runs/paired-复验编号" --holdout ".local/runs/holdout-独立题编号" --out .local/report
 ```
 
-程序会校验样本、模型和日期，再把修订后的 C 组计数独立写入 `recheck.csv`。仅汇总首轮时省略 `--recheck` 及对应路径。
+新清单记录 Git 提交、源码修改状态及依赖锁摘要。汇总时核验嵌入服务标识、日期、种子、任务集合、公开样本顺序和证据集合摘要，拒绝标记为有未提交源码的运行。程序按本机快照和候选记录复算业务状态与来源命中，核对逐轮用量、工具轨迹及长对话预期日程。旧日志未记录的嵌入计量保留为空。聊天和嵌入用量分别列出，`embedding_input_known` 只合计已返回的输入 Token，`embedding_unknown` 记录缺失次数。
+
+同集 C 组复验与独立题分别写入 `recheck.csv` 和 `holdout.csv`。不含独立题的旧实验省略 `--holdout` 和对应路径。仅汇总首轮时再省略 `--recheck` 和对应路径。

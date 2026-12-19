@@ -2,23 +2,91 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import statistics
 from collections import Counter
 from pathlib import Path
+
+from assistant.retrieval import SIGNALS
+from evals.context_probe import expected_events
+from evals.longmemeval import SHA256, SOURCE, TYPES
+from evals.run import DAY, FROZEN, SEED, load_cases, score
+
+MODES = ("full", "trim", "summary")
+EMBED_METRICS = (
+    "embedding_calls",
+    "embedding_ok",
+    "embedding_texts",
+    "embedding_input_known",
+    "embedding_unknown",
+)
+# Frozen ordered sample and evidence sets. Used only during scoring.
+SAMPLE_SHA256 = "5aac18d7b74fe66242069998052a1cf9c86e11e626aa883df7e5921351b9b61b"
+SCORE_FIELDS = {"status", "stale", "covered", "pool_size", "hit", "injected"}
+MANIFEST_FIELDS = {
+    "suite",
+    "variants",
+    "seed",
+    "model",
+    "embedding",
+    "embedding_id",
+    "day",
+    "sha256",
+    "tasks",
+    "workers",
+    "commit",
+    "dirty",
+    "lock_sha256",
+    "source",
+    "ids",
+}
 
 
 def records(folder):
     return [json.loads(s) for s in (folder / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
+def manifest(folder):
+    info = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    if info.get("dirty"):
+        raise ValueError("运行时存在未提交的源码修改，不能用于正式汇总")
+    return {key: value for key, value in info.items() if key in MANIFEST_FIELDS}
+
+
 def usage(calls):
+    extracts = [c for c in calls if c["stage"] in ("extract", "repair")]
     return {
         "calls": len(calls),
         "input": sum(c["input"] for c in calls),
         "output": sum(c["output"] for c in calls),
         "cached": sum(c["cache_read"] for c in calls),
+        "extract_calls": len(extracts),
+        "extract_input": sum(c["input"] for c in extracts),
+        "decision_input": sum(c["input"] for c in calls if c["stage"] == "decision"),
+        "summary_calls": sum(c["stage"] == "summary" for c in calls),
         "summary_input": sum(c["input"] for c in calls if c["stage"] == "summary"),
+    }
+
+
+def embedding_usage(record):
+    if "embeddings" not in record:
+        return dict.fromkeys(EMBED_METRICS)  # Legacy runs did not track embedding requests.
+    calls = record["embeddings"]
+    succeeded = [c for c in calls if c["status"] is not None and 200 <= c["status"] < 300]
+    return {
+        "embedding_calls": len(calls),
+        "embedding_ok": len(succeeded),
+        "embedding_texts": sum(c["items"] for c in succeeded),
+        "embedding_input_known": sum(c["input"] for c in calls if c["input"] is not None),
+        "embedding_unknown": sum(c["input"] is None for c in calls),
+    }
+
+
+def totals(rows, fields):
+    return {
+        field: sum(r[field] for r in rows) if all(r.get(field) is not None for r in rows) else None
+        for field in fields
     }
 
 
@@ -32,9 +100,18 @@ def csv_table(path, rows):
 def compact(r):
     tools = r["tools"]
     built = r["build_calls"]
-    if r["variant"] == "C" and not built and r["status"] == "error" and not r["trace"]:
+    if (
+        r["variant"] == "C"
+        and not built
+        and r["status"] == "error"
+        and "error_stage" not in r
+        and not r["trace"]
+    ):
         # The first frozen runner assigned the boundary only after all history extraction.
-        built = len(r["usage"])
+        for call in r["usage"]:
+            if call["stage"] not in ("extract", "repair"):
+                break
+            built += 1
     row = {
         "case": r["case"],
         "variant": r["variant"],
@@ -42,6 +119,7 @@ def compact(r):
         "status": r["status"],
         "seconds": r["seconds"],
         **usage(r["usage"]),
+        **embedding_usage(r),
         "build_input": sum(c["input"] for c in r["usage"][:built]),
         "injected": r.get("injected"),
         "repairs": sum(c["stage"] == "repair" for c in r["usage"]),
@@ -51,9 +129,36 @@ def compact(r):
         "pool_size": r.get("pool_size"),
         "covered": r.get("covered"),
     }
-    for mode in ("vector", "bm25", "hybrid"):
+    for mode in SIGNALS:
         row[mode] = r.get("hit", {}).get(mode)
     return row
+
+
+def cohort_metrics(rows):
+    passed = [r for r in rows if r["status"] == "ok"]
+    pairs = Counter(r["case"].rsplit("-", 1)[0] for r in passed)
+    return {
+        "ok": len(passed),
+        "total": len(rows),
+        "pairs_ok": sum(v == 2 for v in pairs.values()),
+        "stale": sum(r["stale"] is True for r in rows),
+        "stale_n": sum(r["stale"] is not None for r in rows),
+        "by_group": dict(Counter(r["group"] for r in passed)),
+        "status": dict(Counter(r["status"] for r in rows)),
+        "median_seconds": statistics.median(r["seconds"] for r in rows),
+        **totals(rows, (*usage([]), *EMBED_METRICS, "tools", "tools_ok", "build_input", "repairs")),
+    }
+
+
+def retrieval_metrics(rows):
+    measured = [r for r in rows if r["covered"] is not None]
+    return {
+        "n": len(measured),
+        "pool_gt5": sum(r["pool_size"] > 5 for r in measured),
+        **{m: sum(r[m] for r in measured) for m in ("covered", *SIGNALS)},
+        "injected": sum(r.get("injected") is True for r in measured),
+        "injected_n": sum(r.get("injected") is not None for r in measured),
+    }
 
 
 def aggregate(rows):
@@ -65,26 +170,7 @@ def aggregate(rows):
         slot[r["variant"]] = r
     if not data or any(set(c) != set("ABC") for c in data.values()):
         raise ValueError("有未配齐三组的任务")
-    result = {}
-    for label in "ABC":
-        cohort = [c[label] for c in data.values()]
-        passed = [c for c in cohort if c["status"] == "ok"]
-        totals = {
-            k: sum(c[k] for c in cohort)
-            for k in ("calls", "tools", "tools_ok", "input", "output", "cached", "build_input")
-        }
-        pairs = Counter(c["case"].rsplit("-", 1)[0] for c in passed)
-        result[label] = {
-            "ok": len(passed),
-            "total": len(cohort),
-            "pairs_ok": sum(v == 2 for v in pairs.values()),
-            "stale": sum(c["stale"] is True for c in cohort),
-            "stale_n": sum(c["stale"] is not None for c in cohort),
-            "by_group": dict(Counter(c["group"] for c in passed)),
-            "status": dict(Counter(c["status"] for c in cohort)),
-            "median_seconds": statistics.median(c["seconds"] for c in cohort),
-            **totals,
-        }
+    result = {label: cohort_metrics([c[label] for c in data.values()]) for label in "ABC"}
     valid = [
         c for c in data.values() if all(r["status"] != "error" and r["calls"] for r in c.values())
     ]
@@ -96,21 +182,141 @@ def aggregate(rows):
             "build": sum(c["C"]["build_input"] for c in group),
             "passed": {v: sum(c[v]["status"] == "ok" for c in group) for v in "ABC"},
         }
-    retr = [c["C"] for c in data.values() if c["C"]["covered"] is not None]
-    result["retrieval"] = {
-        "n": len(retr),
-        "pool_gt5": sum(c["pool_size"] > 5 for c in retr),
-        **{m: sum(r[m] for r in retr) for m in ("covered", "vector", "bm25", "hybrid")},
-    }
+    result["retrieval"] = retrieval_metrics([c["C"] for c in data.values()])
     return result
 
 
-def export(paired, public, context, out, recheck=None):
-    rows = sorted((compact(r) for r in records(paired)), key=lambda r: (r["case"], r["variant"]))
-    public_rows = [
-        {"id": r["id"], "kind": r["kind"], "total": r["total"], **r["hits"]}
-        for r in records(public)
-    ]
+def check_environment(info, baseline):
+    if info.get("lock_sha256") != baseline.get("lock_sha256"):
+        raise ValueError("依赖锁摘要不一致")
+    if info.get("embedding_id", info.get("embedding")) != baseline.get(
+        "embedding_id", baseline["embedding"]
+    ):
+        raise ValueError("嵌入服务或模型不一致")
+
+
+def rescore(r, case, info):
+    built, calls, trace = r["build_calls"], r["usage"], r["trace"]
+    if type(built) is not int or not 0 <= built <= len(calls):
+        raise ValueError("历史构建调用数越界")
+    failed = r["status"] == "error"
+    if failed:
+        # Interrupted legacy runs may have untraced calls or a missing build boundary.
+        if not r.get("error") or "state_at_failure" not in r:
+            raise ValueError("缺少错误记录或中断快照")
+        if "lock_sha256" not in info and "error_stage" not in r:
+            return {"status": "error"}
+        if r.get("error_stage") not in ("history", "turn") or (
+            r["error_stage"] == "history" and (trace or r["states"] or built != len(calls))
+        ):
+            raise ValueError("中断阶段与历史构建边界不一致")
+    elif not calls or len(r["states"]) != len(case["requests"]) or len(trace) != len(r["states"]):
+        raise ValueError("缺少业务快照或逐轮记录")
+    if (
+        [c for turn in trace for c in turn["calls"]] != calls[built:]
+        or [t for turn in trace for t in turn["tools"]] != r["tools"]
+        or (r["variant"] != "C" and built != 0)
+        or any(c["stage"] not in ("extract", "repair") for c in calls[:built])
+    ):
+        raise ValueError("业务快照、工具或模型用量与逐轮记录不一致")
+    if failed:
+        return {"status": "error"}
+    measured = score(case, r["variant"], r["states"], r["reply"], r["tools"], trace)
+    # The original three-way benchmark predates the injection counter.
+    if "variants" not in info:
+        measured.pop("injected", None)
+    return measured
+
+
+def task_rows(folder, suite, variants, baseline=None):
+    info = manifest(folder)
+    raw = records(folder)
+    if baseline is not None:
+        check_environment(info, baseline)
+        if any(info[k] != baseline[k] for k in ("model", "embedding", "day", "seed")):
+            raise ValueError("复验必须与首轮的模型、日期和种子一致")
+    cases = {c["id"]: c for c in load_cases(suite)}
+    expected = {(c["id"], c["group"], v) for c in cases.values() for v in variants}
+    if (
+        info["suite"] != suite
+        or info.get("variants", "ABC") != variants
+        or info["seed"] != SEED
+        or info["day"] != DAY
+        or info["sha256"] != FROZEN[suite][1]
+        or info["tasks"] != len(expected)
+        or len(raw) != len(expected)
+        or {(r["case"], r["group"], r["variant"]) for r in raw} != expected
+    ):
+        raise ValueError("任务清单与冻结题不一致，或存在缺项及重复")
+    rows = []
+    for r in raw:
+        if "lock_sha256" in info and "embeddings" not in r:
+            raise ValueError("缺少任务嵌入计量")
+        measured = rescore(r, cases[r["case"]], info)
+        if {k: r[k] for k in SCORE_FIELDS & r.keys()} != measured:
+            raise ValueError(f"任务判分与原始快照不符 {r['case']}")
+        rows.append(compact(r | measured))
+    rows.sort(key=lambda r: (r["case"], r["variant"]))
+    return info, rows
+
+
+def sample_digest(raw):
+    labels = [[r["id"], r["kind"], sorted(r["expected"])] for r in raw]
+    return hashlib.sha256(json.dumps(labels).encode()).hexdigest()
+
+
+def public_rows(folder, baseline):
+    info = manifest(folder)
+    check_environment({**info, "embedding": info["model"]}, baseline)
+    raw = records(folder)
+    if (
+        info["sha256"] != SHA256
+        or info["source"] != SOURCE.name
+        or info["seed"] != SEED
+        or sample_digest(raw) != SAMPLE_SHA256
+        or [r["id"] for r in raw] != info["ids"]
+        or len(set(info["ids"])) != 20
+        or info["model"] != baseline["embedding"]
+        or Counter(r["kind"] for r in raw) != Counter({kind: 5 for kind in TYPES})
+    ):
+        raise ValueError("公开题版本、样本或题目顺序不完整")
+    rows = []
+    for r in raw:
+        if "lock_sha256" in info and "embeddings" not in r:
+            raise ValueError("缺少公开题嵌入计量")
+        expected = set(r["expected"])
+        hits = {m: len(expected.intersection(r["retrieved"][m])) for m in SIGNALS}
+        if (
+            not expected
+            or len(expected) != len(r["expected"])
+            or len(expected) != r["total"]
+            or hits != r["hits"]
+            or set(r["retrieved"]) != set(SIGNALS)
+            or any(len(set(v)) != len(v) or len(v) > 5 for v in r["retrieved"].values())
+        ):
+            raise ValueError("公开题命中数或去重记录不一致")
+        rows.append(
+            {"id": r["id"], "kind": r["kind"], "total": r["total"], **hits, **embedding_usage(r)}
+        )
+    return info, rows
+
+
+def context_rows(folder, baseline):
+    info = None
+    if (folder / "manifest.json").exists() or "lock_sha256" in baseline:
+        info = manifest(folder)
+        if info["suite"] != "context" or any(
+            info[k] != baseline[k] for k in ("day", "model", "lock_sha256")
+        ):
+            raise ValueError("上下文实验模型、日期或依赖不一致")
+    raw = records(folder)
+    targets = expected_events()
+    for r in raw:
+        if targets.get(r["expected"]["title"]) != r["expected"]:
+            raise ValueError("上下文实验预期日程与预设不一致")
+        ok = r["actual"] == {"events": [r["expected"]], "todos": [], "notes": []}
+        if r["ok"] != ok or not r["calls"]:
+            raise ValueError("上下文实验判分与业务快照不一致或缺少用量")
     probes = [
         {
             "mode": r["mode"],
@@ -119,60 +325,54 @@ def export(paired, public, context, out, recheck=None):
             "seconds": r["elapsed"],
             **usage(r["calls"]),
         }
-        for r in records(context)
+        for r in raw
     ]
-    manifest = json.loads((paired / "manifest.json").read_text(encoding="utf-8"))
-    public_meta = json.loads((public / "manifest.json").read_text(encoding="utf-8"))
-    if (
-        len(rows) != manifest["tasks"]
-        or [r["id"] for r in public_rows] != public_meta["ids"]
-        or len(probes) != 9
-    ):
-        raise ValueError("未完成评测，暂不汇总")
+    expected = {(m, t) for m in MODES for t in targets}
+    if len(probes) != len(expected) or {(p["mode"], p["task"]) for p in probes} != expected:
+        raise ValueError("上下文实验必须包含相同三个任务的三组独立记录")
+    return info, probes
+
+
+def export(paired, public, context, out, recheck=None, holdout=None):
+    baseline, rows = task_rows(paired, "paired", "ABC")
+    public_meta, questions = public_rows(public, baseline)
+    context_meta, probes = context_rows(context, baseline)
     metrics = aggregate(rows)
     metrics["public"] = {
-        mode: statistics.mean(r[mode] / r["total"] for r in public_rows)
-        for mode in ("vector", "bm25", "hybrid")
+        mode: statistics.mean(r[mode] / r["total"] for r in questions) for mode in SIGNALS
     }
+    metrics["public_usage"] = totals(questions, EMBED_METRICS)
     metrics["context"] = {}
-    for mode in ("full", "trim", "summary"):
+    for mode in MODES:
         group = [r for r in probes if r["mode"] == mode]
         metrics["context"][mode] = {
             k: round(sum(r[k] for r in group), 3)
-            for k in ("ok", "calls", "input", "summary_input", "output", "seconds")
+            for k in ("ok", "calls", "input", "summary_calls", "summary_input", "output", "seconds")
         }
-    out.mkdir(parents=True, exist_ok=False)
-    for name, subset in (("tasks", rows), ("public", public_rows), ("context", probes)):
-        csv_table(out / f"{name}.csv", subset)
     evidence = {
         "runs": [p.name for p in (paired, public, context)],
-        "paired": manifest,
+        "paired": baseline,
         "public": public_meta,
+        "context": context_meta,
         "metrics": metrics,
     }
-    if recheck:
-        new = json.loads((recheck / "manifest.json").read_text(encoding="utf-8"))
-        if (
-            new.get("embedding_id", new["embedding"])
-            != manifest.get("embedding_id", manifest["embedding"])
-            or new["variants"] != "C"
-            or any(new[k] != manifest[k] for k in ("model", "embedding", "day", "sha256", "seed"))
-        ):
-            raise ValueError("复验必须与首轮的数据和模型一致")
-        latest = sorted((compact(r) for r in records(recheck)), key=lambda r: r["case"])
-        if [r["case"] for r in latest] != [r["case"] for r in rows if r["variant"] == "C"] or any(
-            r["variant"] != "C" for r in latest
-        ):
-            raise ValueError("复验缺少原始 C 组任务或含有重复任务")
-        csv_table(out / "recheck.csv", latest)
-        evidence["recheck"] = {
-            "run": recheck.name,
-            "manifest": new,
-            "ok": sum(r["status"] == "ok" for r in latest),
-            "input": sum(r["input"] for r in latest),
-            "injected": sum(r["injected"] is True for r in latest),
-            "repairs": sum(r["repairs"] for r in latest),
+    tables = {"tasks": rows, "public": questions, "context": probes}
+    for name, path, suite in (("recheck", recheck, "paired"), ("holdout", holdout, "holdout")):
+        if path is None:
+            continue
+        info, cases = task_rows(path, suite, "C", baseline)
+        tables[name] = cases
+        evidence[name] = {
+            "run": path.name,
+            "manifest": info,
+            **cohort_metrics(cases),
+            "injected": sum(r["injected"] is True for r in cases),
+            "retrieval": retrieval_metrics(cases),
         }
+    # Validate all related runs before publishing even the first output table.
+    out.mkdir(parents=True, exist_ok=False)
+    for name, subset in tables.items():
+        csv_table(out / f"{name}.csv", subset)
     (out / "summary.json").write_text(
         json.dumps(evidence, indent=2, ensure_ascii=False) + "\n", encoding="utf8"
     )
@@ -182,6 +382,7 @@ def export(paired, public, context, out, recheck=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--recheck", type=Path)
+    parser.add_argument("--holdout", type=Path)
     for key in ("paired", "public", "context", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
     export(**vars(parser.parse_args()))

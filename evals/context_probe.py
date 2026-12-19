@@ -21,6 +21,17 @@ from evals.manifest import write_manifest
 from evals.run import DAY, TOMORROW, prepare, snapshot
 
 
+def expected_events():
+    return {
+        name: {"id": 1, "title": name, "day": TOMORROW, "start": start, "minutes": minutes}
+        for name, start, minutes in [
+            ("文学沙龙", "10:20", 45),
+            ("小组讨论", "13:15", 35),
+            ("摄影例会", "16:40", 50),
+        ]
+    }
+
+
 def history(title, start, minutes):
     turns = [
         HumanMessage(
@@ -104,11 +115,8 @@ async def main():
         async with local_tools(path) as tools, httpx.AsyncClient(trust_env=False) as http:
             client = Embeddings(http)
             with (root / "runs.jsonl").open("w", encoding="utf8") as log:
-                for title, start, minutes in [
-                    ("文学沙龙", "10:20", 45),
-                    ("小组讨论", "13:15", 35),
-                    ("摄影例会", "16:40", 50),
-                ]:
+                for title, expected in expected_events().items():
+                    start, minutes = expected["start"], expected["minutes"]
                     for mode in ("full", "trim", "summary"):
                         prepare(db, {"note": None})
                         memory = Memory(":memory:", client)
@@ -128,13 +136,6 @@ async def main():
                             history=history(title, start, minutes),
                         )
                         state = snapshot(db)
-                        expected = {
-                            "id": 1,
-                            "title": title,
-                            "day": TOMORROW,
-                            "start": start,
-                            "minutes": minutes,
-                        }
                         ok = (
                             state["events"] == [expected]
                             and not state["todos"]
