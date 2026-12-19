@@ -89,6 +89,57 @@ def change(value):
     )
 
 
+async def test_one_off_followup_instruction_does_not_become_a_preference(embeddings):
+    quote = "没有默认时间先问我，不要从已有日程推断。"
+    rule = change("用户要求在缺少时间时先询问用户").model_copy(
+        update={"key": "时间确认方式", "evidence": quote}
+    )
+    store = Memory(":memory:", embeddings)
+    request = "请安排下周二的天文课。" + quote
+    assert await store.apply("a", request, [rule]) == []
+    assert not store.active() and store.processed("a", request)
+    mixed = "我通常早上学习。只在这周五改到晚上，" + quote
+    await store.apply("b", mixed, [change("早上"), rule])
+    assert await store.apply("mixed", "我习惯早上开会，明天访谈" + quote, [rule]) == []
+    assert [r["value"] for r in store.active().values()] == ["早上"]
+    assert store.db.execute("SELECT COUNT(*) FROM lexical").fetchone()[0] == 1
+    with pytest.raises(memory.UngroundedFact):
+        await store.apply("c", "请安排明天的天文课。", [rule])
+    assert not store.processed("c", "请安排明天的天文课。")
+    store.close()
+
+
+@pytest.mark.parametrize("lead", ["记住这条规则：新建访谈时，", "请记住以下规则：\n", "从明天起，"])
+async def test_explicit_followup_rule_and_later_forgetting_are_preserved(embeddings, lead):
+    quote = "若缺地点请先询问我。"
+    rule = change("新建访谈时，若缺地点先询问用户").model_copy(
+        update={"key": "访谈地点确认", "evidence": quote}
+    )
+    store = Memory(":memory:", embeddings)
+    await store.apply("a", lead + quote + "明天的访谈先留空。", [rule])
+    assert len(store.active()) == 1
+    assert await store.apply("echo", "这次按原规则，" + quote, [rule]) == []
+    await store.apply(
+        "b", "这次请忘掉这条规则：" + quote, [rule.model_copy(update={"action": "forget"})]
+    )
+    assert not store.active() and store.revoked_sources() == {"a", "echo", "b"}
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "明天访谈暂不定地点。若缺地点请先询问我，这条规则请记住。",
+        "所有访谈若缺地点请先询问我。明天访谈暂不定地点。",
+        "明天访谈先留空。所有访谈若缺地点请先询问我。",
+        "从下周一起，若缺地点请先询问我。",
+    ],
+)
+def test_explicit_instruction_survives_other_dated_tasks(text):
+    rule = change("若缺地点请先询问我")
+    assert not memory.temporary_clarification(text, rule)
+
+
 async def test_restated_preference_keeps_source_and_is_forgotten(embeddings):
     store = Memory(":memory:", embeddings)
     original = "我平时早上学习"

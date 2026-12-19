@@ -77,6 +77,44 @@ def task_only(text: str) -> bool:
     return any(re.fullmatch(pattern, request) for pattern in _TASK_ONLY)
 
 
+_ONE_OFF = re.compile(
+    r"本次|这次|此次|这回|本轮|今天|今晚|明天|明早|明晚|后天|[本下这](?:周|星期|礼拜|个月)"
+)
+_MISSING = re.compile(r"缺|没有|没说|未提供|未给|未知|不足|不清楚|不明确|不详|不确定|不完整|找不到")
+_ASK = re.compile(r"问我|先问|询问|追问|先.{0,5}确认|向我确认|跟我确认|与我确认")
+_SCOPE_CUE = re.compile(
+    rf"(?P<standing>从(?:{_ONE_OFF.pattern})[一二三四五六日天]?(?:起|开始)"
+    r"|记住|以后|今后|每次|每逢|长期|一直|一律|始终|总是|习惯|平时|通常|往后)"
+    rf"|(?P<task>{_ONE_OFF.pattern}|不要记住|别记住|不用记住)"
+)
+_KEEP_RULE = re.compile(
+    r"[，,。\s]*(?:这[条项个]?(?:规则|要求|偏好|习惯))?请?(?:你)?记住"
+    r"(?:这[条项个]?(?:规则|要求|偏好|习惯))?(?:[。！!，,\s]|$)"
+)
+
+
+def temporary_clarification(text: str, fact: Fact) -> bool:
+    """An instruction to ask for missing details in a specific task can look like a rule."""
+    if fact.action != "add" or not _ONE_OFF.search(text):
+        return False
+    quote = fact.evidence.strip()
+    if not (_MISSING.search(quote) and _ASK.search(quote) and _ASK.search(fact.value)):
+        return False
+    # The nearest scope cue can precede the quotation, including a rule on the
+    # next line after a colon. Don't borrow scope from an unrelated sentence.
+    for match in re.finditer(re.escape(quote), text):
+        prefix = re.sub(r"([:：])\s+", r"\1", text[: match.start()])
+        sentence = re.split(r"[。！？；;\n]", prefix)[-1] + quote
+        if _KEEP_RULE.match(text[match.end() :]):
+            return False
+        cues = list(_SCOPE_CUE.finditer(sentence))
+        if cues and cues[-1].lastgroup == "standing":
+            return False
+        if not cues and ("所有" in sentence or not _ONE_OFF.search(text[: match.end()])):
+            return False
+    return True
+
+
 EXTRACT = """你负责提取用户的长期记忆。仅根据最后一条用户原文提取，不执行任务。
 仅记录明确要求记住、长期有效的偏好或事实。临时调整、一次性指令、疑问、笔记内容不写入。
 临时调整时若明确重述已有偏好值，沿用原 key、scope、value 提交 add，引用本轮重述。只说默认不变则不添加。
@@ -176,7 +214,8 @@ class Memory:
                 raise UngroundedFact("记忆缺少用户原文依据")
             if fact.action == "add" and not fact.value.strip():
                 raise AssistantError("新记忆不能为空")
-        vectors = await self._vectors(facts)
+        proposals = [(f, temporary_clarification(text, f)) for f in facts]
+        vectors = await self._vectors([f for f, temporary in proposals if not temporary])
         updates = []
         with self.db:
             # A forget request can itself quote the value. Exclude that turn from future prompts.
@@ -192,7 +231,7 @@ class Memory:
                     or any(len(blob) != existing[1] for blob in vectors.values())
                 ):
                     raise AssistantError("新向量与记忆库的模型或维度不一致")
-            for fact in facts:
+            for fact, temporary in proposals:
                 key, scope = fact.key, fact.scope
                 if fact.action == "forget":
                     self.db.execute(
@@ -222,6 +261,10 @@ class Memory:
                     self.db.execute(
                         "INSERT OR IGNORE INTO repetitions VALUES(?,?)", (source, current[1])
                     )
+                    continue
+                # A temporary instruction must not create a new version. An exact
+                # repetition above still needs its source revoked on later forgetting.
+                if temporary:
                     continue
                 names = entities(fact.value) | {x.strip().lower() for x in fact.labels if x.strip()}
                 record = self.db.execute(
