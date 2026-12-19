@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import os
 import random
 import re
 import time
@@ -216,15 +215,15 @@ def load_cases(suite):
     return cases
 
 
-async def evaluate(suite, workers, variants):
+async def evaluate(suite, workers, variants, *, deepseek=False):
     if workers < 1:
         raise ValueError("至少需要一个 worker")
     async with embedding_client() as client:
-        await _evaluate(suite, workers, variants, client)
+        await _evaluate(suite, workers, variants, client, deepseek=deepseek)
 
 
-async def _evaluate(suite, workers, variants, client):
-    model = chat_model()
+async def _evaluate(suite, workers, variants, client, *, deepseek=False):
+    model = chat_model(deepseek=deepseek)
     cases = load_cases(suite)
     out = Path(".local/runs") / f"{suite}-{time.time_ns()}"
     out.mkdir(parents=True)
@@ -234,7 +233,7 @@ async def _evaluate(suite, workers, variants, client):
         "suite": suite,
         "variants": variants,
         "seed": SEED,
-        "model": os.environ["LLM_MODEL"],
+        "model": model.model,
         "embedding": client.model,
         "embedding_id": client.identity,
         "day": DAY,
@@ -277,6 +276,7 @@ if __name__ == "__main__":
     parser.add_argument("--suite", choices=("dev", "paired", "holdout"), required=True)
     parser.add_argument("--workers", type=int, default=5)
     parser.add_argument("--variants", choices=["ABC", "C"])
+    parser.add_argument("--deepseek", action="store_true", help="使用官方 DeepSeek Flash")
     args = parser.parse_args()
     variants = args.variants or ("C" if args.suite == "holdout" else "ABC")
-    asyncio.run(evaluate(args.suite, args.workers, variants))
+    asyncio.run(evaluate(args.suite, args.workers, variants, deepseek=args.deepseek))

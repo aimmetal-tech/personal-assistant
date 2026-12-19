@@ -9,15 +9,19 @@ from langchain_anthropic import ChatAnthropic
 from assistant import AssistantError
 
 
-def chat_model():
-    names = ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL")
+def chat_model(*, deepseek=False):
+    # Never combine credentials from one provider with another provider's URL.
+    names = ("DEEPSEEK_API_KEY",) if deepseek else ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
     missing = [name for name in names if not os.getenv(name, "").strip()]
     if missing:
         raise AssistantError("聊天配置缺少 " + "、".join(missing))
-    key = os.environ["LLM_API_KEY"]
+    key = os.environ[names[0]]
     if not key.isascii() or not key.isprintable() or " " in key:
-        raise AssistantError("LLM_API_KEY 格式无效")
-    base = os.environ["LLM_BASE_URL"].rstrip("/")
+        raise AssistantError(f"{names[0]} 格式无效")
+    if deepseek:
+        base, model = "https://api.deepseek.com/anthropic", "deepseek-flash"
+    else:
+        base, model = os.environ["LLM_BASE_URL"].rstrip("/"), os.environ["LLM_MODEL"]
     try:
         url = httpx.URL(base)
     except httpx.InvalidURL:
@@ -29,7 +33,7 @@ def chat_model():
     return ChatAnthropic(
         api_key=key,
         base_url=base,
-        model=os.environ["LLM_MODEL"],
+        model=model,
         max_tokens=1024,
         thinking={"type": "disabled"},
         timeout=70,

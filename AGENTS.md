@@ -9,14 +9,15 @@ digital-assistant/
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
 |   |-- EVALUATION.md, RESUME.md  历史实测报告与简历材料
 |   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
-|   |-- results/                  历史逐项指标与清单，qwen/ 单列新组合的七份脱敏表与清单
+|   |-- results/                  历史逐项指标与清单
+|   |   `-- qwen/                Qwen 六份脱敏 CSV 与一份 JSON 汇总清单
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
 |   |-- graph.py                  LangGraph 节点、状态和工具循环
-|   |-- model.py                  Messages API 与分步用量
+|   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
 |   |-- context.py                预算、滑动窗口和增量摘要
 |   |-- memory.py                 提取触发、用户事实、作用域、显式遗忘
@@ -48,6 +49,7 @@ digital-assistant/
 
 - 从根目录执行 `uv sync --locked`。运行 `uv run --locked python -m pytest -q`、`uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
 - `uv run --locked python -m assistant --check` 用合成输入实测两个服务，可能产生费用。`uv run --locked python -m assistant` 启动本地助理。检查点、有效记忆和业务记录分别保存在 .local/profile 下的三个数据库。工具循环回到上下文构建，只有新用户输入触发提取。
+- `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - 使用环境变量提供模型配置，禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。

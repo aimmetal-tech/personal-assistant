@@ -4,7 +4,7 @@
 
 [逐任务结果](results/qwen/tasks.csv) · [同集复验](results/qwen/recheck.csv) · [独立任务](results/qwen/holdout.csv) · [长对话](results/qwen/context.csv) · [公开题](results/qwen/public.csv) · [排名与分项得分](results/qwen/rankings.csv) · [清单与汇总](results/qwen/summary.json)
 
-本轮使用 `qwen4-max` 和远程 `qwen3.7-text-embedding-flash`。[原报告](EVALUATION.md)使用 `deepseek-flash` 和本机向量模型。当前聊天端点未提供该旧模型。前五节只报告本轮 Qwen 运行。第六节对齐两轮任务和题目 ID，区分整套系统的变化和嵌入检索的变化。
+本轮使用 `qwen4-max` 和远程 `qwen3.7-text-embedding-flash`。[原报告](EVALUATION.md)使用 `deepseek-flash` 和本机向量模型。Qwen 端点未提供该 DeepSeek 模型。前五节只报告本轮 Qwen 运行。第六节对齐两轮任务和题目 ID，区分整套系统的变化和嵌入检索的变化。
 
 ## 1. 记忆对任务执行的影响
 
@@ -60,7 +60,7 @@
 
 ## 3. 混合排序为何从 95% 降到 93%
 
-从清洗版 LongMemEval_S 按固定种子抽取四类各五题，ID 与原报告一致。每题保留完整干扰历史，以 2,400 字符分块，步长 2,200，取语义相似度最高的 60 块。每种策略按片段得分排序，同一会话只保留排在最前的片段，再取前五个不同会话。指标为每题命中的证据会话数除以本题证据会话总数，最后对 20 题等权平均。标签只用于评分和核验。此处没有调用聊天模型生成答案。
+清洗版 LongMemEval_S 排除 ID 以 `_abs` 结尾和证据标注为空的题目后，按固定种子抽取四类各五题，ID 与原报告一致。每题保留完整干扰历史，以 2,400 字符分块，步长 2,200，取语义相似度最高的 60 块。每种策略按片段得分排序，同一会话只保留排在最前的片段，再取前五个不同会话。指标为每题命中的证据会话数除以本题证据会话总数，最后对 20 题等权平均。证据 ID 和答案不进入向量化或排序。此处没有调用聊天模型生成答案。
 
 | 会话级 Recall@5 | 纯向量 | 向量 + BM25 | 向量 + BM25 + 实体 |
 | --- | ---: | ---: | ---: |

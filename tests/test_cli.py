@@ -58,7 +58,7 @@ async def test_preflight_uses_no_profile_and_checks_services_independently(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["assistant", "--check"])
-    monkeypatch.setattr(cli, "chat_model", Chat)
+    monkeypatch.setattr(cli, "chat_model", lambda **kwargs: Chat())
     monkeypatch.setattr(cli, "embedding_client", client)
     assert await cli.main() == int(mode != "ok")
     out, err = capsys.readouterr()
@@ -78,6 +78,41 @@ async def test_missing_chat_and_partial_embedding_configuration(monkeypatch, cap
     assert await cli.check_services() == 1
     err = capsys.readouterr().err
     assert "LLM_API_KEY" in err and "EMBEDDING_MODEL" in err and "never-echo" not in err
+
+
+def test_deepseek_is_explicit_and_cannot_mix_keys_or_base_urls(monkeypatch):
+    monkeypatch.setattr("assistant.model.ChatAnthropic", lambda **kwargs: kwargs)
+    monkeypatch.setenv("LLM_BASE_URL", "https://configured.example")
+    monkeypatch.setenv("LLM_API_KEY", "configured")
+    monkeypatch.setenv("LLM_MODEL", "original")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
+        chat_model(deepseek=True)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "separate")
+    alternate = chat_model(deepseek=True)
+    assert alternate["base_url"] == "https://api.deepseek.com/anthropic"
+    assert alternate["api_key"] == "separate" and alternate["model"] == "deepseek-flash"
+    original = chat_model()
+    assert original["base_url"] == "https://configured.example"
+    assert original["api_key"] == "configured" and original["model"] == "original"
+    for name in ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
+        monkeypatch.delenv(name)
+    assert chat_model(deepseek=True) == alternate
+    with pytest.raises(ValueError, match="LLM_API_KEY"):
+        chat_model()
+
+
+async def test_deepseek_flag_routes_the_probe(monkeypatch):
+    seen = []
+
+    async def check(*, deepseek):
+        seen.append(deepseek)
+        return 0
+
+    monkeypatch.setattr(sys, "argv", ["assistant", "--check", "--deepseek"])
+    monkeypatch.setattr(cli, "check_services", check)
+    assert await cli.main() == 0
+    assert seen == [True]
 
 
 def test_rejects_malformed_key_before_opening_http_client(monkeypatch):

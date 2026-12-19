@@ -8,7 +8,9 @@
 
 ## 启动
 
-使用 Python 3.12 和 uv。设置 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。对话和记忆提取服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。
+使用 Python 3.12 和 uv。默认读取 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。对话和记忆提取服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。
+
+**使用 DeepSeek 官方服务时，只需额外设置 `DEEPSEEK_API_KEY` 并在命令中加 `--deepseek`。** 该选项固定使用 `https://api.deepseek.com/anthropic` 和 `deepseek-flash`，不读取默认聊天配置。根据 [2026-12-14 官方更新日志](https://api-docs.deepseek.com/zh-cn/updates/)，本轮对应 DeepSeek-V4.1-Flash-1214。别名的实际版本可能随服务更新。省略选项时仍使用原有 `LLM_*` 配置。两套聊天密钥互不替代。
 
 嵌入服务独立配置，助理和评测共用同一套设置。
 
@@ -24,6 +26,13 @@ uv run --locked python -m assistant
 ```
 
 可选的 `--check` 会向配置的聊天服务发一条固定的工具调用测试，向嵌入服务发送两条合成短句，可能产生费用。它检查聊天用量、工具参数和向量格式，不打开个人数据库，不执行工具。两个服务独立报告结果，任一失败时退出码为 1。
+
+```powershell
+uv run --locked python -m assistant --deepseek --check
+uv run --locked python -m assistant --deepseek
+```
+
+切换聊天服务不改变嵌入配置和本地用户目录。交互模式会向选定的聊天服务发送本轮消息和相关上下文。只想验证连接时使用 `--check`。
 
 输入“我平时喜欢上午九点复习算法”，随后用 `/new` 打开新会话。输入“按我的习惯明天安排一个小时复习算法，再加一个关联复盘待办”，然后说“把这条日程改成90分钟”。`/trace` 显示实际召回、预算、工具结果和用量。`/resume main` 回到首次会话，`/exit` 退出。
 
@@ -57,7 +66,7 @@ uv run --locked python -m assistant
 
 ```powershell
 uv run --locked python -m evals.run --suite dev --workers 4
-uv run --locked python -m evals.run --suite paired --workers 6
+uv run --locked python -m evals.run --suite paired --workers 5
 uv run --locked python -m evals.context_probe
 uv run --locked python -m evals.run --suite holdout --variants C --workers 3
 ```
@@ -65,6 +74,8 @@ uv run --locked python -m evals.run --suite holdout --variants C --workers 3
 前两条命令在相同快照下比较当前会话、完整历史、按需记忆。正式集 60 条，每条三次，按工具库最终状态计分。第三条命令固定召回为空，用三段长对话单独比较全历史、只裁剪与按需摘要。
 
 第四条命令使用独立的 10 对中文合成任务。它们在记忆策略定稿后编写，包含相似活动名、工作日与周末、临时例外、偏好重述、纠正和遗忘。默认只跑 C 组，沿用业务状态判分规则。正式集和独立集均校验合成个人资料与全部任务的摘要，结果分开统计。
+
+上面四条命令均可追加 `--deepseek` 以使用 DeepSeek 官方聊天服务。清单记录实际选择的模型名。公开题只调用嵌入服务，不需要聊天选项。
 
 公开题使用 [LongMemEval 清洗版](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned)。将历史文本切块，使用当前配置的嵌入服务生成向量，再在本地检索并聚合为不同的证据会话。不会把题目答案或证据标识放进检索文本。远程模式会产生额外嵌入请求，评测的聊天 Token 统计不包含这些请求。
 

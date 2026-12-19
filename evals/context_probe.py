@@ -1,8 +1,8 @@
 """Compare context strategies on the same synthetic long thread and empty recall set."""
 
+import argparse
 import asyncio
 import json
-import os
 import time
 from contextlib import closing
 from pathlib import Path
@@ -103,13 +103,13 @@ def history(title, start, minutes):
     return turns
 
 
-async def main():
+async def main(*, deepseek=False):
+    model = chat_model(deepseek=deepseek)
     root = Path(".local/runs") / f"context-{time.time_ns()}"
     root.mkdir(parents=True)
-    write_manifest(root, {"suite": "context", "model": os.environ["LLM_MODEL"], "day": DAY})
+    write_manifest(root, {"suite": "context", "model": model.model, "day": DAY})
     print(root, flush=True)
     path = root / "tools.sqlite"
-    model = chat_model()
     with closing(connect(path)) as db:
         # Empty recall is fixed in this experiment, independent of embedding configuration.
         async with local_tools(path) as tools, httpx.AsyncClient(trust_env=False) as http:
@@ -155,4 +155,6 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--deepseek", action="store_true", help="使用官方 DeepSeek Flash")
+    asyncio.run(main(deepseek=parser.parse_args().deepseek))

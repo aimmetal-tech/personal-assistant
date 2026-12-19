@@ -32,11 +32,11 @@ def error_message(error):
     return "服务配置或结构化返回值格式无效"
 
 
-async def check_services():
+async def check_services(*, deepseek=False):
     """Probe fixed synthetic inputs, without opening a profile or executing tools."""
     failed = False
     try:
-        usage = Usage(chat_model())
+        usage = Usage(chat_model(deepseek=deepseek))
         tool = {
             "name": "confirm",
             "description": "确认连接测试",
@@ -108,10 +108,14 @@ async def interact(app):
 async def main():
     parser = argparse.ArgumentParser(prog="python -m assistant", description="本地私人助理")
     parser.add_argument("--check", action="store_true", help="用合成内容检查聊天和嵌入接口后退出")
-    if parser.parse_args().check:
-        return await check_services()
+    parser.add_argument(
+        "--deepseek", action="store_true", help="使用官方 DeepSeek Flash 和 DEEPSEEK_API_KEY"
+    )
+    args = parser.parse_args()
+    if args.check:
+        return await check_services(deepseek=args.deepseek)
     try:
-        async with assistant(Path(".local/profile")) as app:
+        async with assistant(Path(".local/profile"), deepseek=args.deepseek) as app:
             await interact(app)
     except SERVICE_ERRORS as error:
         print(f"助理启动失败，{error_message(error)}", file=sys.stderr)
