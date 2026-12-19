@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 748" width="800" height="748" role="img" aria-labelledby="t d">
+<title id="t">私人助理的调用路径和数据归属</title>
+<desc id="d">每次用户输入先处理记忆，再检索并选择上下文。工具结果只回到上下文构建节点，避免重复提取。LangGraph 负责单轮编排，长期记忆与 MCP 业务数据分别存储。</desc>
+<defs>
+<marker id="f" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.7" markerHeight="5.7" orient="auto-start-reverse">
+<path d="M0 0L10 5L0 10Z" fill="#55738c"/>
+</marker>
+<marker id="g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.7" markerHeight="5.7" orient="auto-start-reverse">
+<path d="M0 0L10 5L0 10Z" fill="#006d61"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="800" height="748" rx="20" fill="#f7f9fc"/>
+<g font-family="Source Han Sans SC, Noto Sans CJK SC, Microsoft YaHei, Microsoft YaHei UI, sans-serif">
+<rect x="16" y="117" width="380" height="500" rx="18" fill="#eaf1fd" stroke="#ccdaef" stroke-width="1.7"/>
+<text x="38" y="151" font-size="21" fill="#245799" font-weight="700" text-anchor="start">LangGraph</text>
+<text x="376" y="151" font-size="17" fill="#245799" font-weight="400" text-anchor="end">每轮执行</text>
+<rect x="38" y="20" width="336" height="76" rx="12" fill="#163755" stroke="#163755" stroke-width="1.7"/>
+<text x="206" y="51" font-size="22" fill="#fff" font-weight="700" text-anchor="middle">本地对话入口</text>
+<text x="206" y="79" font-size="18" fill="#e6f0ff" font-weight="400" text-anchor="middle">用户请求、会话 ID、当前时间</text>
+<rect x="518" y="20" width="260" height="76" rx="12" fill="#fff" stroke="#c9d6e3" stroke-width="1.7"/>
+<text x="648" y="51" font-size="21" fill="#1d3854" font-weight="700" text-anchor="middle">会话检查点</text>
+<text x="648" y="79" font-size="18" fill="#475e73" font-weight="400" text-anchor="middle">近期对话和当前任务</text>
+<path d="M379 58H513" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)" marker-start="url(#f)"/>
+<text x="446" y="44" font-size="16" fill="#475e73" font-weight="700" text-anchor="middle">恢复与保存</text>
+<rect x="38" y="170" width="336" height="78" rx="12" fill="#ffffff" stroke="#a9bfdf" stroke-width="1.7"/>
+<text x="206" y="201" font-size="21" fill="#245799" font-weight="700" text-anchor="middle">1  处理本轮记忆</text>
+<text x="206" y="230" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">提取新事实，处理显式指令</text>
+<rect x="38" y="278" width="336" height="78" rx="12" fill="#ffffff" stroke="#a9bfdf" stroke-width="1.7"/>
+<text x="206" y="309" font-size="21" fill="#245799" font-weight="700" text-anchor="middle">2  检索与排序</text>
+<text x="206" y="338" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">向量召回，关键词与实体加分</text>
+<rect x="38" y="386" width="336" height="78" rx="12" fill="#ffffff" stroke="#a9bfdf" stroke-width="1.7"/>
+<text x="206" y="417" font-size="21" fill="#245799" font-weight="700" text-anchor="middle">3  构建上下文</text>
+<text x="206" y="446" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">动态预算、滑动窗口、按需摘要</text>
+<rect x="38" y="510" width="336" height="78" rx="12" fill="#ffffff" stroke="#a9bfdf" stroke-width="1.7"/>
+<text x="206" y="541" font-size="21" fill="#245799" font-weight="700" text-anchor="middle">4  模型决策</text>
+<text x="206" y="570" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">选择工具、追问或答复</text>
+<path d="M206 96V166" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)"/>
+<path d="M206 248V274" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)"/>
+<path d="M206 356V382" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)"/>
+<path d="M206 464V506" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)"/>
+<rect x="518" y="170" width="260" height="186" rx="12" fill="#fff" stroke="#b6c8dc" stroke-width="1.7"/>
+<text x="648" y="205" font-size="21" fill="#1d3854" font-weight="700" text-anchor="middle">自研长期记忆</text>
+<text x="648" y="234" font-size="18" fill="#475e73" font-weight="400" text-anchor="middle">SQLite 与 FTS5</text>
+<path d="M539 251H757" stroke="#d7e0ea"/>
+<text x="648" y="281" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">事实、版本和来源</text>
+<text x="648" y="312" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">向量、关键词和实体</text>
+<text x="648" y="339" font-size="16" fill="#475e73" font-weight="400" text-anchor="middle">按用户隔离</text>
+<path d="M374 217H514" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)"/>
+<text x="446" y="205" font-size="16" fill="#475e73" font-weight="700" text-anchor="middle">追加或管理</text>
+<path d="M518 319H378" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)"/>
+<text x="446" y="306" font-size="16" fill="#475e73" font-weight="700" text-anchor="middle">候选记忆</text>
+<rect x="518" y="510" width="260" height="78" rx="12" fill="#dff5ef" stroke="#9bcbbf" stroke-width="1.7"/>
+<text x="648" y="542" font-size="21" fill="#006d61" font-weight="700" text-anchor="middle">5  ToolNode</text>
+<text x="648" y="571" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">校验参数，调用工具</text>
+<path d="M374 548H514" fill="none" stroke="#006d61" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#g)"/>
+<text x="446" y="535" font-size="16" fill="#006d61" font-weight="700" text-anchor="middle">需要工具</text>
+<path d="M648 510V424H378" fill="none" stroke="#006d61" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#g)"/>
+<text x="519" y="410" font-size="17" fill="#006d61" font-weight="700" text-anchor="middle">返回结果，重算预算</text>
+<rect x="518" y="645" width="260" height="84" rx="12" fill="#fff" stroke="#9bcbbf" stroke-width="1.7"/>
+<text x="648" y="678" font-size="21" fill="#006d61" font-weight="700" text-anchor="middle">本地 MCP Server</text>
+<text x="648" y="708" font-size="18" fill="#1d3854" font-weight="400" text-anchor="middle">日程、待办和笔记库</text>
+<path d="M648 592V641" fill="none" stroke="#006d61" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<text x="663" y="623" font-size="17" fill="#006d61" font-weight="700" text-anchor="start">stdio</text>
+<rect x="38" y="645" width="336" height="84" rx="12" fill="#163755" stroke="#163755" stroke-width="1.7"/>
+<text x="206" y="678" font-size="22" fill="#fff" font-weight="700" text-anchor="middle">回复用户</text>
+<text x="206" y="708" font-size="18" fill="#e6f0ff" font-weight="400" text-anchor="middle">核对写入结果，说明未完成项</text>
+<path d="M206 588V641" fill="none" stroke="#55738c" stroke-linejoin="round" stroke-width="2.4" marker-end="url(#f)"/>
+<text x="220" y="623" font-size="16" fill="#475e73" font-weight="700" text-anchor="start">无需继续调用</text>
+</g>
+</svg>

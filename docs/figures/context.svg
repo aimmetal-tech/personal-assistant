@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 562" width="740" height="562" role="img" aria-labelledby="graph-title graph-desc">
+<title id="graph-title">把复习改成 90 分钟</title>
+<desc id="graph-desc">上下文构建节点结合请求、短期记忆、长期偏好和工具结果。模型通过 MCP 修改已有日程，工具结果返回后按新的预算构建上下文，核对后告知用户。</desc>
+<defs>
+<marker id="na" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M0 0L10 5L0 10Z" fill="#627990"/>
+</marker>
+<marker id="te" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M0 0L10 5L0 10Z" fill="#066459"/>
+</marker>
+</defs>
+<rect width="740" height="562" rx="18" fill="#f6f9fc"/>
+<g font-family="Source Han Sans SC, Noto Sans CJK SC, Microsoft YaHei, Microsoft YaHei UI, sans-serif">
+<rect x="20" y="18" width="224" height="84" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="14"/>
+<text x="132" y="51" font-size="21" font-weight="700" fill="#182e46" text-anchor="middle">用户追问</text>
+<text x="132" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">“改成 90 分钟”</text>
+<path d="M132 102V131" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
+<rect x="258" y="18" width="224" height="84" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="14"/>
+<text x="370" y="51" font-size="21" font-weight="700" fill="#182e46" text-anchor="middle">短期记忆</text>
+<text x="370" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">上次创建的日程 ID</text>
+<path d="M370 102V131" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
+<rect x="496" y="18" width="224" height="84" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="14"/>
+<text x="608" y="51" font-size="21" font-weight="700" fill="#182e46" text-anchor="middle">长期记忆</text>
+<text x="608" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">当前有效的时间偏好</text>
+<path d="M608 102V131" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
+<rect x="20" y="135" width="700" height="166" fill="#fff" stroke="#adbfd0" stroke-width="1.5" rx="14"/>
+<text x="46" y="171" font-size="22" font-weight="700" fill="#182e46" text-anchor="start">每轮重新分配 Token 预算</text>
+<path d="M45 187H695" stroke="#d8e1eb"/>
+<text x="46" y="217" font-size="18" font-weight="700" fill="#066459" text-anchor="start">固定保留</text>
+<text x="200" y="217" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">用户指令、日程 ID 和必须遵守的约束</text>
+<text x="46" y="249" font-size="18" font-weight="700" fill="#066459" text-anchor="start">按需选取</text>
+<text x="200" y="249" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">近期对话、相关偏好和必要的工具结果</text>
+<text x="46" y="281" font-size="18" font-weight="700" fill="#066459" text-anchor="start">超限再摘要</text>
+<text x="200" y="281" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">移除无关信息后，压缩仍放不下的旧内容</text>
+<path d="M177 301V365" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
+<text x="196" y="340" font-size="17" font-weight="400" fill="#445870" text-anchor="start">本轮上下文</text>
+<path d="M563 369V305" fill="none" stroke="#066459" stroke-width="2.2" marker-end="url(#te)"/>
+<text x="579" y="340" font-size="17" font-weight="400" fill="#066459" text-anchor="start">工具结果</text>
+<rect x="20" y="369" width="314" height="82" fill="#e7effc" stroke="#abc2e7" stroke-width="1.5" rx="14"/>
+<text x="177" y="402" font-size="21" font-weight="700" fill="#274f96" text-anchor="middle">模型选择下一步</text>
+<text x="177" y="431" font-size="18" font-weight="400" fill="#182e46" text-anchor="middle">调用工具或返回结果</text>
+<rect x="406" y="369" width="314" height="82" fill="#e1f4ee" stroke="#99c8be" stroke-width="1.5" rx="14"/>
+<text x="563" y="402" font-size="21" font-weight="700" fill="#066459" text-anchor="middle">本地 MCP Server</text>
+<text x="563" y="431" font-size="18" font-weight="400" fill="#182e46" text-anchor="middle">更新原日程并回读</text>
+<path d="M334 410H402" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
+<path d="M177 451V486" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
+<rect x="20" y="490" width="700" height="54" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="11"/>
+<text x="45" y="524" font-size="18" font-weight="700" fill="#066459" text-anchor="start">核验通过</text>
+<text x="166" y="524" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">复习已改为 90 分钟，开始时间不变，仍只有一条日程。</text>
+</g>
+</svg>

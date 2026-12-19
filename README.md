@@ -1,5 +1,7 @@
 # 私人助理
 
+[项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
+
 用 Python 在本地管理日程、待办和笔记。每个用户的业务数据存入独立的 SQLite 文件。
 
 ## 本地 MCP 服务

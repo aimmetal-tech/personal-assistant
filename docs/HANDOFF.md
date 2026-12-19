@@ -1,0 +1,13 @@
+# 私人助理交接说明
+
+先看 [开发清单](CHECKLIST.md)，需要了解设计取舍时再看 [架构与数据结构](DESIGN.md) 和 [项目计划](PLAN.md)。这里记录可从 Git 恢复的状态。正式数据只引用已完成且有记录的运行。
+
+## 已在 main 验证
+
+- `bb30caa` 提供 9 个真实 MCP 工具、SQLite 持久化和跨进程集成测试。已覆盖日程冲突、重放、空更新、错误类型、重连和待办关联。
+- 用 Python 3.12 和 uv 在根目录运行 `uv sync --locked`，随后执行 `uv run --locked python -m pytest -q`。
+- 模型接口已在开发机试通。新环境需自行提供 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL` 及本地 `qwen3-embedding:0.6b`。私有数据与凭据不入库。
+
+## 下一检查点
+
+记忆、上下文、LangGraph 运行时和评测代码在开发中。先核对最新提交，按清单完成状态隔离与摘要预算测试，再运行冻结的评测。正式结果写入 `docs/EVALUATION.md`，简历描述写入 `docs/RESUME.md`。
