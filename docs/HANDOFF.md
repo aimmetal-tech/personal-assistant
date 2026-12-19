@@ -11,4 +11,4 @@
 
 ## 下一检查点
 
-下一步冻结 30 对中文任务并运行三组对照。先跑开发样例确认用量与评分。公开题使用清洗版 LongMemEval_S。正式结果写入 `docs/EVALUATION.md`，简历描述写入 `docs/RESUME.md`。
+已冻结 30 对中文任务。6 个独立开发样例已完成三组共 18 次运行。公开题为清洗版 LongMemEval_S，抽测 20 道。按 [README](../README.md) 复现三组正式对照、上下文和检索消融。正式报告将写入 `docs/EVALUATION.md`，简历描述将写入 `docs/RESUME.md`。勿将开发集得分写作正式结果。

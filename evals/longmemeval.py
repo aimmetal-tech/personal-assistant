@@ -1,0 +1,147 @@
+"""Evidence-session retrieval on a frozen subset. Labels are used only to score results."""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import random
+import sqlite3
+import time
+from pathlib import Path
+
+import httpx
+import numpy as np
+
+from assistant.retrieval import EMBED_MODEL, SIGNALS, candidates, embed, entities, rank, terms
+
+SOURCE = Path(".local/data/longmemeval_s_cleaned.json")
+SHA256 = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
+TYPES = ("single-session-preference", "multi-session", "temporal-reasoning", "knowledge-update")
+SEED = 20261219
+
+
+def select(data, n):
+    rng = random.Random(SEED)
+    sample = []
+    for i, kind in enumerate(TYPES):
+        pool = sorted(
+            (
+                c
+                for c in data
+                if c["question_type"] == kind
+                and not c["question_id"].endswith("_abs")
+                and c["answer_session_ids"]
+            ),
+            key=lambda c: c["question_id"],
+        )
+        sample.extend(rng.sample(pool, n // 4 + int(i < n % 4)))
+    return sample
+
+
+def chunks(case):
+    result = []
+    for session_id, turns in zip(
+        case["haystack_session_ids"], case["haystack_sessions"], strict=True
+    ):
+        text = "\n".join(f"{t['role']}: {t['content']}" for t in turns)
+        for start in range(0, len(text), 2200):
+            result.append((session_id, text[start : start + 2400]))
+    return result
+
+
+async def cached_vectors(client, cache, texts):
+    keys = [hashlib.sha256((EMBED_MODEL + "\n" + s).encode()).digest() for s in texts]
+    rows = {}
+    missing = {}
+    for key, text in zip(keys, texts, strict=True):
+        row = cache.execute("SELECT vector FROM cache WHERE id=?", (key,)).fetchone()
+        if row:
+            rows[key] = np.frombuffer(row[0], dtype=np.float32)
+        else:
+            missing[key] = text
+    unique = list(missing)
+    for start in range(0, len(unique), 8):
+        batch = unique[start : start + 8]
+        vectors = await embed(client, [missing[k] for k in batch])
+        with cache:
+            for key, vec in zip(batch, vectors, strict=True):
+                cache.execute("INSERT INTO cache VALUES(?,?)", (key, vec.tobytes()))
+                rows[key] = vec
+    return np.stack([rows[k] for k in keys])
+
+
+async def retrieve(client, cache, case):
+    source, texts = zip(*chunks(case), strict=True)
+    vectors = await cached_vectors(client, cache, [case["question"], *texts])
+    ids = list(range(len(texts)))
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE VIRTUAL TABLE lexical USING fts5(tokens)")
+    db.executemany(
+        "INSERT INTO lexical(rowid,tokens) VALUES(?,?)",
+        ((i, terms(t)) for i, t in enumerate(texts)),
+    )
+    scores = candidates(
+        db,
+        case["question"],
+        vectors[0],
+        ids,
+        vectors[1:],
+        {i: entities(t) for i, t in enumerate(texts)},
+    )
+    db.close()
+    return {
+        mode: list(dict.fromkeys(source[s.row_id] for s in rank(scores, mode)))[:5]
+        for mode in SIGNALS
+    }
+
+
+def load_sample(n):
+    with SOURCE.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != SHA256:
+            raise ValueError("公开数据文件摘要不匹配")
+    return select(json.loads(SOURCE.read_text(encoding="utf-8")), n)
+
+
+async def main(n):
+    sample = load_sample(n)
+    out = Path(".local/runs") / f"public-{time.time_ns()}"
+    out.mkdir(parents=True)
+    info = {
+        "source": SOURCE.name,
+        "sha256": SHA256,
+        "seed": SEED,
+        "model": EMBED_MODEL,
+        "ids": [c["question_id"] for c in sample],
+    }
+    (out / "manifest.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    cache = sqlite3.connect(".local/data/embeddings.sqlite")
+    cache.execute("CREATE TABLE IF NOT EXISTS cache(id BLOB PRIMARY KEY,vector BLOB)")
+    records = []
+    print(out, flush=True)
+    async with httpx.AsyncClient(trust_env=False) as client:
+        with (out / "runs.jsonl").open("w", encoding="utf-8") as f:
+            for case in sample:
+                predicted = await retrieve(client, cache, case)
+                expected = set(case["answer_session_ids"])
+                hits = {m: len(expected.intersection(v)) for m, v in predicted.items()}
+                record = {
+                    "id": case["question_id"],
+                    "kind": case["question_type"],
+                    "expected": sorted(expected),
+                    "retrieved": predicted,
+                    "hits": hits,
+                    "total": len(expected),
+                }
+                records.append(record)
+                print(json.dumps(record), file=f, flush=True)
+                print(len(records), record["kind"], hits, len(expected), flush=True)
+    cache.close()
+    report = {m: sum(r["hits"][m] / r["total"] for r in records) / len(records) for m in SIGNALS}
+    (out / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(report)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sample-size", type=int, default=20)
+    asyncio.run(main(parser.parse_args().sample_size))

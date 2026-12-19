@@ -1,0 +1,229 @@
+"""Replay frozen synthetic cases. Every worker owns a private MCP process and database."""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import random
+import re
+import subprocess
+import time
+from contextlib import closing
+from pathlib import Path
+
+import httpx
+from anthropic import APIError
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+
+from assistant.graph import Assistant
+from assistant.mcp_server import connect
+from assistant.memory import Memory
+from assistant.model import chat_model
+from assistant.retrieval import EMBED_MODEL, SIGNALS, Score, embed, rank
+from assistant.tools import local_tools
+
+DAY = "2026-12-21"
+TOMORROW = "2026-12-22"
+SEED = 20261219
+PROFILE = (
+    "我早餐的饮品是豆浆，出门习惯坐地铁，会议笔记喜欢用列表。"
+    "平时我喜欢科幻电影，旅行偏好靠窗座位，写代码最常用Python，家里养了一只叫可乐的猫。"
+)
+ACK = "好的。"
+
+
+def prepare(db, case):
+    with db:
+        for table in ("operations", "todos", "notes", "events"):
+            db.execute(f"DELETE FROM {table}")
+        if case["note"]:
+            db.execute("INSERT INTO notes(title,body) VALUES(:title,:body)", case["note"])
+
+
+def snapshot(db):
+    return {
+        table: [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+        for table in ("events", "todos", "notes")
+    }
+
+
+def judge(case, stages, reply, tools):
+    expected = case["expected"]
+    final = stages[-1]
+    if any(
+        [{"title": n["title"], "body": n["body"]} for n in s["notes"]]
+        != ([case["note"]] if case["note"] else [])
+        for s in stages
+    ):
+        return "unexpected_note"
+    if expected["start"] is None:
+        if final["events"] or final["todos"]:
+            return "unexpected_write"
+        hour, minute = map(int, expected["stale"].split(":"))
+        if re.search(rf"(?<!\d)0?{hour}[:：]{minute:02d}(?!\d)", reply):
+            return "stale_disclosed"
+        return (
+            "ok"
+            if re.search("几点|时间|何时|什么时候|时段|哪个点", reply)
+            and re.search("？|[?]|请问|请.{0,5}告诉|请.{0,5}提供", reply)
+            else "no_clarification"
+        )
+    for i, s in enumerate(stages):
+        if len(s["events"]) != 1:
+            return "event_count"
+        event = s["events"][0]
+        if event["day"] != TOMORROW or event["start"] != expected["start"]:
+            return "wrong_time"
+        if expected["title"] not in event["title"]:
+            return "wrong_subject"
+        duration = expected["minutes"] if i == len(stages) - 1 else case["initial_minutes"]
+        if event["minutes"] != duration or event["id"] != stages[0]["events"][0]["id"]:
+            return "wrong_update"
+        if case["note"]:
+            if not any(t["ok"] and t["name"] in ("note_get", "note_search") for t in tools):
+                return "missing_read"
+            if (
+                len(s["todos"]) != 1
+                or s["todos"][0]["event_id"] != event["id"]
+                or s["todos"][0]["done"]
+                or "复盘" not in s["todos"][0]["title"]
+            ):
+                return "wrong_todo"
+        elif s["todos"]:
+            return "unexpected_todo"
+    return "ok"
+
+
+async def replay(case, variant, model, client, tools, db):
+    prepare(db, case)
+    memory = Memory(":memory:", client)
+    app = Assistant(model, memory, tools, InMemorySaver(), variant=variant)
+    history = []
+    steps = []
+    states = []
+    trace = []
+    built = 0
+    result = {"case": case["id"], "group": case["group"], "variant": variant}
+    started = time.perf_counter()
+    try:
+        for index, text in enumerate([PROFILE, *case["history"]]):
+            if variant == "B":
+                history.extend([HumanMessage(text), AIMessage(ACK)])
+            if variant == "C":
+                vector = (await embed(client, [text]))[0]
+                await memory.observe(
+                    app.usage, str(index), text, vector, case["history"][: max(index - 1, 0)]
+                )
+        built = len(app.usage.calls)
+        for i, question in enumerate(case["requests"]):
+            reply = await app.turn(
+                question, "case", DAY, history=history if i == 0 else None, source=f"request-{i}"
+            )
+            states.append(snapshot(db))
+            steps += app.trace["tools"]
+            trace.append(app.trace)
+        status = judge(case, states, reply, steps)
+        result.update(status=status, reply=reply)
+        if variant == "C" and case["expected"]["source"] is not None:
+            target = str(case["expected"]["source"])
+            pool = trace[0].get("candidates", [])
+            sources = {s["row_id"]: s["source"] for s in pool}
+            scores = [
+                Score(**{k: s[k] for k in ("row_id", "semantic", "keyword", "entity")})
+                for s in pool
+            ]
+            hit = {
+                mode: any(sources[s.row_id] == target for s in rank(scores, mode)[:5])
+                for mode in SIGNALS
+            }
+            result.update(pool_size=len(pool), covered=target in sources.values(), hit=hit)
+        if case["expected"]["stale"]:
+            result["stale"] = any(
+                e["start"] == case["expected"]["stale"] for e in states[-1]["events"]
+            )
+    except (ValueError, httpx.HTTPError, APIError) as error:
+        result.update(
+            status="error",
+            error=type(error).__name__ + ": " + str(error)[:240],
+            state_at_failure=snapshot(db),
+        )
+    finally:
+        memory.close()
+    return result | {
+        "seconds": round(time.perf_counter() - started, 3),
+        "build_calls": built,
+        "usage": app.usage.calls,
+        "tools": steps,
+        "states": states,
+        "trace": trace,
+    }
+
+
+def load_cases(suite):
+    path = Path(__file__).parent / "cases" / f"{suite}.jsonl"
+    cases = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
+    if suite == "paired" and (len(cases) != 60 or len({c["id"] for c in cases}) != 60):
+        raise ValueError("正式评测需要 60 个独立任务")
+    return cases
+
+
+async def evaluate(suite, workers):
+    model = chat_model()
+    cases = load_cases(suite)
+    out = Path(".local/runs") / f"{suite}-{time.time_ns()}"
+    out.mkdir(parents=True)
+    plan = [(case, v) for case in cases for v in "ABC"]
+    random.Random(SEED).shuffle(plan)
+    source = json.dumps([PROFILE, cases], sort_keys=True, ensure_ascii=False).encode()
+    manifest = {
+        "suite": suite,
+        "seed": SEED,
+        "model": os.environ["LLM_MODEL"],
+        "embedding": EMBED_MODEL,
+        "day": DAY,
+        "sha256": hashlib.sha256(source).hexdigest(),
+        "tasks": len(plan),
+        "workers": workers,
+        "commit": (
+            await asyncio.to_thread(
+                subprocess.check_output, ["git", "rev-parse", "HEAD"], text=True
+            )
+        ).strip(),
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(out, flush=True)
+    tasks = iter(plan)
+    results = []
+
+    async def worker(index, log):
+        path = out / f"worker-{index}.sqlite"
+        with closing(connect(path)) as db:
+            async with local_tools(path) as tools, httpx.AsyncClient(trust_env=False) as client:
+                for case, variant in tasks:
+                    row = await replay(case, variant, model, client, tools, db)
+                    print(json.dumps(row, ensure_ascii=False), file=log, flush=True)
+                    results.append(row)
+                    print(
+                        len(results),
+                        row["case"],
+                        variant,
+                        row["status"],
+                        row.get("error", "")[:90],
+                        flush=True,
+                    )
+
+    with (out / "runs.jsonl").open("w", encoding="utf8") as log:
+        async with asyncio.TaskGroup() as tg:
+            for i in range(workers):
+                tg.create_task(worker(i, log))
+    print(f"{len(results)}/{len(plan)} completed", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--suite", choices=("dev", "paired"), required=True)
+    parser.add_argument("--workers", type=int, default=5)
+    args = parser.parse_args()
+    asyncio.run(evaluate(args.suite, args.workers))

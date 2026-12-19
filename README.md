@@ -31,3 +31,25 @@ uv run --locked python -m assistant
 时间按北京时间解释，日程限制在同一天。写操作须携带稳定的 `operation_id`，重复请求复用原回执。
 
 运行 `uv run --locked python -m pytest -q` 重放集成测试。
+
+## 复现评测
+
+在仓库根目录运行，结果写入独立的 `.local/runs/` 子目录。开发集、正式对照和长对话实验会产生实际模型调用。开发题和正式题均为合成中文场景，业务数据与个人日程隔离。
+
+```powershell
+uv run --locked python -m evals.run --suite dev --workers 4
+uv run --locked python -m evals.run --suite paired --workers 5
+uv run --locked python -m evals.context_probe
+```
+
+前两条命令在相同快照下比较当前会话、完整历史、按需记忆。正式集 60 条，每条三次，按工具库最终状态计分。最后一条命令固定召回为空，用三段长对话单独比较全历史、只裁剪与按需摘要。
+
+公开题使用 [LongMemEval 清洗版](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned)。在本地以历史文本分块检索，再聚合为不同的证据会话。不会把题目答案或证据标识放进检索文本。
+
+```powershell
+New-Item -ItemType Directory -Path .local/data -Force
+curl.exe -fL https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json -o .local/data/longmemeval_s_cleaned.json
+uv run --locked python -m evals.longmemeval --sample-size 20
+```
+
+程序会校验 SHA-256 摘要。使用固定种子 20261219 分层抽样，只汇报 20 题的会话级 Recall@5。
