@@ -9,10 +9,10 @@ import sqlite3
 import time
 from pathlib import Path
 
-import httpx
 import numpy as np
 
-from assistant.retrieval import EMBED_MODEL, SIGNALS, candidates, embed, entities, rank, terms
+from assistant.embeddings import embedding_client
+from assistant.retrieval import SIGNALS, candidates, entities, rank, terms
 
 SOURCE = Path(".local/data/longmemeval_s_cleaned.json")
 SHA256 = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
@@ -50,20 +50,33 @@ def chunks(case):
 
 
 async def cached_vectors(client, cache, texts):
-    keys = [hashlib.sha256((EMBED_MODEL + "\n" + s).encode()).digest() for s in texts]
+    space = client.identity
+    keys = [hashlib.sha256((space + "\n" + s).encode()).digest() for s in texts]
+    cache.execute("CREATE TABLE IF NOT EXISTS dimensions(space TEXT PRIMARY KEY, size INTEGER)")
+    stored = cache.execute("SELECT size FROM dimensions WHERE space=?", (space,)).fetchone()
+    size = stored[0] if stored else None
     rows = {}
     missing = {}
     for key, text in zip(keys, texts, strict=True):
         row = cache.execute("SELECT vector FROM cache WHERE id=?", (key,)).fetchone()
         if row:
             rows[key] = np.frombuffer(row[0], dtype=np.float32)
+            if size is None:
+                size = rows[key].size
+            if rows[key].size != size:
+                raise ValueError("嵌入缓存维度不一致")
         else:
             missing[key] = text
     unique = list(missing)
     for start in range(0, len(unique), 8):
         batch = unique[start : start + 8]
-        vectors = await embed(client, [missing[k] for k in batch])
+        vectors = await client.embed([missing[k] for k in batch])
+        if size is None:
+            size = vectors.shape[1]
+        if vectors.shape[1] != size:
+            raise ValueError("新向量与嵌入缓存维度不一致")
         with cache:
+            cache.execute("INSERT OR IGNORE INTO dimensions VALUES(?,?)", (space, size))
             for key, vec in zip(batch, vectors, strict=True):
                 cache.execute("INSERT INTO cache VALUES(?,?)", (key, vec.tobytes()))
                 rows[key] = vec
@@ -106,19 +119,20 @@ async def main(n):
     sample = load_sample(n)
     out = Path(".local/runs") / f"public-{time.time_ns()}"
     out.mkdir(parents=True)
-    info = {
-        "source": SOURCE.name,
-        "sha256": SHA256,
-        "seed": SEED,
-        "model": EMBED_MODEL,
-        "ids": [c["question_id"] for c in sample],
-    }
-    (out / "manifest.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
-    cache = sqlite3.connect(".local/data/embeddings.sqlite")
-    cache.execute("CREATE TABLE IF NOT EXISTS cache(id BLOB PRIMARY KEY,vector BLOB)")
-    records = []
-    print(out, flush=True)
-    async with httpx.AsyncClient(trust_env=False) as client:
+    async with embedding_client() as client:
+        info = {
+            "source": SOURCE.name,
+            "sha256": SHA256,
+            "seed": SEED,
+            "model": client.model,
+            "embedding_id": client.identity,
+            "ids": [c["question_id"] for c in sample],
+        }
+        (out / "manifest.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+        cache = sqlite3.connect(".local/data/embeddings.sqlite")
+        cache.execute("CREATE TABLE IF NOT EXISTS cache(id BLOB PRIMARY KEY,vector BLOB)")
+        records = []
+        print(out, flush=True)
         with (out / "runs.jsonl").open("w", encoding="utf-8") as f:
             for case in sample:
                 predicted = await retrieve(client, cache, case)

@@ -10,6 +10,7 @@ import httpx
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from assistant.embeddings import Embeddings
 from assistant.graph import Assistant
 from assistant.mcp_server import connect
 from assistant.memory import Memory
@@ -96,7 +97,9 @@ async def main():
     path = root / "tools.sqlite"
     model = chat_model()
     with closing(connect(path)) as db:
-        async with local_tools(path) as tools, httpx.AsyncClient(trust_env=False) as client:
+        # Empty recall is fixed in this experiment, independent of embedding configuration.
+        async with local_tools(path) as tools, httpx.AsyncClient(trust_env=False) as http:
+            client = Embeddings(http)
             with (root / "runs.jsonl").open("w", encoding="utf8") as log:
                 for title, start, minutes in [
                     ("文学沙龙", "10:20", 45),

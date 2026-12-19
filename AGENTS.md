@@ -16,6 +16,7 @@ digital-assistant/
 |   |-- __main__.py               交互入口，会话切换和追踪
 |   |-- graph.py                  LangGraph 节点、状态和工具循环
 |   |-- model.py                  Messages API 与分步用量
+|   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
 |   |-- context.py                预算、滑动窗口和增量摘要
 |   |-- memory.py                 提取触发、用户事实、作用域、显式遗忘
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
@@ -29,6 +30,8 @@ digital-assistant/
 |   |-- report.py                 从独立运行目录生成可核验的汇总表
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
 |-- tests/
+|   |-- conftest.py               离线测试用固定向量
+|   |-- test_embeddings.py        接口协议、批量顺序、配置与索引隔离
 |   |-- test_eval.py              评分器、数据隔离和标签检查
 |   |-- test_report.py            配对口径与不完整记录
 |   |-- test_graph.py             图状态恢复和真实 MCP 联调

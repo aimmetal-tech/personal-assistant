@@ -8,11 +8,17 @@
 
 ## 启动
 
-使用 Python 3.12、uv 和 Ollama。设置 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。嵌入在本机完成，记忆提取和对话会把相关内容发送给已配置的模型服务。
+使用 Python 3.12 和 uv。设置 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。对话和记忆提取服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。
+
+嵌入服务独立配置，助理和评测共用同一套设置。
+
+- **远程嵌入**。同时设置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`。使用兼容 OpenAI 的 HTTPS 服务，地址可填到 `/v1` 或完整的 `/embeddings` 端点。请求使用 Bearer 鉴权，每批最多 8 条。远程模式会发送待嵌入的用户输入、偏好事实或评测文本。配置缺项或请求失败时直接报错。
+- **本机嵌入**。不设置上述三个嵌入变量，启动 Ollama 并运行 `ollama pull qwen3-embedding:0.6b`。对话和记忆提取仍使用配置的聊天模型。
+
+切换嵌入服务或模型后，已有事实的索引不能复用。请恢复原配置，或在新工作目录使用独立的 `.local/profile/`。程序不会自动上传或覆盖旧库。只轮换密钥不影响索引。
 
 ```powershell
 uv sync --locked
-ollama pull qwen3-embedding:0.6b
 uv run --locked python -m assistant
 ```
 
@@ -28,7 +34,7 @@ uv run --locked python -m assistant
 
 图的工具回路从模型决策经过 ToolNode 回到上下文构建。预算按本地估算控制，优先保留指令、业务 ID 和成对的调用记录。超过窗口才压缩旧轮次。诊断与评测使用服务返回的实际用量。
 
-首轮评测后对模型实际使用的记忆加了语义相似度下限 0.50，原始候选仍用于离线消融。新事实引用必须是用户原文片段。仅当引用失配时再提取一次，仍不匹配就中止写入，两次调用均计入消耗。
+实际注入记忆的语义相似度下限默认为 0.50。仅对 `qwen3.7-text-embedding-flash`，当候选的关键词得分为该批最高且覆盖全部命中实体（两项归一化得分均为 1）时，下限放宽到 0.45。原始候选仍用于离线消融。新事实引用必须是用户原文片段。仅当引用失配时再提取一次，仍不匹配就中止写入，两次调用均计入消耗。
 
 ## 本地 MCP 服务
 
@@ -50,7 +56,7 @@ uv run --locked python -m evals.context_probe
 
 前两条命令在相同快照下比较当前会话、完整历史、按需记忆。正式集 60 条，每条三次，按工具库最终状态计分。最后一条命令固定召回为空，用三段长对话单独比较全历史、只裁剪与按需摘要。
 
-公开题使用 [LongMemEval 清洗版](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned)。在本地以历史文本分块检索，再聚合为不同的证据会话。不会把题目答案或证据标识放进检索文本。
+公开题使用 [LongMemEval 清洗版](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned)。将历史文本切块，使用当前配置的嵌入服务生成向量，再在本地检索并聚合为不同的证据会话。不会把题目答案或证据标识放进检索文本。远程模式会产生额外嵌入请求，评测的聊天 Token 统计不包含这些请求。
 
 ```powershell
 New-Item -ItemType Directory -Path .local/data -Force

@@ -17,11 +17,12 @@ from anthropic import APIError
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from assistant.embeddings import embedding_client
 from assistant.graph import Assistant
 from assistant.mcp_server import connect
 from assistant.memory import Memory
 from assistant.model import chat_model
-from assistant.retrieval import EMBED_MODEL, SIGNALS, Score, embed, rank
+from assistant.retrieval import SIGNALS, Score, rank
 from assistant.tools import local_tools
 
 DAY = "2026-12-21"
@@ -112,7 +113,7 @@ async def replay(case, variant, model, client, tools, db):
             if variant == "B":
                 history.extend([HumanMessage(text), AIMessage(ACK)])
             if variant == "C":
-                vector = (await embed(client, [text]))[0]
+                vector = (await client.embed([text]))[0]
                 await memory.observe(
                     app.usage, str(index), text, vector, case["history"][: max(index - 1, 0)]
                 )
@@ -177,6 +178,11 @@ def load_cases(suite):
 
 
 async def evaluate(suite, workers, variants):
+    async with embedding_client() as client:
+        await _evaluate(suite, workers, variants, client)
+
+
+async def _evaluate(suite, workers, variants, client):
     model = chat_model()
     cases = load_cases(suite)
     out = Path(".local/runs") / f"{suite}-{time.time_ns()}"
@@ -189,7 +195,8 @@ async def evaluate(suite, workers, variants):
         "variants": variants,
         "seed": SEED,
         "model": os.environ["LLM_MODEL"],
-        "embedding": EMBED_MODEL,
+        "embedding": client.model,
+        "embedding_id": client.identity,
         "day": DAY,
         "sha256": hashlib.sha256(source).hexdigest(),
         "tasks": len(plan),
@@ -208,7 +215,7 @@ async def evaluate(suite, workers, variants):
     async def worker(index, log):
         path = out / f"worker-{index}.sqlite"
         with closing(connect(path)) as db:
-            async with local_tools(path) as tools, httpx.AsyncClient(trust_env=False) as client:
+            async with local_tools(path) as tools:
                 for case, variant in tasks:
                     row = await replay(case, variant, model, client, tools, db)
                     print(json.dumps(row, ensure_ascii=False), file=log, flush=True)

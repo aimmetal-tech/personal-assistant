@@ -5,27 +5,9 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-import httpx
 import numpy as np
 
-EMBED_MODEL = "qwen3-embedding:0.6b"
 SIGNALS = ("vector", "bm25", "hybrid")
-
-
-async def embed(client: httpx.AsyncClient, texts: list[str]) -> np.ndarray:
-    response = await client.post(
-        "http://127.0.0.1:11434/api/embed",
-        json={"model": EMBED_MODEL, "input": texts, "truncate": False},
-        timeout=120,
-    )
-    response.raise_for_status()
-    vectors = np.asarray(response.json()["embeddings"], dtype=np.float32)
-    if vectors.ndim != 2 or len(vectors) != len(texts) or not np.isfinite(vectors).all():
-        raise ValueError("Ollama 返回的向量格式错误")
-    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-    if (norms == 0).any():
-        raise ValueError("Ollama 返回零向量")
-    return vectors / norms
 
 
 def terms(text: str) -> str:
@@ -49,6 +31,19 @@ class Score:
     semantic: float
     keyword: float
     entity: float
+
+
+def eligible(score: Score, model: str) -> bool:
+    """Gate personalization only. Keep the full candidate pool for evaluation."""
+    if score.semantic >= 0.50:
+        return True
+    # On this model, even exact activity matches can sit below the Ollama cutoff.
+    return (
+        model == "qwen3.7-text-embedding-flash"
+        and score.semantic >= 0.45
+        and score.keyword == 1.0
+        and score.entity == 1.0
+    )
 
 
 def rank(scores: list[Score], mode: str = "hybrid") -> list[Score]:

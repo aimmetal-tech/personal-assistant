@@ -152,8 +152,11 @@ def export(paired, public, context, out, recheck=None):
     }
     if recheck:
         new = json.loads((recheck / "manifest.json").read_text(encoding="utf-8"))
-        if new["variants"] != "C" or any(
-            new[k] != manifest[k] for k in ("model", "embedding", "day", "sha256", "seed")
+        if (
+            new.get("embedding_id", new["embedding"])
+            != manifest.get("embedding_id", manifest["embedding"])
+            or new["variants"] != "C"
+            or any(new[k] != manifest[k] for k in ("model", "embedding", "day", "sha256", "seed"))
         ):
             raise ValueError("复验必须与首轮的数据和模型一致")
         latest = sorted((compact(r) for r in records(recheck)), key=lambda r: r["case"])

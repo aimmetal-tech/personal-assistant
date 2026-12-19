@@ -1,10 +1,7 @@
-import httpx
-import numpy as np
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from assistant import graph, memory
 from assistant.graph import Assistant
 from assistant.memory import Fact, Memory
 from assistant.tools import local_tools
@@ -31,7 +28,7 @@ class ScriptedModel:
         return item
 
 
-async def test_graph_resumes_and_replays_only_once(tmp_path):
+async def test_graph_resumes_and_replays_only_once(tmp_path, embeddings):
     create = (
         "calendar_create",
         {"title": "复习", "day": "2026-12-23", "start": "09:00", "minutes": 60},
@@ -47,8 +44,8 @@ async def test_graph_resumes_and_replays_only_once(tmp_path):
     ]
     model = ScriptedModel(answers)
     db = tmp_path / "tools.sqlite"
-    async with local_tools(db) as tools, httpx.AsyncClient() as client:
-        store = Memory(tmp_path / "memory.sqlite", client)
+    async with local_tools(db) as tools:
+        store = Memory(tmp_path / "memory.sqlite", embeddings)
         for text in ("创建复习日程", "修改为90分钟"):
             async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "state.sqlite")) as cp:
                 app = Assistant(model, store, tools, cp, variant="A")
@@ -61,12 +58,7 @@ async def test_graph_resumes_and_replays_only_once(tmp_path):
         store.close()
 
 
-async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, monkeypatch):
-    async def fake_embed(client, texts):
-        return np.ones((len(texts), 1), dtype=np.float32)
-
-    monkeypatch.setattr(memory, "embed", fake_embed)
-    monkeypatch.setattr(graph, "embed", fake_embed)
+async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, embeddings):
     model = ScriptedModel(
         [
             ("calendar_update", {"event_id": 1, "start": "20:00"}),
@@ -85,7 +77,7 @@ async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, mon
                 "operation_id": "seed",
             }
         )
-        store = Memory(":memory:", None)
+        store = Memory(":memory:", embeddings)
         fact = Fact(
             action="add",
             key="练琴时间",

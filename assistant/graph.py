@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TypedDict
 from uuid import uuid4
 
-import httpx
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import ToolException
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -19,9 +18,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from assistant.context import compose, dump, estimate, turns
+from assistant.embeddings import embedding_client
 from assistant.memory import Memory
 from assistant.model import Usage, chat_model
-from assistant.retrieval import embed, rank
+from assistant.retrieval import eligible, rank
 from assistant.tools import local_tools
 
 
@@ -104,7 +104,7 @@ class Assistant:
         updates = []
         text = state["request"]
         if self.variant == "C":
-            self.vector = (await embed(self.memory.client, [text]))[0]
+            self.vector = (await self.memory.client.embed([text]))[0]
             recent = [m.text for m in history if isinstance(m, HumanMessage)][-2:]
             updates, self.clarify = await self.memory.observe(
                 self.usage, state["source"], text, self.vector, recent
@@ -133,9 +133,8 @@ class Assistant:
             self.trace["candidates"] = [
                 {**asdict(s), "source": rows[s.row_id]["source"]} for s in scores
             ]
-            # Keep weak candidates for offline diagnostics, not for personalization.
-            eligible = [s for s in scores if s.semantic >= 0.50]
-            self.memories = [self.memory.describe(rows[s.row_id]) for s in rank(eligible)[:5]]
+            matches = [s for s in scores if eligible(s, self.memory.client.model)]
+            self.memories = [self.memory.describe(rows[s.row_id]) for s in rank(matches)[:5]]
         return {}
 
     async def build(self, state):
@@ -236,7 +235,7 @@ class Assistant:
 async def assistant(root: Path):
     root.mkdir(parents=True, exist_ok=True)
     async with (
-        httpx.AsyncClient(trust_env=False) as client,
+        embedding_client() as client,
         local_tools(root / "tools.sqlite") as tools,
         AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite")) as cp,
     ):

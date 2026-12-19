@@ -7,12 +7,12 @@ import sqlite3
 from pathlib import Path
 from typing import Literal
 
-import httpx
 import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from assistant.retrieval import EMBED_MODEL, candidates, embed, entities, rank, terms
+from assistant.embeddings import Embeddings
+from assistant.retrieval import candidates, entities, rank, terms
 
 
 class Fact(BaseModel):
@@ -69,7 +69,7 @@ labels 是涉及的专名、课程或活动。明确要求忘记时仅返回 for
 
 
 class Memory:
-    def __init__(self, path: Path, client: httpx.AsyncClient):
+    def __init__(self, path: Path, client: Embeddings):
         self.client = client
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
@@ -85,8 +85,11 @@ class Memory:
         CREATE TABLE IF NOT EXISTS repetitions(
           source TEXT NOT NULL, fact_id INTEGER NOT NULL, PRIMARY KEY(source,fact_id));
         """)
-        if self.db.execute("SELECT 1 FROM facts WHERE model<>?", (EMBED_MODEL,)).fetchone():
-            raise ValueError("记忆库嵌入模型已变更，请先重建索引")
+        if self.db.execute(
+            "SELECT 1 FROM facts WHERE model<>?", (self.client.identity,)
+        ).fetchone():
+            self.db.close()
+            raise ValueError("记忆库嵌入服务或模型已变更，请恢复原配置或使用独立数据目录")
 
     def close(self):
         self.db.close()
@@ -107,6 +110,8 @@ class Memory:
         if not rows:
             return {}, []
         vectors = np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows.values()])
+        if vectors.shape[1] != vector.size:
+            raise ValueError("查询向量与记忆库维度不一致，请检查嵌入模型")
         labels = {i: set(json.loads(r["labels"])) for i, r in rows.items()}
         scores = candidates(self.db, query, vector, list(rows), vectors, labels)
         return rows, scores
@@ -130,10 +135,20 @@ class Memory:
                 if not fact.value.strip():
                     raise ValueError("新记忆不能为空")
                 additions.append(f"{fact.key} {fact.scope} {fact.value}")
-        vectors = iter(await embed(self.client, additions)) if additions else iter(())
+        additions_vectors = await self.client.embed(additions) if additions else ()
+        vectors = iter(additions_vectors)
         updates = []
         with self.db:
             self.db.execute("INSERT INTO processed VALUES(?,?,0)", (source, digest))
+            if additions:
+                existing = self.db.execute(
+                    "SELECT model, length(embedding) FROM facts LIMIT 1"
+                ).fetchone()
+                if existing and tuple(existing) != (
+                    self.client.identity,
+                    additions_vectors[0].nbytes,
+                ):
+                    raise ValueError("新向量与记忆库的模型或维度不一致")
             for fact in facts:
                 key, scope = fact.key, fact.scope
                 if fact.action == "forget":
@@ -177,7 +192,7 @@ class Memory:
                         fingerprint,
                         json.dumps(sorted(names)),
                         vector.tobytes(),
-                        EMBED_MODEL,
+                        self.client.identity,
                     ),
                 )
                 self.db.execute(

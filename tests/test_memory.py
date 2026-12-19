@@ -8,7 +8,7 @@ from assistant import memory
 from assistant.context import compose
 from assistant.graph import valid_history
 from assistant.memory import Fact, Memory
-from assistant.retrieval import candidates, rank, terms
+from assistant.retrieval import Score, candidates, eligible, rank, terms
 
 
 @pytest.mark.parametrize(
@@ -26,8 +26,8 @@ def test_long_term_and_mixed_requests_still_use_extractor(text):
     assert not memory.task_only(text)
 
 
-async def test_task_only_turns_keep_source_checks():
-    store = Memory(":memory:", None)
+async def test_task_only_turns_keep_source_checks(embeddings):
+    store = Memory(":memory:", embeddings)
     for source, text in enumerate(
         ["请帮我看看今天的待办。", "把刚才的日程时长改为 90 分钟，其他不变。", "本次改为19:30"]
     ):
@@ -38,11 +38,7 @@ async def test_task_only_turns_keep_source_checks():
     store.close()
 
 
-async def test_invalid_quote_corrected_once(monkeypatch):
-    async def fake_embed(client, texts):
-        return np.array([[1, 0]] * len(texts), dtype=np.float32)
-
-    monkeypatch.setattr(memory, "embed", fake_embed)
+async def test_invalid_quote_corrected_once(embeddings):
 
     class Quoter:
         def __init__(self, fix):
@@ -66,7 +62,7 @@ async def test_invalid_quote_corrected_once(monkeypatch):
                 ],
             )
 
-    store = Memory(":memory:", None)
+    store = Memory(":memory:", embeddings)
     invalid = Quoter(False)
     with pytest.raises(memory.UngroundedFact):
         await store.observe(invalid, "a", "早上", np.zeros(2))
@@ -88,12 +84,8 @@ def change(value):
     )
 
 
-async def test_restated_preference_keeps_source_and_is_forgotten(monkeypatch):
-    async def fake_embed(client, texts):
-        return np.ones((len(texts), 1), dtype=np.float32)
-
-    monkeypatch.setattr(memory, "embed", fake_embed)
-    store = Memory(":memory:", None)
+async def test_restated_preference_keeps_source_and_is_forgotten(embeddings):
+    store = Memory(":memory:", embeddings)
     original = "我平时早上学习"
     exception = "我平时早上学习，这次临时改到晚上八点。"
     await store.apply("a", original, [change("早上")])
@@ -108,7 +100,7 @@ async def test_restated_preference_keeps_source_and_is_forgotten(monkeypatch):
                 ],
             )
 
-    assert await store.observe(Restatement(), "b", exception, np.ones(1)) == ([], "")
+    assert await store.observe(Restatement(), "b", exception, np.ones(2)) == ([], "")
     assert [r["source"] for r in store.active().values()] == ["a"]
     await store.apply("c", "忘掉学习时间", [change("")])
     history = [HumanMessage(original, id="a"), HumanMessage(exception, id="b")]
@@ -116,12 +108,8 @@ async def test_restated_preference_keeps_source_and_is_forgotten(monkeypatch):
     store.close()
 
 
-async def test_revert_replay_forget_and_relearn(tmp_path, monkeypatch):
-    async def fake_embed(client, texts):
-        return np.array([[1, 0]] * len(texts), dtype=np.float32)
-
-    monkeypatch.setattr(memory, "embed", fake_embed)
-    store = Memory(tmp_path / "memory.sqlite", None)
+async def test_revert_replay_forget_and_relearn(tmp_path, embeddings):
+    store = Memory(tmp_path / "memory.sqlite", embeddings)
     for source, value in [
         ("t1", "早上"),
         ("t2", "晚上"),
@@ -159,6 +147,18 @@ def test_selective_forgetting():
     ]
     assert valid_history(history, {"b": ["a"]}, {"a"}) == [history[2], history[4]]
     assert valid_history(history, {"b": ["a"]}, {"unrelated"}) == history
+
+
+def test_borderline_match_requires_both_signals_on_supported_model():
+    model = "qwen3.7-text-embedding-flash"
+    exact = Score(1, 0.48, 1, 1)
+    assert eligible(exact, model)
+    assert not eligible(exact, "qwen3-embedding:0.6b")
+    assert not eligible(exact, "other")
+    assert not eligible(Score(1, 0.48, 1, 0), model)
+    assert not eligible(Score(1, 0.48, 0.7, 1), model)
+    assert not eligible(Score(1, 0.44, 1, 1), model)
+    assert eligible(Score(1, 0.50, 0, 0), model)
 
 
 def test_rank_only_reorders_vector_candidates():
