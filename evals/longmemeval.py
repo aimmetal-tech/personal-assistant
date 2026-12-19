@@ -17,6 +17,7 @@ from assistant.retrieval import SIGNALS, candidates, entities, rank, terms
 from evals.manifest import write_manifest
 
 SOURCE = Path(".local/data/longmemeval_s_cleaned.json")
+CACHE = SOURCE.with_name("embeddings.sqlite")
 SHA256 = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
 TYPES = ("single-session-preference", "multi-session", "temporal-reasoning", "knowledge-update")
 SEED = 20261219
@@ -51,9 +52,36 @@ def chunks(case):
     return result
 
 
+def lookup(cache, space, texts):
+    """Read vectors in one embedding space. Missing keys are never fetched here."""
+    keys = [hashlib.sha256((space + "\n" + s).encode()).digest() for s in texts]
+    has_dimensions = cache.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dimensions'"
+    ).fetchone()
+    if has_dimensions:
+        stored = cache.execute("SELECT size FROM dimensions WHERE space=?", (space,)).fetchone()
+    elif space == OLLAMA_MODEL:
+        # Pre-migration caches only contain Ollama. Audit without creating any tables.
+        stored = cache.execute(
+            "SELECT length(vector) / ? FROM cache LIMIT 1", (np.dtype(np.float32).itemsize,)
+        ).fetchone()
+    else:
+        stored = None
+    rows = {}
+    missing = {}
+    for key, text in zip(keys, texts, strict=True):
+        row = cache.execute("SELECT vector FROM cache WHERE id=?", (key,)).fetchone()
+        if row:
+            rows[key] = np.frombuffer(row[0], dtype=np.float32)
+            if not stored or not stored[0] or rows[key].size != stored[0]:
+                raise ValueError("嵌入缓存维度不一致")
+        else:
+            missing[key] = text
+    return keys, stored, rows, missing
+
+
 async def cached_vectors(client, cache, texts):
     space = client.identity
-    keys = [hashlib.sha256((space + "\n" + s).encode()).digest() for s in texts]
     cache.execute("CREATE TABLE IF NOT EXISTS dimensions(space TEXT PRIMARY KEY, size INTEGER)")
     # Before remote support this cache contained only Ollama float32 vectors.
     if not cache.execute("SELECT 1 FROM dimensions LIMIT 1").fetchone():
@@ -62,17 +90,7 @@ async def cached_vectors(client, cache, texts):
                 "INSERT OR IGNORE INTO dimensions SELECT ?, length(vector) / ? FROM cache LIMIT 1",
                 (OLLAMA_MODEL, np.dtype(np.float32).itemsize),
             )
-    stored = cache.execute("SELECT size FROM dimensions WHERE space=?", (space,)).fetchone()
-    rows = {}
-    missing = {}
-    for key, text in zip(keys, texts, strict=True):
-        row = cache.execute("SELECT vector FROM cache WHERE id=?", (key,)).fetchone()
-        if row:
-            rows[key] = np.frombuffer(row[0], dtype=np.float32)
-            if not stored or rows[key].size != stored[0]:
-                raise ValueError("嵌入缓存维度不一致")
-        else:
-            missing[key] = text
+    keys, stored, rows, missing = lookup(cache, space, texts)
     unique = list(missing)
     for start in range(0, len(unique), 8):
         batch = unique[start : start + 8]
@@ -93,29 +111,41 @@ async def cached_vectors(client, cache, texts):
     return np.stack([rows[k] for k in keys])
 
 
+def best_chunks(source, scores):
+    """Retain the first chunk per session in each independent scoring order."""
+    rankings = {}
+    for mode in SIGNALS:
+        sessions = {}
+        for score in rank(scores, mode):
+            sessions.setdefault(source[score.row_id], score)
+        rankings[mode] = sessions
+    return rankings
+
+
+def rank_sessions(question, source, texts, vectors):
+    ids = list(range(len(texts)))
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE VIRTUAL TABLE lexical USING fts5(tokens)")
+        db.executemany(
+            "INSERT INTO lexical(rowid,tokens) VALUES(?,?)",
+            ((i, terms(t)) for i, t in enumerate(texts)),
+        )
+        scores = candidates(
+            db,
+            question,
+            vectors[0],
+            ids,
+            vectors[1:],
+            {i: entities(t) for i, t in enumerate(texts)},
+        )
+    return best_chunks(source, scores)
+
+
 async def retrieve(client, cache, case):
     source, texts = zip(*chunks(case), strict=True)
     vectors = await cached_vectors(client, cache, [case["question"], *texts])
-    ids = list(range(len(texts)))
-    db = sqlite3.connect(":memory:")
-    db.execute("CREATE VIRTUAL TABLE lexical USING fts5(tokens)")
-    db.executemany(
-        "INSERT INTO lexical(rowid,tokens) VALUES(?,?)",
-        ((i, terms(t)) for i, t in enumerate(texts)),
-    )
-    scores = candidates(
-        db,
-        case["question"],
-        vectors[0],
-        ids,
-        vectors[1:],
-        {i: entities(t) for i, t in enumerate(texts)},
-    )
-    db.close()
-    return {
-        mode: list(dict.fromkeys(source[s.row_id] for s in rank(scores, mode)))[:5]
-        for mode in SIGNALS
-    }
+    rankings = rank_sessions(case["question"], source, texts, vectors)
+    return {mode: list(sessions)[:5] for mode, sessions in rankings.items()}
 
 
 def load_sample(n):
@@ -172,7 +202,7 @@ async def main(n):
         records = []
         print(out, flush=True)
         with (
-            closing(sqlite3.connect(".local/data/embeddings.sqlite")) as cache,
+            closing(sqlite3.connect(CACHE)) as cache,
             (out / "runs.jsonl").open("w", encoding="utf-8") as f,
         ):
             cache.execute("CREATE TABLE IF NOT EXISTS cache(id BLOB PRIMARY KEY,vector BLOB)")

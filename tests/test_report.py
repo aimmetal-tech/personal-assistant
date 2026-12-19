@@ -182,7 +182,8 @@ def test_public_rechecks_hits_and_service_identity(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="样本"):
         report.public_rows(tmp_path, baseline)
     monkeypatch.setattr(report, "SAMPLE_SHA256", report.sample_digest(rows))
-    _, result = report.public_rows(tmp_path, baseline)
+    _, result, rankings = report.public_rows(tmp_path, baseline)
+    assert rankings == []
     assert len(result) == 20 and "expected" not in result[0] and "retrieved" not in result[0]
     with pytest.raises(ValueError, match="嵌入"):
         report.public_rows(tmp_path, baseline | {"embedding_id": "service-b"})

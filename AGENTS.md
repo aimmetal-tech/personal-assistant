@@ -29,12 +29,14 @@ digital-assistant/
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
 |   |-- report.py                 核对冻结清单，按快照复算，导出分阶段和独立题指标
+|   |-- rank_audit.py             只读向量缓存，离线核对公开题排名与分项得分
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
 |-- tests/
 |   |-- conftest.py               离线测试用固定向量
 |   |-- test_embeddings.py        接口协议、批量顺序、配置与索引隔离
 |   |-- test_eval.py              评分器、数据隔离和标签检查
 |   |-- test_report.py            配对、用量、判分复核与新旧清单兼容
+|   |-- test_rank_audit.py        排名变化、同会话多片段及只读缓存复算
 |   |-- test_graph.py             图状态恢复和真实 MCP 联调
 |   |-- test_memory.py            记忆版本、排序与压缩
 |   `-- test_tools.py             跨进程读写与重放

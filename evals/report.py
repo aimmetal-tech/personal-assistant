@@ -11,6 +11,7 @@ from pathlib import Path
 from assistant.retrieval import SIGNALS
 from evals.context_probe import expected_events
 from evals.longmemeval import SHA256, SOURCE, TYPES
+from evals.rank_audit import audit
 from evals.run import DAY, FROZEN, SEED, load_cases, score
 
 MODES = ("full", "trim", "summary")
@@ -265,7 +266,7 @@ def sample_digest(raw):
     return hashlib.sha256(json.dumps(labels).encode()).hexdigest()
 
 
-def public_rows(folder, baseline):
+def public_rows(folder, baseline, audit_ranks=False):
     info = manifest(folder)
     check_environment({**info, "embedding": info["model"]}, baseline)
     raw = records(folder)
@@ -298,7 +299,7 @@ def public_rows(folder, baseline):
         rows.append(
             {"id": r["id"], "kind": r["kind"], "total": r["total"], **hits, **embedding_usage(r)}
         )
-    return info, rows
+    return info, rows, audit(info, raw) if audit_ranks else []
 
 
 def context_rows(folder, baseline):
@@ -333,9 +334,9 @@ def context_rows(folder, baseline):
     return info, probes
 
 
-def export(paired, public, context, out, recheck=None, holdout=None):
+def export(paired, public, context, out, recheck=None, holdout=None, audit_ranks=False):
     baseline, rows = task_rows(paired, "paired", "ABC")
-    public_meta, questions = public_rows(public, baseline)
+    public_meta, questions, rankings = public_rows(public, baseline, audit_ranks)
     context_meta, probes = context_rows(context, baseline)
     metrics = aggregate(rows)
     metrics["public"] = {
@@ -357,6 +358,8 @@ def export(paired, public, context, out, recheck=None, holdout=None):
         "metrics": metrics,
     }
     tables = {"tasks": rows, "public": questions, "context": probes}
+    if rankings:
+        tables["rankings"] = rankings
     for name, path, suite in (("recheck", recheck, "paired"), ("holdout", holdout, "holdout")):
         if path is None:
             continue
@@ -383,6 +386,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--recheck", type=Path)
     parser.add_argument("--holdout", type=Path)
+    parser.add_argument("--audit-ranks", action="store_true", help="从只读缓存复算公开题排名")
     for key in ("paired", "public", "context", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
     export(**vars(parser.parse_args()))
