@@ -1,16 +1,17 @@
 # 私人助理
 
 ```text
-digital-assistant/
+personal-assistant/
 |-- AGENTS.md
 |-- README.md
+|-- .gitignore                    排除本地配置、环境、运行数据和缓存
 |-- docs/
-|   |-- PLAN.md, DESIGN.md        完整计划与技术设计
+|   |-- PLAN.md, DESIGN.md        原定计划与当前实现的技术设计
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
-|   |-- EVALUATION.md, RESUME.md  历史实测报告与简历材料
+|   |-- EVALUATION.md, RESUME.md  首轮实测报告与可追溯的简历材料
 |   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
 |   |-- DEEPSEEK_EVALUATION.md    DeepSeek 1214 验收、费用和同版双模型复验
-|   |-- JUDGE_EVALUATION.md       三模型盲评、校准、一致性与重试用量
+|   |-- JUDGE_EVALUATION.md       盲评、独立校准、隐私分歧复核、一致性与重试用量
 |   |-- results/                  历史逐项指标与清单
 |   |   |-- qwen/                 Qwen 六份脱敏 CSV 与一份 JSON 汇总清单
 |   |   |-- deepseek-1214/        DeepSeek 四份脱敏 CSV 与一份 JSON 汇总清单
@@ -36,6 +37,7 @@ digital-assistant/
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
 |   |-- judge/                    三裁判独立盲评，仅处理冻结的合成记录
+|   |   |-- __init__.py
 |   |   |-- __main__.py           接口自检、校准、续跑和离线汇总入口
 |   |   |-- calibration.py        12 条独立校准样例与预设判定
 |   |   |-- records.py            来源校验、硬性约束和盲评数据
@@ -68,7 +70,8 @@ digital-assistant/
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - 使用环境变量提供模型配置，禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。
-- 评测命令见 README.md。每次运行在 .local/runs/ 下生成独立目录。正式任务和独立题不能用于调参，公开题的答案标注仅用于评分。
+- 评测命令见 README.md。助理评测每次在 .local/runs/ 下生成独立目录，裁判同一批次复用回执。正式任务和独立题不能用于调参，公开题的答案标注仅用于评分。
 - 用 `uv run --locked python -m evals.report` 导出到新目录。单独复验可用 `--recheck` 或 `--holdout`，两者同报时必须是同一版本。用 `uv run --locked python -m pytest -q tests/test_evidence.py` 离线核算已发布的脱敏表。
 - `uv run --locked python -m evals.judge` 提供 `check`、`run --preset calibration`、`run --preset dual-178`、`report --run`。先用开发样例校准，正式运行前加 `--dry-run` 核验来源。只向专用裁判服务发送必要的合成证据，保留原评分。用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 离线复算发布表。
+- docs/results/judge/ 保留原始自动判定和分歧标记。docs/JUDGE_EVALUATION.md 按模型、题号另列复核依据与结论，区分泄露已撤销信息和主动提及无关记忆。
 - 每轮完成后通过测试、Lint、格式和 Codex 子智能体代码审核。检查状态、工作区及暂存差异，只提交本轮文件，采用 Conventional Commits。

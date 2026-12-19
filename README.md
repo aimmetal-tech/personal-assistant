@@ -2,9 +2,11 @@
 
 [项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
 
-[三模型盲评](docs/JUDGE_EVALUATION.md) · [DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
+[三模型盲评与隐私复核](docs/JUDGE_EVALUATION.md) · [DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
 
 基于 Python LangGraph 的命令行助理。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
+
+**最新验收**涵盖 Qwen 和 DeepSeek 各 89 条冻结合成记录。严格评分通过 165/178，语义评分经[逐例复核](docs/JUDGE_EVALUATION.md#6-条隐私分歧)后通过 170/178（95.51%）。两套助理各有一次在追问时主动提及无关偏好，这一问题仍需改进。
 
 ## 启动
 
@@ -46,7 +48,7 @@ uv run --locked python -m assistant --deepseek
 
 参考 [Mem0 OSS 的追加写入与混合检索](https://docs.mem0.ai/migration/oss-v2-to-v3)，自行实现事实提取、版本处理和检索。整句匹配简单日程或待办查询、指定日程改时长、单次改期时，跳过提取模型调用，仍校验消息 ID 并召回偏好。混合指令和未匹配的表达照常提取。临时改期中明确重述原偏好时，提取器应复用原值，去重后保留首次来源并登记重复来源，供后续遗忘。
 
-按用户独立数据库、属性和范围选择有效版本。语义候选最多 60 条，FTS5 关键词匹配及实体匹配只影响候选排序。按相关性选前 5 条。中文切分采用双字词，专名优先使用提取时的标签。
+按用户独立数据库、属性和范围选择有效版本。先按向量相似度召回最多 60 条，FTS5 关键词和实体匹配参与重排。实际注入前按下述门槛过滤，再从排序结果取最多 5 条交给上下文预算模块。中文切分采用双字词，专名优先使用提取时的标签。
 
 单次任务的时长和“缺信息先问我”可能被模型误提取成长期偏好。写入前会检查用户原文中的时间范围。比如“我通常写作 40 分钟，明天只安排 20 分钟”，只把 40 分钟作为长期时长。明确的长期规则以及同条消息中其他偏好分别处理。与已有规则完全相同的重述仍登记来源，便于遗忘。该检查针对常见中文措辞，复杂语境仍依赖模型。
 
@@ -73,7 +75,7 @@ uv run --locked python -m evals.context_probe
 uv run --locked python -m evals.run --suite holdout --variants C --workers 3
 ```
 
-前两条命令在相同快照下比较当前会话、完整历史、按需记忆。正式集 60 条，每条三次，按工具库最终状态计分。第三条命令固定召回为空，用三段长对话单独比较全历史、只裁剪与按需摘要。
+前两条命令在相同初始快照下比较当前会话、完整历史、按需记忆。正式集 60 条，每条三次，按逐步业务快照、工具记录及必要的追问判分。第三条命令固定召回为空，用三段长对话单独比较全历史、只裁剪与按需摘要。
 
 第四条命令使用独立的 10 对中文合成任务。它们在记忆策略定稿后编写，包含相似活动名、工作日与周末、临时例外、偏好重述、纠正和遗忘。默认只跑 C 组，沿用业务状态判分规则。正式集和独立集均校验合成个人资料与全部任务的摘要，结果分开统计。
 
@@ -120,7 +122,9 @@ uv run --locked python -m evals.report --recheck ".local/runs/paired-复验编�
 
 ### LLM-as-a-Judge 三模型盲评
 
-[盲评报告](docs/JUDGE_EVALUATION.md)提供两套助理的逐组对照和裁判分歧。178 条合成记录收齐 534 张有效票，其中 5 张经重试恢复。语义评审通过 164 条、失败 8 条，另有 6 条隐私分歧待复核。用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 可离线核算[脱敏逐票表](docs/results/judge/dual-178/votes.csv)，无需密钥和原始运行目录。
+[盲评报告](docs/JUDGE_EVALUATION.md)分别列出严格评分、自动盲评和复核结果。178 条合成记录收齐 534 张有效票，其中 5 张经重试恢复。自动盲评确认通过 164 条、失败 8 条，6 条因遗忘判断分歧标记为 `pending`。逐条复核后，6 条均未发现泄露已撤销信息，合计通过 170 条。原始投票和自动评分保持不变。
+
+用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 可离线核算[脱敏逐票表](docs/results/judge/dual-178/votes.csv)，无需密钥和原始运行目录。测试复算自动盲评结果，复核依据见[分歧明细](docs/JUDGE_EVALUATION.md#6-条隐私分歧)。
 
 裁判使用独立的 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY`，不读取助理的聊天或嵌入密钥。地址使用 HTTPS，可填服务根地址、以 `/v1` 结尾的地址或完整的 `/chat/completions` 端点。三个裁判固定为 `gpt-5.4-mini`、`claude-haiku-5-5`、`gemini-3.8-flash`，需支持 OpenAI 兼容的 JSON Schema 输出。
 
@@ -130,7 +134,7 @@ uv run --locked python -m evals.report --recheck ".local/runs/paired-复验编�
 uv run --locked python -m evals.judge check
 uv run --locked python -m evals.judge run --preset calibration
 uv run --locked python -m evals.judge run --preset dual-178 --dry-run
-uv run --locked python -m evals.judge run --preset dual-178 --workers 3
+uv run --locked python -m evals.judge run --preset dual-178 --workers 4
 uv run --locked python -m evals.judge report --run ".local/runs/judge-运行编号" --out .local/judge-report
 ```
 
