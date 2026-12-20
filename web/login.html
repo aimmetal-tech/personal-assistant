@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>登录 · 私人助理</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/login.js" defer></script>
+</head>
+<body class="login">
+  <form id="login">
+    <h1>登录私人助理</h1>
+    <label>邮箱<input type="email" name="email" required autocomplete="email"></label>
+    <div id="challenge"></div>
+    <label hidden>邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"></label>
+    <output role="status">首次验证将自动注册</output>
+    <button type="submit" disabled>发送验证码</button>
+    <button type="button" hidden>重新发送或更换邮箱</button>
+  </form>
+</body>
+</html>

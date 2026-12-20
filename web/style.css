@@ -102,3 +102,12 @@ input, select { width: 100%; margin-top: 7px; border: 1px solid #d9ddea; backgro
   .welcome svg { display: none; }
   h1 { margin: 0 0 18px; }
 }
+
+.login { display: grid; place-items: center; background: #f6f7fc; }
+#login { width: min(400px, 96vw); display: grid; gap: 18px; padding: clamp(16px, 4vw, 36px); border: 1px solid var(--line); border-radius: 22px; background: white; }
+#login h1 { margin: 0 0 8px; font-size: 24px; }
+#login input { width: 100%; padding: 12px; margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; }
+#login button { justify-content: center; }
+#login button[type=submit] { background: var(--accent); color: white; }
+#login button:disabled { opacity: .55; }
+#login output { color: var(--muted); font-size: 14px; }

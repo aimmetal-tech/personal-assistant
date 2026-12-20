@@ -2,6 +2,8 @@
 
 ```text
 digital-assistant/
+|-- web/auth.py, login.html, login.js  生产登录、会话及认证边界
+|-- tests/test_auth.py            离线验证码和会话验证
 |-- .github/workflows/ci.yml      PR、main 和发布复用的离线检查
 |-- AGENTS.md
 |-- README.md
