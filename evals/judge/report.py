@@ -9,13 +9,13 @@ from evals.judge.runner import receipt, reopen
 from evals.report import csv_table
 
 
-def agreement(triples):
+def agreement(triples, panel=PANEL):
     """Fleiss' kappa on fully observed binary votes, excluding all abstentions."""
     n = len(triples)
     pairs = {}
-    for i, j in combinations(range(len(PANEL)), 2):
+    for i, j in combinations(range(len(panel)), 2):
         count = sum(t[i] == t[j] for t in triples)
-        pairs[f"{PANEL[i]} / {PANEL[j]}"] = {"same": count, "rate": count / n if n else None}
+        pairs[f"{panel[i]} / {panel[j]}"] = {"same": count, "rate": count / n if n else None}
     unanimous = sum(len(set(t)) == 1 for t in triples)
     kappa = None
     if n:
@@ -67,7 +67,7 @@ def group_counts(rows):
     }
 
 
-def tally(items, receipts):
+def tally(items, receipts, panel=PANEL):
     tasks, votes = [], []
     groups = defaultdict(list)
     complete = defaultdict(list)
@@ -81,7 +81,7 @@ def tally(items, receipts):
             "case": item.case,
         }
         ballots = []
-        for model in PANEL:
+        for model in panel:
             result = receipts(item, model)
             ballot, attempts = result["ballot"], result["attempts"]
             ballots.append(ballot)
@@ -123,13 +123,13 @@ def tally(items, receipts):
         if item.gold is not None:
             calibration["total"] += 1
             calibration["panel"] += decisions == item.gold
-            for judge, ballot in zip(PANEL, ballots, strict=True):
+            for judge, ballot in zip(panel, ballots, strict=True):
                 calibration[judge] += int(
                     bool(ballot)
                     and all(ballot[d]["verdict"] == answer for d, answer in item.gold.items())
                 )
     costs = {}
-    for model in PANEL:
+    for model in panel:
         group = [v for v in votes if v["judge"] == model]
         costs[model] = {
             "expected": len(group),
@@ -142,7 +142,7 @@ def tally(items, receipts):
     stats = {
         "groups": {key: group_counts(rows) for key, rows in groups.items()},
         "judges": costs,
-        "agreement": {dim: agreement(complete[dim]) for dim in ("overall", *DIMENSIONS)},
+        "agreement": {dim: agreement(complete[dim], panel) for dim in ("overall", *DIMENSIONS)},
     }
     if calibration:
         stats["calibration"] = dict(calibration)
@@ -151,7 +151,9 @@ def tally(items, receipts):
 
 def report(folder, out=None):
     items, metadata = reopen(folder)
-    stats, tasks, votes = tally(items, lambda item, model: receipt(folder, item, model))
+    stats, tasks, votes = tally(
+        items, lambda item, model: receipt(folder, item, model), metadata["panel"]
+    )
     if out is not None:
         out.mkdir(parents=True, exist_ok=False)
         csv_table(out / "tasks.csv", tasks)

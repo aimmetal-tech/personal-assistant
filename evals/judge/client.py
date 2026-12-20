@@ -1,7 +1,6 @@
 """Isolated OpenAI-compatible transport for the judge panel."""
 
 import json
-import os
 import time
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
@@ -9,6 +8,7 @@ from email.utils import parsedate_to_datetime
 import httpx
 
 from assistant import AssistantError
+from assistant.settings import judge_panel, service
 from evals.judge.rubric import PANEL, digest, request, validate
 
 MAX_ATTEMPTS = 3
@@ -76,11 +76,14 @@ def retry_after(value):
 class Endpoint:
     url: str = field(repr=False)
     key: str = field(repr=False)
+    panel: tuple[str, ...] = PANEL
 
     @classmethod
-    def configured(cls):
-        base = os.getenv("JUDGE_BASE_URL", "").strip().rstrip("/")
-        key = os.getenv("JUDGE_API_KEY", "").strip()
+    def configured(cls, config=None):
+        if config is None:
+            config = service("JUDGE")
+        base = config.get("JUDGE_BASE_URL", "").strip().rstrip("/")
+        key = config.get("JUDGE_API_KEY", "").strip()
         if not base or not key:
             raise AssistantError("需配置 JUDGE_BASE_URL 和 JUDGE_API_KEY")
         if not key.isascii() or not key.isprintable() or " " in key:
@@ -95,7 +98,7 @@ class Endpoint:
             if not url.path.endswith("/v1"):
                 base += "/v1"
             base += "/chat/completions"
-        return cls(base, key)
+        return cls(base, key, judge_panel(config.get("JUDGE_MODELS", PANEL)))
 
     @property
     def identity(self):
@@ -127,7 +130,7 @@ def parse_response(body, model, item):
 
 async def submit(http, endpoint, model, item):
     """One attempt. Never persist an exception body, URL or unvalidated response."""
-    if model not in PANEL:
+    if model not in endpoint.panel:
         raise AssistantError("未知裁判模型")
     attempt = {"status": "network", "input": None, "output": None, "cached": None}
     ballot = None

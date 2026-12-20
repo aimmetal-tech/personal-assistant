@@ -13,7 +13,21 @@ dependencies = [
     "pydantic>=2,<3",
     "langchain-core>=1,<2",
     "anthropic>=2,<3",
+    "starlette>=1,<2",
+    "uvicorn>=0.58,<1",
 ]
+
+[project.scripts]
+web = "web.server:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+module-name = ["assistant", "evals", "web"]
+wheel-exclude = ["**/__pycache__/**"]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.12"]

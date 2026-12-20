@@ -99,7 +99,7 @@ async def test_retry_timeout_then_invalid_then_success_and_replay(tmp_path, paus
         assert stats["cached_known"] == 20 and stats["retries"] == 2
         assert await review(http, ENDPOINT, ITEM, model, tmp_path) == (result, 0)
         assert len(calls) == 3
-        stored = next(tmp_path.glob("*.json")).read_text()
+        stored = next(tmp_path.glob("*.json")).read_text(encoding="utf8")
         assert (
             "only-judge" not in stored
             and "private-response" not in stored
@@ -300,7 +300,7 @@ async def test_gateway_400_classification_does_not_log_error_content(
         result, used = await review(http, ENDPOINT, ITEM, PANEL[0], tmp_path)
     assert used == calls and pause.await_count == calls - 1
     assert result["attempts"][-1]["status"] == status
-    assert "sensitive" not in next(tmp_path.glob("*.json")).read_text()
+    assert "sensitive" not in next(tmp_path.glob("*.json")).read_text(encoding="utf8")
 
 
 @pytest.mark.parametrize("status", [400, 429])

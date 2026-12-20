@@ -19,9 +19,14 @@ personal-assistant/
 |   |   `-- revisions/            按源码提交和模型分别保存 C 组复验与独立题
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
+|-- web/
+|   |-- __init__.py, server.py    本机 HTTP 入口、会话历史、对话和配置接口
+|   |-- index.html, style.css     对话页与分区模型设置
+|   `-- app.js                    会话切换、发送消息与按服务保存
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
+|   |-- settings.py               用户目录配置、服务优先级和三裁判名单校验
 |   |-- graph.py                  LangGraph 节点、状态和工具循环
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
@@ -48,7 +53,8 @@ personal-assistant/
 |   |-- rank_audit.py             只读向量缓存，离线核对公开题排名与分项得分
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
 |-- tests/
-|   |-- conftest.py               离线测试用固定向量
+|   |-- conftest.py               离线测试用固定向量、用户配置隔离
+|   |-- test_web.py               本机访问、配置脱敏、历史恢复与自定义裁判回放
 |   |-- test_cli.py               接口自检、故障脱敏和终端恢复
 |   |-- test_embeddings.py        接口协议、批量顺序、配置与索引隔离
 |   |-- test_eval.py              评分器、数据隔离和标签检查
@@ -68,7 +74,8 @@ personal-assistant/
 - `uv run --locked python -m assistant --check` 用合成输入实测两个服务，可能产生费用。`uv run --locked python -m assistant` 启动本地助理。检查点、有效记忆和业务记录分别保存在 .local/profile 下的三个数据库。工具循环回到上下文构建，只有新用户输入触发提取。
 - `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
-- 使用环境变量提供模型配置，禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
+- `uv run web` 自动打开本机网页。与终端共用 .local/profile。网页保存的配置和密钥位于 ~/.personal_assistant/config.json，未保存的服务沿用环境变量或本机 Ollama。终端按服务优先读取环境变量。
+- 日常使用只配置大模型和嵌入模型。Judge 仅用于评测，三个模型共用一个独立端点，旧批次按各自清单复算。禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。
 - 评测命令见 README.md。助理评测每次在 .local/runs/ 下生成独立目录，裁判同一批次复用回执。正式任务和独立题不能用于调参，公开题的答案标注仅用于评分。
 - 用 `uv run --locked python -m evals.report` 导出到新目录。单独复验可用 `--recheck` 或 `--holdout`，两者同报时必须是同一版本。用 `uv run --locked python -m pytest -q tests/test_evidence.py` 离线核算已发布的脱敏表。

@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 
 from assistant import AssistantError
+from assistant.settings import judge_panel
 from evals.judge.calibration import calibration
 from evals.judge.client import MAX_ATTEMPTS, RETRYABLE, submit
 from evals.judge.records import LOGS, dual_records
@@ -34,7 +35,7 @@ def batch_lock(folder):
         yield
 
 
-def inputs(preset):
+def inputs(preset, panel=PANEL):
     items, sources = PRESETS[preset]()
     index = [
         [
@@ -43,7 +44,7 @@ def inputs(preset):
             item.mode,
             item.strict,
             item.hard,
-            item.cache_key(PANEL[0]),
+            item.cache_key(panel[0]),
             item.gold,
         ]
         for item in items
@@ -54,10 +55,11 @@ def inputs(preset):
         "sources": sources,
         "log_sha256": LOGS if preset == "dual-178" else {},
         "records": len(items),
-        "panel": list(PANEL),
+        "panel": list(panel),
         "version": VERSION,
         "rubric_sha256": RUBRIC,
-        "input_sha256": digest(index),
+        # Preserve the published default panel's original input digest.
+        "input_sha256": digest(index if tuple(panel) == PANEL else [panel, index]),
     }
 
 
@@ -94,7 +96,7 @@ def reopen(folder):
     meta = json.loads((folder / "manifest.json").read_text(encoding="utf8"))
     if meta.get("preset") not in PRESETS:
         raise AssistantError("不是裁判运行目录")
-    items, expected = inputs(meta["preset"])
+    items, expected = inputs(meta["preset"], judge_panel(meta["panel"]))
     if (
         any(meta.get(k) != v for k, v in expected.items())
         or type(meta.get("dirty")) is not bool
@@ -199,9 +201,9 @@ async def review(http, endpoint, item, model, folder=None, limits=None, blocked=
 
 
 async def evaluate(endpoint, items, folder, workers):
-    limits = {m: asyncio.Semaphore(workers) for m in PANEL}
+    limits = {m: asyncio.Semaphore(workers) for m in endpoint.panel}
     cooldowns = {}
-    total = len(items) * len(PANEL)
+    total = len(items) * len(endpoint.panel)
     done = calls = valid = 0
     blocked = set()
     start = time.monotonic()
@@ -228,9 +230,11 @@ async def evaluate(endpoint, items, folder, workers):
 
     with batch_lock(folder):
         for item in items:
-            for model in PANEL:
+            for model in endpoint.panel:
                 for attempt in receipt(folder, item, model)["attempts"]:
                     apply_cooldown(cooldowns, model, attempt)
         async with httpx.AsyncClient(timeout=90) as http:
-            await asyncio.gather(*(process(http, m, item) for item in items for m in PANEL))
+            await asyncio.gather(
+                *(process(http, m, item) for item in items for m in endpoint.panel)
+            )
     return valid == total

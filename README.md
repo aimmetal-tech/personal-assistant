@@ -4,11 +4,25 @@
 
 [三模型盲评与隐私复核](docs/JUDGE_EVALUATION.md) · [DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
 
-基于 Python LangGraph 的命令行助理。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
+基于 Python LangGraph 的私人助理，支持网页和命令行。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
 
 **最新验收**涵盖 Qwen 和 DeepSeek 各 89 条冻结合成记录。严格评分通过 165/178，语义评分经[逐例复核](docs/JUDGE_EVALUATION.md#6-条隐私分歧)后通过 170/178（95.51%）。两套助理各有一次在追问时主动提及无关偏好，这一问题仍需改进。
 
-## 启动
+## 网页启动
+
+在项目根目录执行以下命令，浏览器会自动打开本机页面。终端也会显示访问地址，按 `Ctrl+C` 停止服务。
+
+```powershell
+uv run web
+```
+
+在「模型设置」中按服务分别保存。**日常对话只需要大模型和嵌入模型。** 大模型使用 Anthropic Messages。嵌入可选择本机 Ollama 或远程 OpenAI 兼容服务。使用本机模式时先启动 Ollama 并安装所选模型，默认模型为 `qwen3-embedding:0.6b`。Judge 位于「评测专用」，可留空。按 Enter 发送，Shift+Enter 换行，侧栏可新建或恢复对话。
+
+配置和密钥以明文保存在当前用户的 `~/.personal_assistant/config.json`。网页只回显密钥是否已配置。地址不变时留空保留原密钥，换地址需重新填写。「恢复默认」删除该服务的本机配置。网页优先使用已保存的设置，未保存时读取对应的环境变量。终端和评测命令按服务优先使用环境变量，未设置时读取配置文件。不会把不同来源的地址与密钥拼在一起。
+
+网页只监听 `127.0.0.1`，与命令行共用项目下的 `.local/profile/`。保存配置后下一轮生效，已有记忆的嵌入模型不能直接更换。保存只校验配置格式，不触发模型请求。
+
+## 命令行启动
 
 使用 Python 3.12 和 uv。默认读取 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。对话和记忆提取服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。
 
@@ -126,7 +140,7 @@ uv run --locked python -m evals.report --recheck ".local/runs/paired-复验编�
 
 用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 可离线核算[脱敏逐票表](docs/results/judge/dual-178/votes.csv)，无需密钥和原始运行目录。测试复算自动盲评结果，复核依据见[分歧明细](docs/JUDGE_EVALUATION.md#6-条隐私分歧)。
 
-裁判使用独立的 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY`，不读取助理的聊天或嵌入密钥。地址使用 HTTPS，可填服务根地址、以 `/v1` 结尾的地址或完整的 `/chat/completions` 端点。三个裁判固定为 `gpt-5.4-mini`、`claude-haiku-5-5`、`gemini-3.8-flash`，需支持 OpenAI 兼容的 JSON Schema 输出。
+裁判使用独立的 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY`，不读取助理的聊天或嵌入密钥。地址使用 HTTPS，可填服务根地址、以 `/v1` 结尾的地址或完整的 `/chat/completions` 端点。三个裁判默认为 `gpt-5.4-mini`、`claude-haiku-5-5`、`gemini-3.8-flash`，需支持 OpenAI 兼容的 JSON Schema 输出。在网页「评测专用」中可更换为三个不同的模型，名单写入配置文件的 `JUDGE_MODELS` 数组。更换后新批次独立计票，离线复算使用原批次清单。
 
 自检、校准和正式评审会产生实际调用。不包含助理个人资料库。发送给裁判的是合成请求、判定所需的目标、逐步业务快照、精简的工具记录和最终回复。被评模型、策略、规则分数和其他裁判意见均不进入请求。多轮任务只保留了最终回复，不能逐轮评判回复措辞。
 

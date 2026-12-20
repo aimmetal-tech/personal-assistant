@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import os
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -11,6 +10,7 @@ import httpx
 import numpy as np
 
 from assistant import AssistantError
+from assistant.settings import service
 
 OLLAMA_MODEL = "qwen3-embedding:0.6b"
 
@@ -110,12 +110,13 @@ class Embeddings:
 
 
 @asynccontextmanager
-async def embedding_client(*, transport=None):
+async def embedding_client(*, transport=None, settings=None):
+    config = service("EMBEDDING", saved=settings)
     names = ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY", "EMBEDDING_MODEL")
-    values = [os.getenv(name, "").strip() for name in names]
+    values = [config.get(name, "").strip() for name in names]
     if not any(values):
         async with httpx.AsyncClient(trust_env=False, timeout=120, transport=transport) as http:
-            yield Embeddings(http)
+            yield Embeddings(http, config.get("OLLAMA_MODEL", OLLAMA_MODEL))
         return
     if not all(values):
         raise AssistantError("远程嵌入需要同时配置 " + "、".join(names))

@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 
 from assistant import AssistantError
+from assistant.settings import judge_panel, service
 from evals.judge.calibration import calibration
 from evals.judge.client import Endpoint
 from evals.judge.report import report, usage
@@ -27,29 +28,31 @@ async def check():
     endpoint = Endpoint.configured()
     item = calibration()[0][0]
     async with httpx.AsyncClient(timeout=90) as http:
-        results = await asyncio.gather(*(review(http, endpoint, item, m) for m in PANEL))
-    for model, (result, _) in zip(PANEL, results, strict=True):
+        results = await asyncio.gather(*(review(http, endpoint, item, m) for m in endpoint.panel))
+    for model, (result, _) in zip(endpoint.panel, results, strict=True):
         attempts = result["attempts"]
         display({"judge": model, "status": attempts[-1]["status"], **usage(attempts)})
     return int(any(result["ballot"] is None for result, _ in results))
 
 
 async def run(args):
-    items, meta = inputs(args.preset)
+    config = service("JUDGE")
+    panel = judge_panel(config.get("JUDGE_MODELS", PANEL))
+    items, meta = inputs(args.preset, panel)
     display(
         {
             "preset": args.preset,
             "rubric_sha256": meta["rubric_sha256"],
-            "panel": PANEL,
+            "panel": panel,
             "records": len(items),
-            "expected_votes": len(items) * len(PANEL),
+            "expected_votes": len(items) * len(panel),
             "hard_failures": sum(bool(item.hard) for item in items),
             "groups": dict(Counter(f"{i.model}/{i.suite}/{i.mode}" for i in items)),
         }
     )
     if args.dry_run:
         return 0
-    endpoint = Endpoint.configured()
+    endpoint = Endpoint.configured(config)
     folder = prepare(meta, endpoint)
     print(folder, flush=True)
     valid = await evaluate(endpoint, items, folder, args.workers)

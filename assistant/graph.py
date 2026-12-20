@@ -273,10 +273,10 @@ class Assistant:
 
 
 @asynccontextmanager
-async def assistant(root: Path, *, deepseek=False):
-    model = chat_model(deepseek=deepseek)
+async def assistant(root: Path, *, deepseek=False, settings=None):
+    model = chat_model(deepseek=deepseek, settings=settings)
     root.mkdir(parents=True, exist_ok=True)
-    async with embedding_client() as client:
+    async with embedding_client(settings=settings) as client:
         # Check the saved embedding space before launching the MCP process.
         with closing(Memory(root / "memory.sqlite", client)) as memory:
             async with (

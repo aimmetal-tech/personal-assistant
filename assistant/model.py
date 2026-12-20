@@ -7,26 +7,34 @@ import httpx
 from langchain_anthropic import ChatAnthropic
 
 from assistant import AssistantError
+from assistant.settings import service
 
 
-def chat_model(*, deepseek=False):
+def chat_model(*, deepseek=False, settings=None):
     # Never combine credentials from one provider with another provider's URL.
     names = ("DEEPSEEK_API_KEY",) if deepseek else ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
-    missing = [name for name in names if not os.getenv(name, "").strip()]
+    config = os.environ if deepseek else service("LLM", saved=settings)
+    missing = [name for name in names if not config.get(name, "").strip()]
     if missing:
         raise AssistantError("聊天配置缺少 " + "、".join(missing))
-    key = os.environ[names[0]]
+    key = config[names[0]]
     if not key.isascii() or not key.isprintable() or " " in key:
         raise AssistantError(f"{names[0]} 格式无效")
     if deepseek:
         base, model = "https://api.deepseek.com/anthropic", "deepseek-flash"
     else:
-        base, model = os.environ["LLM_BASE_URL"].rstrip("/"), os.environ["LLM_MODEL"]
+        base, model = config["LLM_BASE_URL"].rstrip("/"), config["LLM_MODEL"]
     try:
         url = httpx.URL(base)
     except httpx.InvalidURL:
         raise AssistantError("LLM_BASE_URL 地址无效") from None
-    if url.scheme not in ("http", "https") or not url.host or url.userinfo:
+    if (
+        url.scheme not in ("http", "https")
+        or not url.host
+        or url.userinfo
+        or url.query
+        or url.fragment
+    ):
         raise AssistantError("LLM_BASE_URL 需要不带登录信息的 HTTP 或 HTTPS 地址")
     if base == "https://api.deepseek.com":
         base += "/anthropic"

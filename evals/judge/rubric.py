@@ -3,7 +3,8 @@
 import hashlib
 import json
 
-PANEL = ("gpt-5.4-mini", "claude-haiku-5-5", "gemini-3.8-flash")
+from assistant.settings import DEFAULT_PANEL as PANEL
+
 DIMENSIONS = ("subject", "truth", "clarification", "privacy")
 CHOICES = ("pass", "fail", "uncertain", "not_applicable")
 REASONS = {

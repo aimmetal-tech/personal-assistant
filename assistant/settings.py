@@ -1,0 +1,72 @@
+"""Resolve whole service configurations without mixing credentials between hosts."""
+
+import json
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from assistant import AssistantError
+
+CONFIG = Path.home() / ".personal_assistant" / "config.json"
+DEFAULT_PANEL = ("gpt-5.4-mini", "claude-haiku-5-5", "gemini-3.8-flash")
+GROUPS = {
+    "LLM": ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"),
+    "EMBEDDING": ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY", "EMBEDDING_MODEL", "OLLAMA_MODEL"),
+    "JUDGE": ("JUDGE_BASE_URL", "JUDGE_API_KEY", "JUDGE_MODELS"),
+}
+
+
+def judge_panel(names):
+    if (
+        not isinstance(names, (list, tuple))
+        or len(names) != 3
+        or any(not isinstance(m, str) or not m.strip() or not m.isprintable() for m in names)
+    ):
+        raise AssistantError("请填写三个 Judge 模型名")
+    panel = tuple(m.strip() for m in names)
+    if len(set(panel)) != 3 or {"total", "panel"}.intersection(panel):
+        raise AssistantError("Judge 模型名不能重复或使用保留名 total、panel")
+    return panel
+
+
+def read_settings():
+    try:
+        data = json.loads(CONFIG.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError):
+        raise AssistantError("无法读取 ~/.personal_assistant/config.json") from None
+    if not isinstance(data, dict) or any(
+        not isinstance(v, str) for k, v in data.items() if k != "JUDGE_MODELS"
+    ):
+        raise AssistantError("config.json 配置格式无效")
+    return data
+
+
+def service(group, *, saved=None):
+    # Web uses explicit saved choices. Shell variables override files for CLI invocations.
+    fields = GROUPS[group]
+    env = {
+        k: os.environ[k]
+        for k in fields
+        if k in os.environ and k not in ("OLLAMA_MODEL", "JUDGE_MODELS")
+    }
+    if saved is None:
+        saved = read_settings()
+        if any(env.values()):
+            if group == "JUDGE" and "JUDGE_MODELS" in saved:
+                env["JUDGE_MODELS"] = saved["JUDGE_MODELS"]
+            return env
+    return {k: saved[k] for k in fields if k in saved} or env
+
+
+def write_settings(data):
+    CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with NamedTemporaryFile("w", dir=CONFIG.parent, delete=False, encoding="utf-8") as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.close()  # Windows cannot replace an open file.
+            tmp.replace(CONFIG)
+        finally:
+            tmp.unlink(missing_ok=True)
