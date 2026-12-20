@@ -5,7 +5,7 @@ import copy
 import hashlib
 import json
 import time
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import TypedDict
@@ -70,7 +70,19 @@ def tool_specs(tools):
 
 
 class Assistant:
-    def __init__(self, model, memory, tools, checkpoint, variant="C", budget=8192, compress=True):
+    def __init__(
+        self,
+        model,
+        memory,
+        tools,
+        checkpoint,
+        variant="C",
+        budget=8192,
+        compress=True,
+        *,
+        timeline=None,
+    ):
+        self.timeline = timeline
         self.memory = memory
         self.usage = Usage(model)
         self.tools = tools
@@ -203,6 +215,8 @@ class Assistant:
             if name in self.tools and "operation_id" in self.tools[name].args_schema["properties"]:
                 key = json.dumps([state["source"], name, args], sort_keys=True)
                 args["operation_id"] = hashlib.sha256(key.encode()).hexdigest()
+                if self.timeline:
+                    self.timeline.record_operation(state["source"], name, args["operation_id"])
             msg = AIMessage(content="", tool_calls=[{**call, "args": args}])
             started = time.perf_counter()
             result = await self.executor.ainvoke({"messages": [msg]}, config)
@@ -260,9 +274,21 @@ class Assistant:
                 request["messages"] = history
             config = {"configurable": {"thread_id": thread}, "recursion_limit": 34}
             try:
-                if source and self.variant == "C" and self.memory.processed(source, text):
-                    return await self.replay_reply(config, source)
-                result = await self.graph.ainvoke(request, config)
+                if self.timeline:
+                    previous = self.timeline.receipt(request["source"], text)
+                    if previous is not None:
+                        self.trace["replayed"] = True
+                        return previous
+                    request.update(self.timeline.begin(request["source"], text, day))
+                    try:
+                        result = await self.graph.ainvoke(request, config)
+                        self.timeline.finish(result)
+                    finally:
+                        self.timeline.recover()
+                else:
+                    if source and self.variant == "C" and self.memory.processed(source, text):
+                        return await self.replay_reply(config, source)
+                    result = await self.graph.ainvoke(request, config)
             finally:
                 self.trace.update(
                     calls=self.usage.calls[first:],
@@ -273,7 +299,7 @@ class Assistant:
 
 
 @asynccontextmanager
-async def assistant(root: Path, *, deepseek=False, settings=None):
+async def assistant(root: Path, *, deepseek=False, settings=None, timeline=None):
     model = chat_model(deepseek=deepseek, settings=settings)
     root.mkdir(parents=True, exist_ok=True)
     async with embedding_client(settings=settings) as client:
@@ -281,6 +307,10 @@ async def assistant(root: Path, *, deepseek=False, settings=None):
         with closing(Memory(root / "memory.sqlite", client)) as memory:
             async with (
                 local_tools(root / "tools.sqlite") as tools,
-                AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite")) as cp,
+                (
+                    nullcontext(None)
+                    if timeline
+                    else AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite"))
+                ) as cp,
             ):
-                yield Assistant(model, memory, tools, cp)
+                yield Assistant(model, memory, tools, cp, timeline=timeline)

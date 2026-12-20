@@ -33,6 +33,10 @@
 | [业务工具](../assistant/tools.py) | 通过 stdio 连接本地 Python MCP 子进程，动态发现 9 个工具。 | 业务记录存入本地 SQLite。工具结果可以进入后续模型上下文。 |
 | [可选语义评审](../evals/judge/) | 独立命令使用 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY` 请求结构化输出。 | 只接收校准样例或已核验的冻结合成记录。日常对话流程不调用裁判。 |
 
+## 网页持续对话的存储
+
+`assistant/timeline.py` 的新路径在 `checkpoints.sqlite` 维护 `web_turns`、`web_state` 和 `web_sources`，分别保存每轮记录、最新工作状态和来源。网页写进程使用资料目录内的独立 SQLite 锁，图的节点快照仅用于本轮执行。每次写操作发送前先记录操作 ID，进程中断后用业务库回执还原已确认对象。`processed` 只证明记忆提取完成，网页仅对完整有效的回复重放。终端保留原检查点。
+
 ## 状态与数据归属
 
 一个项目工作目录对应一个本地用户，三个数据库位于 `.local/profile/`。切换会话只改变会话 ID。隔离不同用户需要独立的数据目录。
