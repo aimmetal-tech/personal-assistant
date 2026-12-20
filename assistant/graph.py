@@ -20,6 +20,7 @@ from langgraph.prebuilt import ToolNode
 from assistant import AssistantError
 from assistant.context import compose, dump, estimate, turns
 from assistant.embeddings import embedding_client
+from assistant.insights import select as recommendations
 from assistant.memory import Memory
 from assistant.model import Usage, chat_model
 from assistant.retrieval import eligible, rank
@@ -176,6 +177,15 @@ class Assistant:
             header += "本轮已执行的记忆操作：" + dump(self.trace["memory_ops"])
         if self.memories:
             header += "仅在本次任务需要时使用匹配的偏好，回复中不要列出其他记忆。"
+        supports = []
+        if self.timeline and not self.trace["memory_ops"] and self.variant == "C":
+            supports = recommendations(
+                self.timeline,
+                state["request"],
+                self.vector,
+                self.memory.client.identity,
+                self.trace,
+            )
         full = self.variant == "B"
         ctx = await compose(
             self.usage,
@@ -188,9 +198,15 @@ class Assistant:
             budget=self.budget,
             compress=self.compress and not full and (not self.timeline or not state["batches"]),
             rolling=self.timeline is not None,
+            supports=supports,
             full=full,
         )
         self.prompt = ctx.messages
+        self.supports = ctx.supports
+        for item in ctx.supports:
+            self.timeline.use_advice(item)
+        if self.timeline:
+            self.trace["support"] = sorted(self.timeline.advice)
         self.trace["contexts"].append(
             {
                 "selected": ctx.selected,
@@ -207,11 +223,25 @@ class Assistant:
         return {"summary": ctx.summary, "through": ctx.through, "dependencies": dependencies}
 
     async def decide(self, state):
-        if state["batches"] >= 8:
+        if self.timeline and self.trace.get("explaining"):
+            labels = list(dict.fromkeys(label for item in self.supports for label in item.labels()))
+            reply = AIMessage(
+                "这条建议参考了" + "、".join(labels) + "。"
+                if labels
+                else "上次建议的依据已变化或暂时不可用，请重新核对。"
+            )
+        elif state["batches"] >= 8:
             reply = AIMessage("已达到工具调用上限，请核对已完成的步骤后再继续。")
             self.trace["limit"] = True
         else:
-            reply = await self.usage.ask("decision", self.prompt, self.specs)
+            specs = self.specs
+            if self.timeline and self.timeline.advice:
+                specs = [
+                    s
+                    for s in specs
+                    if "operation_id" not in self.tools[s["name"]].args_schema["properties"]
+                ]
+            reply = await self.usage.ask("decision", self.prompt, specs)
         return {"messages": [*state["messages"], reply]}
 
     async def execute(self, state, config):
@@ -229,6 +259,8 @@ class Assistant:
             ):
                 raise AssistantError("日程 ID 与指定的对象不一致，未修改。")
             if name in self.tools and "operation_id" in self.tools[name].args_schema["properties"]:
+                if self.timeline and self.timeline.advice:
+                    raise AssistantError("整理结果仅用于建议，本轮未执行写入")
                 key = json.dumps([state["source"], name, args], sort_keys=True)
                 args["operation_id"] = hashlib.sha256(key.encode()).hexdigest()
                 if self.timeline:

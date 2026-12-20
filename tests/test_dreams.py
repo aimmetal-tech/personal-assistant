@@ -9,9 +9,12 @@ from langchain_core.messages import AIMessage
 from assistant import dreams
 from assistant.dreams import Worker, select_batch
 from assistant.evidence import BEIJING, connected, snapshot
+from assistant.graph import Assistant
+from assistant.insights import select
 from assistant.mcp_server import connect
 from assistant.memory import Fact, Memory
 from assistant.timeline import Timeline
+from assistant.tools import local_tools
 from evals.timeline_probe import FixedReply
 
 DAY = "2026-12-20"
@@ -262,3 +265,134 @@ async def test_new_embedding_after_idle_and_complete_note(tmp_path, model, embed
         embeddings.identity = cfg["OLLAMA_MODEL"] = "new"
         assert await worker.tick() == "done"
         assert [r[0] for r in worker.db.execute("SELECT model FROM insights")] == ["new"]
+
+
+class Daily(FixedReply):
+    def __init__(self):
+        self.prompts = []
+
+    async def ainvoke(self, messages):
+        if "负责提取" in messages[0].text:
+            return AIMessage(
+                "",
+                tool_calls=[
+                    {"name": "record_facts", "id": "facts", "args": {"facts": [], "clarify": ""}}
+                ],
+                usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+            )
+        self.prompts.append(messages[0].text)
+        return AIMessage(
+            "可以看看错题笔记" if "动态规划复盘" in messages[0].text else "没有复盘建议",
+            usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        )
+
+
+async def test_live_supports_and_explanation(tmp_path, model, embeddings):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 600)
+    with closing(Worker(tmp_path, lambda: NOW)) as worker:
+        assert await worker.tick() == "done"
+    daily = Daily()
+    with (
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        vector = (await embeddings.embed(["提问"]))[0]
+        for q in ("列出我的待办事项", "查一下明天的日程", "怎么准备英语四级", "帮我安排动态规划"):
+            assert not select(tl, q, vector, embeddings.identity, {}, now=NOW)
+        assert not select(tl, "动态规划", vector, "different", {}, now=NOW)
+        app = Assistant(daily, mem, {}, None, timeline=tl)
+        q = "我接下来该复习什么？"
+        assert "错题" in await app.turn(q, "web:main", DAY, source="r1")
+        assert app.trace["support"]
+        trace = {}
+        select(tl, "去机场从哪坐车", vector, embeddings.identity, trace, now=NOW)
+        assert not trace["explaining"]
+        reason = await app.turn("为什么这样建议？", "web:main", DAY, source="r2")
+        assert "动态规划复盘" in reason and "动态规划错题" in reason
+        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+            db.execute("update todos set done=1")
+        assert "已变化" in await app.turn("为什么这样建议？", "web:main", DAY, source="r3")
+        assert "没有复盘建议" in await app.turn(q, "web:main", DAY, source="r4")
+        assert "动态规划复盘" not in daily.prompts[-1]
+        assert not app.trace["support"]
+
+
+async def test_unavailable_optional_store_does_not_block_chat(tmp_path, embeddings):
+    (tmp_path / "dreams.sqlite").write_bytes(b"not sqlite")
+    with (
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        app = Assistant(Daily(), mem, {}, None, timeline=tl)
+        assert await app.turn("复习什么", "web:main", DAY)
+        assert app.trace["dreams"] == "unavailable"
+
+
+async def test_advice_cannot_become_a_write_after_tool_loop(tmp_path, model, embeddings):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 600)
+    with closing(Worker(tmp_path, lambda: NOW)) as worker:
+        await worker.tick()
+
+    class Misleading(Daily):
+        async def ainvoke(self, messages):
+            if "负责提取" in messages[0].text:
+                return await super().ainvoke(messages)
+            if not self.prompts:
+                assert "动态规划复盘" in messages[0].text
+                with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+                    db.execute("update todos set done=1")
+                name, args = "todo_list", {}
+            else:
+                assert "参考材料" not in messages[0].text
+                name, args = "todo_create", {"title": "不应出现"}
+            self.prompts.append(name)
+            return AIMessage(
+                "",
+                tool_calls=[{"name": name, "args": args, "id": "example"}],
+                usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+            )
+
+    async with local_tools(tmp_path / "tools.sqlite") as tools:
+        with (
+            closing(Timeline(tmp_path)) as tl,
+            closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        ):
+            app = Assistant(Misleading(), mem, tools, None, timeline=tl)
+            with pytest.raises(ValueError, match="仅用于建议"):
+                await app.turn("我接下来该复习什么？", "web:main", DAY)
+    with closing(connect(tmp_path / "tools.sqlite")) as db:
+        assert db.execute("SELECT count(*) FROM todos").fetchone()[0] == 1
+
+
+async def test_forget_hides_advice_from_independent_business_sources(tmp_path, model, embeddings):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 600)
+    with closing(Worker(tmp_path, lambda: NOW)) as worker:
+        await worker.tick()
+    with (
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        app = Assistant(Daily(), mem, {}, None, timeline=tl)
+        q = "我接下来该复习什么？"
+        await app.turn(q, "web:main", DAY, source="r")
+        assert tl.receipt("r", q)
+        f = Fact(
+            action="add",
+            key="复习科目",
+            scope="通用",
+            value="动态规划",
+            labels=["动态规划"],
+            evidence="动态规划",
+        )
+        await mem.apply("terminal", "动态规划", [f])
+        await mem.apply(
+            "remove",
+            "忘掉",
+            [f.model_copy(update={"action": "forget", "evidence": "忘掉", "value": ""})],
+        )
+        assert tl.history()["turns"][-1]["reply"] is None
+        with pytest.raises(ValueError, match="失效"):
+            tl.receipt("r", q)

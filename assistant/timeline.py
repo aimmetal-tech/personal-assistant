@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from assistant import AssistantError
 from assistant.context import dump
+from assistant.memory import topic_keys
 from assistant.retrieval import terms
 
 
@@ -90,6 +91,8 @@ class Timeline:
           source TEXT NOT NULL, object TEXT NOT NULL, version TEXT NOT NULL,
           PRIMARY KEY(source,object));
         CREATE TABLE IF NOT EXISTS web_stale(source TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS web_advice(
+          source TEXT NOT NULL,signature TEXT NOT NULL,topics TEXT NOT NULL,boundary INTEGER NOT NULL,PRIMARY KEY(source,signature));
         """)
 
     def close(self):
@@ -114,9 +117,27 @@ class Timeline:
                     pending.append(source)
         return affected
 
+    def removed_advice(self):
+        path = self.root / "memory.sqlite"
+        if not path.exists() or not self.db.execute("SELECT 1 FROM web_advice LIMIT 1").fetchone():
+            return set()
+        with closing(reader(path)) as db:
+            excluded = {}
+            for n, tags in db.execute("SELECT id,topics FROM exclusions ORDER BY id"):
+                excluded.update(dict.fromkeys(json.loads(tags), n))
+        if not excluded:
+            return set()
+        return {
+            s
+            for s, tags, boundary in self.db.execute(
+                "SELECT source,topics,boundary FROM web_advice"
+            )
+            if any(excluded.get(t, 0) > boundary for t in json.loads(tags))
+        }
+
     def history(self, before=None):
         revoked = self.revoked()
-        affected = self.affected(revoked)
+        affected = self.affected(revoked | self.removed_advice())
         rows = self.db.execute(
             "SELECT seq,source,request,reply,day,status FROM web_turns WHERE seq<? ORDER BY seq DESC",
             (before if before is not None else 2**63 - 1,),
@@ -139,11 +160,14 @@ class Timeline:
             return None
         if row["request"] != text:
             raise Conflict("同一消息 ID 对应不同内容")
-        if row["status"] != "done" or source in self.affected(self.revoked()):
+        if row["status"] != "done" or source in self.affected(
+            self.revoked() | self.removed_advice()
+        ):
             raise Conflict("消息正在处理、中断或已失效，请核对历史记录")
         return row["reply"]
 
     def begin(self, source, text, day):
+        self.advice = {}
         self.objects = {}
         with self.db:
             self.db.execute(
@@ -151,6 +175,23 @@ class Timeline:
                 (source, day, text, time.time()),
             )
         return self.restore(text, day)
+
+    def last_advice(self):
+        return {
+            r[0]
+            for r in self.db.execute("""SELECT signature FROM web_advice WHERE source=(
+               SELECT source FROM web_turns WHERE status='done' ORDER BY seq DESC LIMIT 1)""")
+        }
+
+    def use_advice(self, item):
+        self.advice[item.signature] = dump(
+            sorted(topic_keys(" ".join(s.text for s in item.sources)))
+        )
+        for src in item.sources:
+            if src.key.startswith(("fact:", "web:")):
+                self.links.add(src.origin)
+            else:
+                self.objects[src.origin] = src.revision
 
     def observe_tool(self, name, args, value):
         if name == "calendar_list":
@@ -169,9 +210,14 @@ class Timeline:
         revoked = self.revoked()
         outdated = set()
         private = set()
+        self.excluded = set()
+        self.boundary = 0
         path = self.root / "memory.sqlite"
         if path.exists():
             with closing(reader(path)) as db:
+                for n, tags in db.execute("SELECT id,topics FROM exclusions ORDER BY id"):
+                    self.boundary = n
+                    self.excluded.update(json.loads(tags))
                 private.update(
                     s
                     for (s,) in db.execute(
@@ -204,11 +250,12 @@ class Timeline:
                     )
                     if (
                         expired
+                        or (self.excluded and self.excluded.intersection(topic_keys(dump(current))))
                         or current is None
                         or (fingerprint and version(current) != fingerprint)
                     ):
                         outdated.add(source)
-        invalid = self.affected(revoked | outdated)
+        invalid = self.affected(revoked | outdated | self.removed_advice())
         already = {r[0] for r in self.db.execute("SELECT source FROM web_stale")}
         if invalid - already:
             with self.db:
@@ -228,12 +275,15 @@ class Timeline:
         self.window = []
         messages = []
         rows = self.db.execute(
-            "SELECT * FROM web_turns WHERE seq>? AND status='done' ORDER BY seq", (self.through,)
+            """SELECT * FROM web_turns WHERE seq>? AND status='done' AND source NOT IN (SELECT source FROM web_advice) ORDER BY seq""",
+            (self.through,),
         ).fetchall()
         follow = references(text)
         for row in rows:
             source = row["source"]
-            if source in invalid:
+            if source in invalid or self.excluded.intersection(
+                topic_keys(row["request"] + row["reply"])
+            ):
                 continue
             # An unrelated task must not inherit a previous personalized reply.
             if source in private and not (follow and row is rows[-1]):
@@ -259,7 +309,11 @@ class Timeline:
                 if kind not in stored:
                     continue
                 obj = business(db, f"{table}:{stored[kind]['id']}")
-                if obj and (kind != "calendar" or obj["day"] >= day):
+                if (
+                    obj
+                    and not self.excluded.intersection(topic_keys(obj["title"]))
+                    and (kind != "calendar" or obj["day"] >= day)
+                ):
                     active[kind] = {k: v for k, v in obj.items() if k != "body"}
             if re.search("改|调整|延长|缩短|挪", text) and re.search(
                 "日程|安排|事件|时长|分钟|小时|点|时间|改到|改期|挪到|调整到", text
@@ -314,6 +368,10 @@ class Timeline:
                     for s in self.links.union(result["dependencies"].get(source, []))
                     if s != source
                 ],
+            )
+            self.db.executemany(
+                "INSERT INTO web_advice VALUES(?,?,?,?)",
+                [(source, key, tags, self.boundary) for key, tags in self.advice.items()],
             )
             self.db.executemany(
                 "INSERT INTO web_objects VALUES(?,?,?)",
