@@ -4,7 +4,9 @@ import json
 import os
 import re
 import tempfile
+from contextlib import closing
 from contextvars import ContextVar
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
@@ -12,7 +14,8 @@ import uvicorn
 from cryptography.fernet import Fernet
 from starlette.responses import JSONResponse
 
-from web.auth import portal
+from assistant.timeline import Timeline
+from web.auth import database, portal
 from web.server import create_app
 
 PORT = int(os.environ.get("PREVIEW_PORT", "8766"))
@@ -29,7 +32,29 @@ def mock(req):
     return httpx.Response(200)
 
 
+def seed_history(root):
+    uid = "a" * 32
+    with closing(database(root)) as db, db:
+        db.execute("INSERT INTO users (id,email) VALUES (?,?)", (uid, "history@example.com"))
+    with closing(Timeline(root / "users" / uid)) as timeline, timeline.db:
+        timeline.db.executemany(
+            "INSERT INTO web_turns(source,request,reply,status,day,updated) VALUES(?,?,?,'done',?,?)",
+            [
+                (
+                    str(n),
+                    f"第 {n} 条记录",
+                    "回复内容。 " * (1 + n % 18),
+                    (date(2026, 1, 1) + timedelta(days=(n - 1) // 10)).isoformat(),
+                    n,
+                )
+                for n in range(1, 1001)
+            ],
+        )
+
+
 def serve(root):
+    if os.environ.get("PREVIEW_FIXTURES") == "1":
+        seed_history(root)
     os.environ.update(
         APP_ENCRYPTION_KEY=Fernet.generate_key().decode(),
         TURNSTILE_SITE_KEY="1x00000000000000000000AA",

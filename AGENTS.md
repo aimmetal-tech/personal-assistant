@@ -2,19 +2,22 @@
 
 ```text
 digital-assistant/
-|-- frontend/e2e/, playwright.config.ts  独立预览端口的 Chromium 端到端检查
-|-- frontend/src/components/auth/  邮箱验证、Turnstile 和六位验证码
-|-- tests/preview.py              回环预览，模拟发信与服务端人机验证，不打包
-|-- frontend/src/components/chat/  日期导航与动态高度虚拟时间线
-|-- frontend/src/components/settings/  分区草稿、服务商表单与模型搜索
-|-- frontend/src/lib/api.ts       同源认证和类型化请求
-|-- assistant/outbound.py         生产模型请求公网校验与连接地址固定
-|-- web/providers.py              服务商库、旧配置映射和模型检测
-|-- tests/test_providers.py       模型绑定、密钥隔离和出站约束
-|-- frontend/                     React 19 + Vite + TypeScript，pnpm 管理
-|   |-- src/components/ui/        shadcn/ui 组件
-|   `-- src/lib/                  主题与共享逻辑
-|-- web/dist/                     pnpm build 产物，不入库
+|-- frontend/
+|   |-- package.json, pnpm-lock.yaml, components.json  React 19 与 shadcn/ui
+|   |-- index.html, vite.config.ts, tsconfig.json, eslint.config.js
+|   |-- e2e/, playwright.config.ts  Chromium 登录、千轮定位与移动端检查
+|   `-- src/
+|       |-- main.tsx, App.tsx, index.css   页面入口和主题
+|       |-- lib/                           API、主题与合并样式
+|       `-- components/
+|           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
+|           |-- auth/                      邮箱验证和 Turnstile
+|           |-- chat/                      日期导航及虚拟滚动
+|           `-- settings/                  模型选择、服务商与独立草稿
+|-- tests/preview.py              独立回环登录预览与千轮合成资料
+|-- assistant/outbound.py         公网地址校验及连接固定
+|-- web/providers.py              服务商库与模型列表
+|-- tests/test_providers.py       密钥、绑定与出站验证
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
 |-- deploy/scripts/rehearse.sh    断网容器内模拟切换、恢复并检查真实 SQLite 副本
 |-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚
@@ -117,6 +120,7 @@ digital-assistant/
 `-- .local/                      运行与评测数据，禁止提交
 ```
 
+- 从根目录执行 `pnpm -C frontend install --frozen-lockfile` 和 `pnpm -C frontend build` 生成 web/dist，再跑 Web 测试。前端目录运行 `pnpm lint`、`pnpm run format:check`、`pnpm test` 和 `pnpm e2e`。根目录运行 `uv run --locked python -m tests.preview` 可在 8766 预览，PREVIEW_FIXTURES=1 注入隔离历史。
 - 从根目录执行 `uv sync --locked`。运行 `uv run --locked python -m pytest -q`、`uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
 - `uv run --locked python -m assistant --check` 用合成输入实测两个服务，可能产生费用。`uv run --locked python -m assistant` 启动本地助理。网页时间线和终端检查点、有效记忆、业务记录保存在 .local/profile 下三个来源库，后台另写归纳库。工具循环回到上下文构建，只有新用户输入触发提取。
 - `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。

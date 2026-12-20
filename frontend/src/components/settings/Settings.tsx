@@ -101,7 +101,14 @@ export function Settings({
         v = drafts[g],
         b = binding(c, g);
       return (
-        !!v && (v.model !== b.model || v.provider !== b.provider || !!v.models)
+        !!v &&
+        (v.model !== b.model ||
+          v.provider !== b.provider ||
+          (!!v.models &&
+            JSON.stringify(v.models) !==
+              JSON.stringify(
+                providers.find((p) => p.id === v.provider)?.models,
+              )))
       );
     }
     return false;

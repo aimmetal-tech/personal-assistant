@@ -199,10 +199,15 @@
 每次交付先跑受影响测试，再从仓库根目录执行以下检查。
 
 ```powershell
+pnpm -C frontend install --frozen-lockfile
+pnpm -C frontend lint
+pnpm -C frontend run format:check
+pnpm -C frontend test
+pnpm -C frontend build
 uv run --locked python -m pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-node --check web/app.js
+pnpm -C frontend e2e
 ```
 
 - 每个编号完成后按 Codex 审核标准交由子智能体检查变更，修复并复测。同步项目结构、README、技术设计、清单与交接说明，按实际结果记录已通过项与限制。

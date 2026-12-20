@@ -1,5 +1,9 @@
 # 私人助理交接说明
 
+## 夸夸阶段 7 · 整体验收
+
+已移除旧 HTML/JS 页面。Python 250 项、Vitest 3 项、Playwright 3 项通过，Ruff、ESLint、Prettier、TypeScript、actionlint 和 ShellCheck 均通过。本机 Compose 双服务健康，10 个静态资源可读取。Chromium 在独立临时库验证注册登录、草稿与模型选择、1,000 轮历史双向滚动、窄屏和深色切换。未推送、未上线，未使用真实邮件和模型服务。
+
 ## 夸夸阶段 6 · 镜像与 CI
 
 Node 24.22.1 + pnpm 12.6.0 在镜像内按锁构建，Python 运行时只带 web/dist 静态产物。CI 将前端产物交给接口与浏览器检查。
@@ -22,7 +26,7 @@ Node 24.22.1 + pnpm 12.6.0 在镜像内按锁构建，Python 运行时只带 web
 
 ## 夸夸阶段 1 · 前端基础
 
-在 frontend 执行 pnpm install --frozen-lockfile、pnpm lint、pnpm run format:check、pnpm test、pnpm build。独立构建，尚未替换旧入口。
+在 frontend 执行 pnpm install --frozen-lockfile、pnpm lint、pnpm run format:check、pnpm test、pnpm build。现已接替旧页面。
 
 ## 部署阶段 7 · 交付边界
 

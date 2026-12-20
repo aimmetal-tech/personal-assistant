@@ -7,7 +7,7 @@ export default defineConfig({
   webServer: {
     command: "uv run --locked python -m tests.preview",
     cwd: "..",
-    env: { PREVIEW_PORT: "18766" },
+    env: { PREVIEW_PORT: "18766", PREVIEW_FIXTURES: "1" },
     url: baseURL + "/readyz",
     timeout: 90000,
   },

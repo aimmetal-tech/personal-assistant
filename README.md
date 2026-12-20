@@ -1,6 +1,6 @@
-# Always-on 私人助理
+# 夸夸 · Always-on 私人助理
 
-本机单用户助理，使用 Python、LangGraph、SQLite 和 9 个 MCP 工具管理日程、待办和笔记。网页只有一条持续对话。独立进程可在空闲时关联笔记、待办和其他资料，用户追问时能看到依据。
+支持本机单用户和[多用户站点](docs/DEPLOYMENT.md)，使用 Python、LangGraph、SQLite 和 9 个 MCP 工具管理日程、待办和笔记。网页只有一条持续对话。独立进程可在空闲时关联笔记、待办和其他资料，用户追问时能看到依据。
 
 [量化与验收](docs/ALWAYS_ON_EVALUATION.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md) · [简历材料](docs/RESUME.md)
 
@@ -18,17 +18,31 @@
 
 ## 网页启动
 
-使用 Python 3.12 和 uv。首次在项目根目录执行 `uv sync --locked`，随后执行下列命令。浏览器会自动打开本机页面。终端也会显示访问地址，按 `Ctrl+C` 停止服务。
+使用 Python 3.12、uv、Node.js 24 和 pnpm 12.6.0。首次在项目根目录执行 `uv sync --locked`，随后执行下列命令。浏览器会自动打开本机页面。终端也会显示访问地址，按 `Ctrl+C` 停止服务。
 
 ```powershell
 uv run web
 ```
 
-在「模型设置」中按服务分别保存。**日常对话只需要大模型和嵌入模型。** 大模型使用 Anthropic Messages。嵌入可选择本机 Ollama 或远程 OpenAI 兼容服务。使用本机模式时先启动 Ollama 并安装所选模型，默认模型为 `qwen3-embedding:0.6b`。右上角进入模型设置。按 Enter 发送，Shift+Enter 换行。网页始终打开同一条时间线，上滑加载更早消息。终端仍可手动切换会话。
+在左下角「设置 → 服务商管理」添加 DeepSeek、百炼或自定义服务，填写密钥，检测模型列表后保存。再进入各用途搜索或手填模型 ID，分别保存。**日常对话只需要大模型和嵌入模型。** 大模型使用 Anthropic Messages。嵌入可选择本机 Ollama 或远程 OpenAI 兼容服务。使用本机模式时先启动 Ollama 并安装所选模型，默认模型为 `qwen3-embedding:0.6b`。左侧按日期跳转，发送时回到最新消息。按 Enter 发送，Shift+Enter 换行。网页始终打开同一条时间线，上滑加载更早消息。终端仍可手动切换会话。
 
-配置和密钥以明文保存在当前用户的 `~/.personal_assistant/config.json`。网页只回显密钥是否已配置。地址不变时留空保留原密钥，换地址需重新填写。「恢复默认」删除该服务的本机配置。网页优先使用已保存的设置，未保存时读取对应的环境变量。终端和评测命令按服务优先使用环境变量，未设置时读取配置文件。不会把不同来源的地址与密钥拼在一起。
+配置和密钥以明文保存在当前用户的 `~/.personal_assistant/config.json`。网页只回显密钥是否已配置。地址不变时留空保留原密钥，换地址需重新填写。「恢复默认」解除该用途的绑定。删除密钥需在服务商管理中删除未绑定的服务商。网页优先使用已保存的设置，未保存时读取对应的环境变量。终端和评测命令按服务优先使用环境变量，未设置时读取配置文件。不会把不同来源的地址与密钥拼在一起。
 
 网页只监听 `127.0.0.1`，与命令行共用项目下的 `.local/profile/`。保存配置后下一轮生效，已有记忆的嵌入模型不能直接更换。保存只校验配置格式，不触发模型请求。
+
+## 前端开发与登录预览
+
+首次使用或修改前端后，在根目录执行以下命令。缺少构建产物时 `uv run web` 会自动安装并构建。本机入口免登录，使用真实本机资料。
+
+```powershell
+pnpm -C frontend install --frozen-lockfile
+pnpm -C frontend build
+uv run --locked python -m tests.preview
+```
+
+[隔离登录预览](http://127.0.0.1:8766/login) 仅监听回环地址，用测试邮箱登录。验证码在页面显示，不发邮件。预览资料保存在临时目录，模型检测与对话仍会调用自行配置的服务。设置环境变量 `PREVIEW_FIXTURES=1` 后启动预览，用 `history@example.com` 查看 1,000 轮合成历史。
+
+在 frontend 下执行 `pnpm lint`、`pnpm run format:check`、`pnpm test` 和 `pnpm build`。在项目根目录执行 `uv run --locked python -m pytest -q`。首次运行浏览器验收前安装 `pnpm -C frontend exec playwright install --only-shell chromium`，然后执行 `pnpm -C frontend e2e`，测试独占本机 18766 端口。
 
 ## 后台记忆整理
 
