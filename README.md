@@ -38,6 +38,8 @@ uv run web
 
 ### 开发验收
 
+- `uv run --locked python -m evals.always_on_bench --scale` 在相同磁盘介质上交替回放两次，无模型调用。`--live` 另测 8 组全新资料的 16 对提问，会产生真实用量。`--recheck <运行目录>` 从本地逐轮记录复核在线对照。
+
 - `uv run --locked python -m pytest -q tests/test_timeline.py tests/test_dreams.py tests/test_always_on.py` 在离线环境验证跨轮状态、整理与建议，使用模拟模型和独立数据库。
 - `uv run --locked python -m evals.always_on --live` 在全新的 `.local/runs/always-on-*` 目录演练 11 轮合成对话。使用日常模型和真实 MCP，会产生用量。脚本将整理时钟前移 301 秒验证空闲触发，不修改系统时间。
 - `uv run --locked python -m evals.always_on --recheck <运行目录>` 对已有合成快照和数据库执行离线复核。检查项未通过时退出码为 1，失败记录保留。

@@ -39,9 +39,11 @@ class FixedReply:
         )
 
 
-async def probe():
-    with closing(Memory(":memory:", FixedEmbedding())) as memory:
-        async with AsyncSqliteSaver.from_conn_string(":memory:") as cp:
+async def probe(root=None, *, steps=(40, 80, 160), timings=None):
+    mem_path = root / "memory.sqlite" if root else ":memory:"
+    db_path = str(root / "checkpoints.sqlite") if root else ":memory:"
+    with closing(Memory(mem_path, FixedEmbedding())) as memory:
+        async with AsyncSqliteSaver.from_conn_string(db_path) as cp:
             await cp.setup()
             app = Assistant(FixedReply(), memory, {}, cp)
 
@@ -51,11 +53,13 @@ async def probe():
             page = await scalar("pragma page_size")
             empty = page * await scalar("pragma page_count")
             rows = []
-            for i in range(1, 161):
+            for i in range(1, steps[-1] + 1):
                 start = perf_counter()
                 await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=f"fake-{i:04d}")
                 elapsed = perf_counter() - start
-                if i not in (40, 80, 160):
+                if timings is not None:
+                    timings.append(elapsed * 1000)
+                if i not in steps:
                     continue
                 state = (
                     await app.graph.aget_state({"configurable": {"thread_id": "web:main"}})
@@ -82,7 +86,7 @@ async def probe():
             return rows
 
 
-async def web_probe(root):
+async def web_probe(root, *, steps=(40, 80, 160), timings=None):
     rows = []
     with (
         closing(Memory(root / "memory.sqlite", FixedEmbedding())) as memory,
@@ -96,11 +100,13 @@ async def web_probe(root):
             ).fetchone()[0]
 
         empty = size()
-        for i in range(1, 161):
+        for i in range(1, steps[-1] + 1):
             start = perf_counter()
             await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=f"fake-{i:04d}")
             elapsed = perf_counter() - start
-            if i in (40, 80, 160):
+            if timings is not None:
+                timings.append(elapsed * 1000)
+            if i in steps:
                 rows.append(
                     {
                         "turns": i,
@@ -118,6 +124,7 @@ async def web_probe(root):
                 )
         with memory.db:
             memory.db.execute("UPDATE processed SET revoked=1 WHERE source='fake-0002'")
+        # Page through the full public timeline, excluding the revoked message.
         before = None
         visible = []
         while True:

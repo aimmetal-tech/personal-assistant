@@ -44,11 +44,13 @@ personal-assistant/
 |-- evals/
 |   |-- __init__.py
 |   |-- cases/                    dev.jsonl 开发题、paired.jsonl 正式题、holdout.jsonl 独立题
+|   |   `-- always_on.jsonl        持续对话独立合成资料与近似主题干扰项
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
 |   |-- timeline_probe.py         持续对话离线回放、新旧存储与遗忘对照
 |   |-- always_on.py              隔离合成演练和原记录离线复核
+|   |-- always_on_bench.py        同盘长对话和后台归纳开关配对量化
 |   |-- judge/                    三裁判独立盲评，仅处理冻结的合成记录
 |   |   |-- __init__.py
 |   |   |-- __main__.py           接口自检、校准、续跑和离线汇总入口
@@ -76,6 +78,7 @@ personal-assistant/
 |   |-- test_timeline.py          中断、并发请求和时间线恢复
 |   |-- test_dreams.py            整理来源、失效、进程恢复和归纳注入对照
 |   |-- test_always_on.py         11 轮脚本模型回放和验收判据反例
+|   |-- test_always_on_bench.py   配对初始状态、判分反例与脱敏报告复算
 |   |-- test_memory.py            记忆版本、排序与压缩
 |   `-- test_tools.py             跨进程读写与重放
 `-- .local/                      运行与评测数据，禁止提交
@@ -90,6 +93,7 @@ personal-assistant/
 - `uv run memory-worker` 单独启动后台整理，每分钟检查，网页空闲 5 分钟、自动尝试间隔至少 30 分钟。只读原始资料，独立写入 .local/profile/dreams.sqlite。真实整理会调用日常模型，测试使用隔离资料。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。
 - 用 `uv run --locked python -m evals.always_on --live` 进行 11 轮隔离合成实测，会调用日常模型。`--recheck <运行目录>` 只读复核本地合成记录，不发起模型请求。
+- `uv run --locked python -m evals.always_on_bench --scale` 离线测 SQLite 增长与延迟。`--live` 对 8 组独立资料运行 8 个整理批次和 32 轮前台请求，会调用日常服务。`--recheck <运行目录>` 在本机复算同批结果，原始记录不得提交。
 - 评测命令见 README.md。助理评测每次在 .local/runs/ 下生成独立目录，裁判同一批次复用回执。正式任务和独立题不能用于调参，公开题的答案标注仅用于评分。
 - 用 `uv run --locked python -m evals.report` 导出到新目录。单独复验可用 `--recheck` 或 `--holdout`，两者同报时必须是同一版本。用 `uv run --locked python -m pytest -q tests/test_evidence.py` 离线核算已发布的脱敏表。
 - `uv run --locked python -m evals.judge` 提供 `check`、`run --preset calibration`、`run --preset dual-178`、`report --run`。先用开发样例校准，正式运行前加 `--dry-run` 核验来源。只向专用裁判服务发送必要的合成证据，保留原评分。用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 离线复算发布表。

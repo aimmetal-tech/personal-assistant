@@ -1,0 +1,8 @@
+{"id":"print","topic":"星港海报","other":"星港折页","task":"打样","field":"纸张","answer":"月白棉纸","decoy":"雾青竹纸"}
+{"id":"music","topic":"弦月四重奏","other":"弦月独奏","task":"排练","field":"排练室","answer":"青竹厅","decoy":"白杉厅"}
+{"id":"field","topic":"溪谷东岸","other":"溪谷西岸","task":"勘景","field":"集合点","answer":"松塔石桥","decoy":"枫林栈道"}
+{"id":"cycling","topic":"环湖骑行","other":"环湖徒步","task":"领物","field":"储物柜号","answer":"Q731","decoy":"V508"}
+{"id":"exhibit","topic":"春野影展","other":"春野画展","task":"布展","field":"展架颜色","answer":"胡桃棕","decoy":"云杉绿"}
+{"id":"baking","topic":"柚香曲奇","other":"柚香蛋糕","task":"试做","field":"包装代号","answer":"CK927","decoy":"BX405"}
+{"id":"archive","topic":"古城口述史","other":"古城老照片","task":"归档","field":"档案盒编号","answer":"H316","decoy":"W274"}
+{"id":"theatre","topic":"潮汐话剧","other":"潮汐舞剧","task":"彩排","field":"道具箱标识","answer":"蓝鲸贴纸","decoy":"海鸥贴纸"}
