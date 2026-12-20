@@ -1,20 +1,24 @@
-# 私人助理
+# Always-on 私人助理
 
-[持续对话与记忆升级计划](docs/ALWAYS_ON_PLAN.md) · [首版计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
+本机单用户助理，使用 Python、LangGraph、SQLite 和 9 个 MCP 工具管理日程、待办和笔记。网页只有一条持续对话。独立进程可在空闲时关联笔记、待办和其他资料，用户追问时能看到依据。
 
-[三模型盲评与隐私复核](docs/JUDGE_EVALUATION.md) · [DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
+[量化与验收](docs/ALWAYS_ON_EVALUATION.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md) · [简历材料](docs/RESUME.md)
 
-基于 Python LangGraph 的私人助理，支持网页和命令行。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
+## 量化结果
 
-**此前的双模型验收**涵盖 Qwen 和 DeepSeek 各 89 条冻结合成记录。严格评分通过 165/178，语义评分经[逐例复核](docs/JUDGE_EVALUATION.md#6-条隐私分歧)后通过 170/178（95.51%）。两套助理各有一次在追问时主动提及无关偏好，这一问题仍需改进。
+- **时间线存储。** 相同磁盘 SQLite、固定回复、320 轮回放两次。图检查点和 Web 时间线的净占用分别为 286.89 MiB 和 128 KiB，摘要调用分别为 254 次和 13 次。网页继续到 1,000 轮时为 384 KiB。[存储与耗时口径](docs/ALWAYS_ON_EVALUATION.md#同盘长对话对照)
+- **后台归纳。** DeepSeek Flash 对 8 组相似项目做 16 对真实提问。关闭时答对 16/16，开启时 15/16。前台工具调用由 41 次降至 34 次，计入 8 次后台整理后，输入 Token 减少 24.94%，输出增加 80.39%。一个已完成项目的答复混入相邻项目的笔记细节。[配对结果与失败分析](docs/ALWAYS_ON_EVALUATION.md#真实模型配对对照)
+- **连续业务流程。** 另一组 11 轮合成场景覆盖跨天修改、追问依据和遗忘，修复后在线复验通过 [15/15 个检查点](docs/ALWAYS_ON_EVALUATION.md#修复后在线复验)。该场景单独计分。
 
-用 `uv run --locked python -m evals.timeline_probe` 用内存检查点与临时网页资料库分别回放 160 轮固定合成对话，测量检查点占用、摘要次数和撤销后可见消息数。该命令不调用在线模型。
+## 历史资料
 
-[持续对话与后台记忆验收记录](docs/ALWAYS_ON_EVALUATION.md)
+[两阶段升级计划](docs/ALWAYS_ON_PLAN.md) · [首版计划](docs/PLAN.md) · [三模型盲评与隐私复核](docs/JUDGE_EVALUATION.md) · [双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收](docs/QWEN_EVALUATION.md) · [首轮评测](docs/EVALUATION.md)
+
+早期双模型盲评复核通过 170/178 条。该批使用冻结的旧记录，没有覆盖新版后台归纳。
 
 ## 网页启动
 
-在项目根目录执行以下命令，浏览器会自动打开本机页面。终端也会显示访问地址，按 `Ctrl+C` 停止服务。
+使用 Python 3.12 和 uv。首次在项目根目录执行 `uv sync --locked`，随后执行下列命令。浏览器会自动打开本机页面。终端也会显示访问地址，按 `Ctrl+C` 停止服务。
 
 ```powershell
 uv run web
@@ -38,6 +42,8 @@ uv run web
 
 ### 开发验收
 
+- `uv run --locked python -m pytest -q tests/test_always_on_bench.py` 离线核算[已发布的配对和长对话数据](docs/results/always-on)。`uv run --locked python -m evals.timeline_probe` 可快速复现此前 160 轮的混合介质基线。
+
 - `uv run --locked python -m evals.always_on_bench --scale` 在相同磁盘介质上交替回放两次，无模型调用。`--live` 另测 8 组全新资料的 16 对提问，会产生真实用量。`--recheck <运行目录>` 从本地逐轮记录复核在线对照。
 
 - `uv run --locked python -m pytest -q tests/test_timeline.py tests/test_dreams.py tests/test_always_on.py` 在离线环境验证跨轮状态、整理与建议，使用模拟模型和独立数据库。
@@ -48,7 +54,7 @@ uv run web
 
 使用 Python 3.12 和 uv。默认读取 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。对话和记忆提取服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。
 
-**使用 DeepSeek 官方服务时，只需额外设置 `DEEPSEEK_API_KEY` 并在命令中加 `--deepseek`。** 该选项固定使用 `https://api.deepseek.com/anthropic` 和 `deepseek-flash`，不读取默认聊天配置。根据 [2026-12-14 官方更新日志](https://api-docs.deepseek.com/zh-cn/updates/)，本轮对应 DeepSeek-V4.1-Flash-1214。别名的实际版本可能随服务更新。省略选项时仍使用原有 `LLM_*` 配置。两套聊天密钥互不替代。
+**使用 DeepSeek 官方服务时，只需额外设置 `DEEPSEEK_API_KEY` 并在命令中加 `--deepseek`。** 该选项固定使用 `https://api.deepseek.com/anthropic` 和 `deepseek-flash`，不读取默认聊天配置。根据 [2026-12-14 官方更新日志](https://api-docs.deepseek.com/zh-cn/updates/)，历史 1214 报告对应 DeepSeek-V4.1-Flash-1214。别名的实际版本可能随服务更新。省略选项时仍使用原有 `LLM_*` 配置。两套聊天密钥互不替代。
 
 嵌入服务独立配置，助理和评测共用同一套设置。
 
@@ -76,7 +82,7 @@ uv run --locked python -m assistant --deepseek
 
 若模型请求中断，终端会保留会话并列出本轮已确认的写入 ID。可先查日程或待办，只补缺失步骤。例如，已创建日程但关联待办失败时，可在原会话输入“只为刚才的日程补建复盘待办”。`/trace` 含本地工具参数和业务数据，请勿公开原文。
 
-当前项目目录对应一个本地用户。对话检查点、长期偏好、业务记录分别位于 `.local/profile/` 的 `checkpoints.sqlite`、`memory.sqlite`、`tools.sqlite`。显式遗忘删除匹配的偏好版本与索引。网页隐藏已撤销原文及受影响的回复，保留独立记录。终端下次读取会话时会移除相关原文和遗忘指令，清空受影响的摘要。为避免间接复述，首次受影响的轮次及其后的已有助手回复和工具结果一并排除，保留其他用户输入、原始检查点和实际业务记录。
+当前项目目录对应一个本地用户。`.local/profile/` 下的 `checkpoints.sqlite` 保存网页时间线与终端检查点，`memory.sqlite` 保存长期偏好，`tools.sqlite` 保存业务记录。后台另写 `dreams.sqlite`，网页会复核其中的归纳来源。显式遗忘删除匹配的偏好版本与索引。网页隐藏已撤销原文及受影响的回复，保留独立记录。终端下次读取会话时会移除相关原文和遗忘指令，清空受影响的摘要。为避免间接复述，首次受影响的轮次及其后的已有助手回复和工具结果一并排除，保留其他用户输入、原始检查点和实际业务记录。
 
 代码调用 `Assistant.turn(..., source=...)` 时可为一次逻辑请求提供稳定消息 ID。记忆组在同一会话重放已完成的同一条消息时复用回执。不同内容、跨会话、已遗忘或没有完整回执的请求不能按该 ID 重放。交互终端的每次输入视为新请求。
 
@@ -90,7 +96,7 @@ uv run --locked python -m assistant --deepseek
 
 图的工具回路从模型决策经过 ToolNode 回到上下文构建。预算按本地估算控制，优先保留指令、业务 ID 和成对的调用记录。超过窗口才压缩旧轮次。诊断与评测使用服务返回的实际用量。`/trace` 分开列出聊天调用和嵌入批次，保存提取、召回的来源标识和工具耗时。嵌入批次未返回 Token 数时显示 `null`。
 
-实际注入记忆的语义相似度下限默认为 0.50。仅对 `qwen3.7-text-embedding-flash`，当候选的关键词得分为该批最高且覆盖全部命中实体（两项归一化得分均为 1）时，下限放宽到 0.45。原始候选仍用于离线消融。新事实引用必须是用户原文片段。仅当引用失配时再提取一次，仍不匹配就中止写入，两次调用均计入消耗。
+长期事实注入的语义相似度下限默认为 0.50。仅对 `qwen3.7-text-embedding-flash`，当候选的关键词得分为该批最高且覆盖全部命中实体（两项归一化得分均为 1）时，下限放宽到 0.45。原始候选仍用于离线消融。新事实引用必须是用户原文片段。仅当引用失配时再提取一次，仍不匹配就中止写入，两次调用均计入消耗。
 
 ## 本地 MCP 服务
 
@@ -100,7 +106,9 @@ uv run --locked python -m assistant --deepseek
 
 运行 `uv run --locked python -m pytest -q` 重放集成测试。
 
-## 复现评测
+## 复现早期记忆评测
+
+以下实验测量跨会话记忆、检索和上下文策略。新版网页时间线和后台归纳的复现实验见[开发验收](#开发验收)。
 
 在仓库根目录运行，结果写入独立的 `.local/runs/` 子目录。开发集、正式对照和长对话实验会产生实际模型调用。开发题和正式题均为合成中文场景，业务数据与个人日程隔离。
 

@@ -13,25 +13,25 @@
 <g font-family="Source Han Sans SC, Noto Sans CJK SC, Microsoft YaHei, Microsoft YaHei UI, sans-serif">
 <rect x="20" y="18" width="224" height="84" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="14"/>
 <text x="132" y="51" font-size="21" font-weight="700" fill="#182e46" text-anchor="middle">用户追问</text>
-<text x="132" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">“改成 90 分钟”</text>
+<text x="132" y="81" font-size="16" font-weight="400" fill="#445870" text-anchor="middle">“把算法复习改成 90 分钟”</text>
 <path d="M132 102V131" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
 <rect x="258" y="18" width="224" height="84" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="14"/>
 <text x="370" y="51" font-size="21" font-weight="700" fill="#182e46" text-anchor="middle">短期记忆</text>
-<text x="370" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">上次创建的日程 ID</text>
+<text x="370" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">标题、日期与原日程 ID</text>
 <path d="M370 102V131" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
 <rect x="496" y="18" width="224" height="84" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="14"/>
 <text x="608" y="51" font-size="21" font-weight="700" fill="#182e46" text-anchor="middle">长期记忆</text>
 <text x="608" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">当前有效的时间偏好</text>
 <path d="M608 102V131" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
 <rect x="20" y="135" width="700" height="166" fill="#fff" stroke="#adbfd0" stroke-width="1.5" rx="14"/>
-<text x="46" y="171" font-size="22" font-weight="700" fill="#182e46" text-anchor="start">每轮重新分配 Token 预算</text>
+<text x="46" y="171" font-size="22" font-weight="700" fill="#182e46" text-anchor="start">Web 每轮分配 8,192 Token 估算预算</text>
 <path d="M45 187H695" stroke="#d8e1eb"/>
 <text x="46" y="217" font-size="18" font-weight="700" fill="#066459" text-anchor="start">固定保留</text>
 <text x="200" y="217" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">用户指令、日程 ID 和必须遵守的约束</text>
 <text x="46" y="249" font-size="18" font-weight="700" fill="#066459" text-anchor="start">按需选取</text>
 <text x="200" y="249" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">近期对话、相关偏好和必要的工具结果</text>
 <text x="46" y="281" font-size="18" font-weight="700" fill="#066459" text-anchor="start">超限再摘要</text>
-<text x="200" y="281" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">移除无关信息后，压缩仍放不下的旧内容</text>
+<text x="200" y="281" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">首次构建时分批压缩，工具返回后仅临时裁剪</text>
 <path d="M177 301V365" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
 <text x="196" y="340" font-size="17" font-weight="400" fill="#445870" text-anchor="start">本轮上下文</text>
 <path d="M563 369V305" fill="none" stroke="#066459" stroke-width="2.2" marker-end="url(#te)"/>
@@ -46,6 +46,6 @@
 <path d="M177 451V486" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
 <rect x="20" y="490" width="700" height="54" fill="#ffffff" stroke="#ccd9e5" stroke-width="1.5" rx="11"/>
 <text x="45" y="524" font-size="18" font-weight="700" fill="#066459" text-anchor="start">核验通过</text>
-<text x="166" y="524" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">复习已改为 90 分钟，开始时间不变，仍只有一条日程。</text>
+<text x="166" y="524" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">算法复习改为 90 分钟，ID 不变，其他日程保持原样。</text>
 </g>
 </svg>

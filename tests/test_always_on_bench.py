@@ -1,5 +1,9 @@
+import csv
 import json
+import math
+import statistics
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -91,3 +95,78 @@ def test_recount_checks_matching_input_and_counts_missing_batch(tmp_path, monkey
     turn.write_text(json.dumps({**row, "before": "wrong"}), encoding="utf-8")
     with pytest.raises(ValueError, match="快照"):
         bench.recount(tmp_path)
+
+
+RESULTS = Path(__file__).resolve().parents[1] / "docs" / "results" / "always-on"
+
+
+def test_published_pair_results():
+    data = json.loads((RESULTS / "online.json").read_text(encoding="utf8"))
+    assert data["manifest"]["cases_sha256"] == bench.case_hash()
+    assert not data["manifest"]["dirty"]
+    rows = data["turns"]
+    cases = {c["id"] for c in bench.cases()}
+    assert len(rows) == 32
+    assert {(r["pair"], r["arm"]) for r in rows} == {
+        (f"{c}-{state}", arm) for c in cases for state in bench.STATES for arm in bench.ARMS
+    }
+    assert data["summary"] == bench.summarize(rows)
+    workers = data["workers"]
+    assert len(workers) == 8 and {w["id"] for w in workers} == cases
+    assert all(w["status"] == "done" and w["published"] == 2 and w["linked"] for w in workers)
+    assert [(r["pair"], r["arm"]) for r in rows if not r["correct"]] == [("print-done", "on")]
+    for r in rows:
+        assert not r["error"] and not r["changed"] and not r["stale"]
+        assert r["correct"] == (r["status"] and r["detail"] and not r["decoy"])
+        assert r["other_source"] == (r["arm"] == "on")
+        assert r["linked"] == (r["arm"] == "on" and r["pair"].endswith("-open"))
+    for arm, expected in (("off", [54, 67986, 2121, 41]), ("on", [58, 51028, 3826, 34])):
+        totals = [x for x in rows if x["arm"] == arm]
+        if arm == "on":
+            totals.extend(workers)
+        assert [
+            sum(r.get(k, 0) for r in totals) for k in ("calls", "input", "output", "tools")
+        ] == expected
+
+
+def test_published_durable_history_and_timings():
+    data = json.loads((RESULTS / "scaling.json").read_text(encoding="utf8"))
+    online = json.loads((RESULTS / "online.json").read_text(encoding="utf8"))
+    for k in ("commit", "dirty", "lock_sha256"):
+        assert data["manifest"][k] == online["manifest"][k]
+    with (RESULTS / "latency.csv").open(encoding="utf8", newline="") as file:
+        raw = list(csv.DictReader(file))
+    assert [(int(r["run"]), int(r["turn"])) for r in raw] == [
+        (run, n) for run in (1, 2) for n in range(1, 1001)
+    ]
+    results = {(r["run"], r["arm"], r["turns"]): r for r in data["samples"]}
+    assert len(results) == len(data["samples"]) == 14
+    for run in (1, 2):
+        for arm in ("legacy", "web"):
+            start = 0
+            for stop in (80, 160, 320, 1000) if arm == "web" else (80, 160, 320):
+                part = results[run, arm, stop]
+                times = sorted(
+                    float(r[arm + "_ms"])
+                    for r in raw
+                    if int(r["run"]) == run and start < int(r["turn"]) <= stop
+                )
+                assert len(times) == part["n"]
+                assert statistics.median(times) == pytest.approx(part["p50_ms"], abs=0.00501)
+                assert times[math.ceil(0.95 * len(times)) - 1] == pytest.approx(
+                    part["p95_ms"], abs=0.00501
+                )
+                start = stop
+        for (arm, stop), values in {
+            ("legacy", 320): (300826624, 254),
+            ("web", 320): (131072, 13),
+            ("web", 1000): (393216, 45),
+        }.items():
+            row = results[run, arm, stop]
+            assert (row["net"], row["summaries"]) == values
+        assert results[run, "web", 1000]["after_revoke"] == [999, 999]
+    for arm, p50, p95 in [("legacy", 52.165, 78.241), ("web", 23.953, 25.987)]:
+        samples = sorted(float(r[arm + "_ms"]) for r in raw if int(r["turn"]) <= 320)
+        assert len(samples) == 640
+        assert statistics.median(samples) == pytest.approx(p50, abs=0.00051)
+        assert samples[math.ceil(0.95 * len(samples)) - 1] == pytest.approx(p95, abs=0.00051)

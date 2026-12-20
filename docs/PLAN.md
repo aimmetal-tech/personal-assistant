@@ -1,6 +1,6 @@
 # 「私人助理」项目计划
 
-本文保留开发前确认的范围与验收标准。首版 19 项已完成，执行记录见[开发清单](CHECKLIST.md)和[交接说明](HANDOFF.md)。实际模块、字段和运行边界见[当前技术设计](DESIGN.md)。
+当前网页与独立记忆进程见[两阶段升级计划](ALWAYS_ON_PLAN.md)和[新版实测](ALWAYS_ON_EVALUATION.md)。本文保留首版开发前确认的范围与验收标准。首版 19 项已完成，执行记录见[开发清单](CHECKLIST.md)和[交接说明](HANDOFF.md)。实际模块、字段和运行边界见[当前技术设计](DESIGN.md)。
 
 首版之后追加了[Qwen 验收与排序分析](QWEN_EVALUATION.md)、[DeepSeek 1214 验收与双模型复验](DEEPSEEK_EVALUATION.md)、[三模型盲评与隐私复核](JUDGE_EVALUATION.md)。这些结果分开统计，保留[首轮评测](EVALUATION.md)作为历史基线。
 

@@ -1,6 +1,10 @@
-# 私人助理技术设计
+# Always-on 私人助理技术设计
 
-本文按仓库当前实现说明一次请求如何处理、数据如何存放，以及如何复核模型行为。启动和配置见 [README](../README.md)，目录与模块职责见 [AGENTS.md](../AGENTS.md)，验收结果见[交接说明](HANDOFF.md)。[原计划](PLAN.md)和[开发前的技术设计](https://github.com/aimmetal-tech/personal-assistant/blob/99f03bd/docs/DESIGN.md)保留供对照。
+本文按仓库当前实现说明一次请求如何处理、数据如何存放，以及如何复核模型行为。启动和配置见 [README](../README.md)，目录与模块职责见 [AGENTS.md](../AGENTS.md)，量化结果见[持续对话与后台记忆验收](ALWAYS_ON_EVALUATION.md)，运行状态见[交接说明](HANDOFF.md)。[原计划](PLAN.md)和[开发前的技术设计](https://github.com/aimmetal-tech/personal-assistant/blob/99f03bd/docs/DESIGN.md)保留供对照。
+
+## 两个独立进程
+
+`uv run web` 接受本机用户的请求，按需运行图和工具。`uv run memory-worker` 在另一个终端检查资料变化，空闲时整理。网页关闭后，后台仍可处理已有变化。停止后台不影响聊天，已发布的归纳须在使用时重新核对。两个进程各自持有本地单实例锁。主动推送、定时提醒和自动开机启动不在当前功能范围内。
 
 ## 一次请求如何流转
 
@@ -8,7 +12,7 @@
 
 [模型设置](../assistant/settings.py)按服务读取用户目录配置或环境变量。对话只使用聊天和嵌入服务，评测命令按三裁判名单请求并记录本次名单。离线复算从原清单读取名单。
 
-[命令行入口](../assistant/__main__.py)按北京时间提供当天日期，默认会话为 `main`。`/new` 切换到新会话，`/resume ID` 切回指定会话。每个助理实例按顺序处理请求。[LangGraph 执行图](../assistant/graph.py)按 `thread_id` 恢复会话，跨会话共享同一用户的偏好和业务数据。
+[命令行入口](../assistant/__main__.py)按北京时间提供当天日期，默认会话为 `main`。`/new` 切换到新会话，`/resume ID` 切回指定会话。每个助理实例按顺序处理请求。终端用 [LangGraph 执行图](../assistant/graph.py)按 `thread_id` 恢复检查点，网页从自己的时间线重建上下文。两者共享同一用户的偏好和业务数据。
 
 ![私人助理的 LangGraph 执行路径与 MCP 工具回路](figures/architecture.svg)
 
@@ -16,8 +20,8 @@
 | --- | --- | --- |
 | `observe` | 过滤已撤销来源，在记忆模式下处理当前用户消息。根据写入结果再次检查历史有效性。 | 提取器要求澄清时直接返回，否则进入 `recall`。 |
 | `recall` | 从当前有效偏好中召回、过滤和排序，记录来源和各项得分。 | 进入 `compose`。 |
-| `compose` | 按预算组合系统指令、工具定义、本轮请求、已确认的对象、有效记忆及历史。 | 记录实际选入的记忆 ID，进入 `decide`。 |
-| `decide` | 由模型给出工具调用、追问或最终答复。一轮最多执行 8 批工具调用。 | 有工具调用时进入 `tools`，否则结束。 |
+| `compose` | 组合规则、工具定义、请求、有效对象、偏好和历史。网页在预算允许时另选至多两条有效归纳。 | 记录实际选入的记忆 ID，进入 `decide`。 |
+| `decide` | 按模型决策调用工具或答复。网页直接追问归纳依据时按有效来源回答。每轮最多 8 批工具调用。 | 有工具调用时进入 `tools`，否则结束。 |
 | `tools` | 由 ToolNode 按顺序逐个调用 MCP 工具，登记耗时、结果和已确认的写入 ID。 | 回到 `compose`，重新计算预算。 |
 
 工具往返只重建上下文。长期记忆提取每轮只在入口处理用户消息，笔记、工具结果和助理答复都不能作为新增偏好的原文依据。`/trace` 展示最近一轮的实际执行记录，可能包含本地业务参数，请勿公开原文。
@@ -28,24 +32,27 @@
 
 | 用途 | 接口与配置 | 数据范围 |
 | --- | --- | --- |
-| [对话、提取、摘要](../assistant/model.py) | ChatAnthropic 调用 Messages API，默认读取 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`。`--deepseek` 单独读取 `DEEPSEEK_API_KEY`，调用官方 `deepseek-flash`。 | 按阶段发送当前消息和相关上下文。输出上限 1,024 Token，记录输入、输出、缓存读取量与耗时。 |
-| [向量化](../assistant/embeddings.py) | 默认本机 Ollama `qwen3-embedding:0.6b`。远程模式同时配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`，使用兼容 OpenAI 的 HTTPS 接口。 | 远程模式会发送查询、待嵌入的事实或评测文本，每批最多 8 条。向量经校验和归一化后参与本地检索。 |
+| [对话、提取、摘要与后台整理](../assistant/model.py) | ChatAnthropic 调用 Messages API，默认读取 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`。`--deepseek` 单独读取 `DEEPSEEK_API_KEY`，调用官方 `deepseek-flash`。 | 按阶段发送当前消息和相关上下文。输出上限 1,024 Token，记录输入、输出、缓存读取量与耗时。 |
+| [向量化](../assistant/embeddings.py) | 默认本机 Ollama `qwen3-embedding:0.6b`。远程模式同时配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`，使用兼容 OpenAI 的 HTTPS 接口。 | 远程模式会发送查询、待嵌入的事实、归纳结论或评测文本，每批最多 8 条。向量经校验和归一化后参与本地检索。 |
 | [业务工具](../assistant/tools.py) | 通过 stdio 连接本地 Python MCP 子进程，动态发现 9 个工具。 | 业务记录存入本地 SQLite。工具结果可以进入后续模型上下文。 |
 | [可选语义评审](../evals/judge/) | 独立命令使用 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY` 请求结构化输出。 | 只接收校准样例或已核验的冻结合成记录。日常对话流程不调用裁判。 |
 
 ## 网页持续对话的存储
 
-`assistant/timeline.py` 的新路径在 `checkpoints.sqlite` 维护 `web_turns`、`web_state` 和 `web_sources`，分别保存每轮记录、最新工作状态和来源。网页写进程使用资料目录内的独立 SQLite 锁，图的节点快照仅用于本轮执行。每次写操作发送前先记录操作 ID，进程中断后用业务库回执还原已确认对象。`processed` 只证明记忆提取完成，网页仅对完整有效的回复重放。终端保留原检查点。
+[时间线](../assistant/timeline.py)在 `checkpoints.sqlite` 维护 `web_turns`、`web_state` 和 `web_sources`，分别保存每轮记录、最新工作状态和来源。网页写进程使用资料目录内的独立 SQLite 锁，图的节点快照仅用于本轮执行。每次写操作发送前先记录操作 ID，进程中断后用业务库回执还原已确认对象。`processed` 只证明记忆提取完成，网页仅对完整有效的回复重放。终端保留原检查点。
 
 ## 状态与数据归属
 
-一个项目工作目录对应一个本地用户，三个数据库位于 `.local/profile/`。切换会话只改变会话 ID。隔离不同用户需要独立的数据目录。
+一个项目工作目录对应一个本地用户。`.local/profile/` 包含三个来源库，启动整理后另有一个归纳库。进程锁文件不存放对话。只有终端提供会话切换，不同用户需隔离资料目录。
 
 | 位置 | 关键字段 | 实际约束 |
 | --- | --- | --- |
-| `checkpoints.sqlite` | 图状态中的 `messages`、`request`、`source`、`day`、`active`、`summary`、`through`、`dependencies`、`batches` | 由 AsyncSqliteSaver 保存。`active` 记录各类最近成功写入的对象，`dependencies` 追踪消息依赖的记忆来源。 |
+| `checkpoints.sqlite` 的 `web_turns`、`web_state`、`web_sources`、`web_objects`、`web_stale`、`web_advice` | 请求、序号、状态、回执、摘要进度、有效来源和归纳依赖 | 只保存一份最新工作状态，历史按序号分页。数据变更后旧状态退出推理，撤销另影响展示和重放。 |
+| `checkpoints.sqlite` 的终端检查点 | 图状态中的 `messages`、`request`、`source`、`day`、`active`、`summary`、`through`、`dependencies`、`batches` | 由 AsyncSqliteSaver 保存。`active` 记录各类最近成功写入的对象，`dependencies` 追踪消息依赖的记忆来源。 |
 | `memory.sqlite` 的 `facts` | `id`、`key`、`scope`、`value`、`source`、`fingerprint`、`labels`、`embedding`、`model` | 每个属性和范围选取 ID 最大的版本。FTS5 表 `lexical` 用相同的行 ID 保存词项。 |
 | `memory.sqlite` 的 `processed`、`repetitions` | 来源 ID、消息摘要、撤销标志、重述与事实 ID 的映射 | 校验消息重放，遗忘时找到原始来源和重复来源。 |
+| `memory.sqlite` 的 `exclusions` | 属性、范围、主题词项摘要和撤销边界 | 旧主题的匹配片段排除于自动整理，重新学习需新依据。 |
+| `dreams.sqlite` 的 `progress`、`insights`、`runs` | 原始来源版本、引文、有效期、嵌入标识、批次和用量 | 由独立后台写入。前台只读，来源不再有效时立即跳过，后台复核后清理。 |
 | `tools.sqlite` 的 `events`、`todos`、`notes` | 日程保存 `day`、`start`、`minutes` 和标题。待办保存标题、`event_id` 和 `done`。笔记保存标题和正文。 | 各自有独立 ID。待办可关联已有日程，写操作由本地 MCP 服务执行。 |
 | `tools.sqlite` 的 `operations` | `operation_id`、`request`、`result` | 在同一事务中提交业务写入和回执，同一操作 ID 只接受相同的请求。 |
 
@@ -60,7 +67,7 @@
 
 遗忘针对偏好读取和后续上下文。旧会话检查点和已创建的日程、笔记、待办仍然保留。相似活动的另一条有效偏好也可能被召回。系统要求回复只使用本次任务需要的信息，但[隐私复核](JUDGE_EVALUATION.md#6-条隐私分歧)发现两次追问主动提及无关偏好。
 
-### 检索与排序
+### 长期事实的检索与排序
 
 [检索模块](../assistant/retrieval.py)对有效版本计算归一化向量的点积，取语义相似度最高的 60 条。中文按相邻双字切分并保留单字词，英文和数字按词处理。FTS5 的 BM25 先取反，再按候选中的峰值归一化。实体分衡量候选标签对查询命中标签的覆盖率。
 
@@ -90,9 +97,9 @@
 
 `assistant/evidence.py` 只读网页有效输入、当前事实与业务记录。事实和重述对应的原话不重复计入，工具写入由实际业务记录代表。笔记按 450 字分段，同一笔记只能算一个独立来源。无可靠记录日期的相对时间不用于自动推断。日程到期和待办完成后停止参与当前建议，历史原件仍在业务库。排除主题用本地词项摘要匹配，在模型调用前过滤。
 
-整理进程只在三个来源库发生变化、进程重启或配置改变后重新核对来源。依据内容版本恢复待处理项，按独立来源优先、每批至多 10 段。调用前、生成向量前和发布前都核对来源。只接受同一话题或有业务关联的独立证据及逐字引文。归纳、处理进度和尝试状态分别保存在独立库的 `insights`、`progress` 和 `runs`。退出后按版本续跑，网络调用期间不锁住业务库。
+[整理进程](../assistant/dreams.py)每分钟检查，前台空闲至少 5 分钟、距上次尝试至少 30 分钟后才整理。启动、来源或配置变化、有未处理批次时核对来源。依据内容版本恢复待处理项，按独立来源优先、每批至多 10 段。调用前、生成向量前和发布前都核对来源。只接受同一话题或有业务关联的独立证据及逐字引文。归纳、处理进度和尝试状态分别保存在独立库的 `insights`、`progress` 和 `runs`。退出后按版本续跑，网络调用期间不锁住业务库。
 
-Web 日常问答使用同一个查询向量核对归纳的嵌入空间、主题、原始引用和当前版本。先为原始偏好、历史和本轮工具记录分配空间，再放入至多两条建议。用过归纳的整轮都禁用写工具。网页在 `web_advice` 记录采用的归纳标识与主题摘要，直接追问可核对来源。旧建议回复不重新加入自动上下文。终端和冻结评测不读归纳库。
+[网页归纳检索](../assistant/insights.py)复用本轮查询向量，检查嵌入空间、维度、有效期、来源版本和引文。普通主题检索要求有匹配关键词且语义分至少 0.45，匹配词加分最多 0.3。直接追问依据时按上次签名复核，宽泛的复习建议可由学习线索触发。明确写操作和简单列表查询跳过归纳。先为原始偏好、历史和本轮工具记录分配空间，再放入至多两条建议。用过归纳的整轮都禁用写工具。网页在 `web_advice` 记录采用的归纳标识与主题摘要，直接追问可核对来源。旧建议回复不重新加入自动上下文。终端和冻结评测不读归纳库。
 
 ## 本地 MCP 工具契约
 
@@ -108,6 +115,7 @@ Web 日常问答使用同一个查询向量核对归纳的嵌入空间、主题�
 
 ## 评测与复核
 
+- [Always-on 量化](../evals/always_on_bench.py)将同一业务快照、同一提问分别送入无归纳和有归纳的网页执行路径。另以固定回复比较使用相同磁盘介质的两类持久化方式。[11 轮演练](../evals/always_on.py)独立核对跨天修改和遗忘。
 - [任务回放](../evals/run.py)为每次运行创建新目录。每个 worker 使用自己的业务数据库，每条任务开始时重置业务快照，重新创建内存记忆库和会话检查点。A 组只看当前会话，B 组提供完整历史，C 组使用长期记忆。严格评分检查各步实际状态、工具及必要追问。
 - [长对话实验](../evals/context_probe.py)固定为空召回。完整历史的估算预算为 65,536，裁剪与摘要组为 8,192。
 - [LongMemEval 检索脚本](../evals/longmemeval.py)排除 ID 以 `_abs` 结尾和证据标注为空的题目，按题型分层抽样。向量化与排序只使用问题和历史文本，答案与标准证据 ID 均不参与。评分时比对检索出的会话和标准证据会话。

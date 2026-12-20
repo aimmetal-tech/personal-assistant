@@ -1,7 +1,7 @@
 # 私人助理
 
 ```text
-personal-assistant/
+digital-assistant/
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存
@@ -9,12 +9,13 @@ personal-assistant/
 |   |-- PLAN.md, DESIGN.md        原定计划与当前实现的技术设计
 |   |-- ALWAYS_ON_PLAN.md         单一对话与后台记忆整理的两阶段开发计划
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
-|   |-- ALWAYS_ON_EVALUATION.md   持续对话与后台整理阶段验收记录
+|   |-- ALWAYS_ON_EVALUATION.md   归纳配对量化、同盘长对话与阶段验收
 |   |-- EVALUATION.md, RESUME.md  首轮实测报告与可追溯的简历材料
 |   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
 |   |-- DEEPSEEK_EVALUATION.md    DeepSeek 1214 验收、费用和同版双模型复验
 |   |-- JUDGE_EVALUATION.md       盲评、独立校准、隐私分歧复核、一致性与重试用量
-|   |-- results/                  历史逐项指标与清单
+|   |-- results/                  脱敏逐项指标与清单
+|   |   |-- always-on/            online.json 配对记录、scaling.json 同盘回放、latency.csv 逐轮计时
 |   |   |-- qwen/                 Qwen 六份脱敏 CSV 与一份 JSON 汇总清单
 |   |   |-- deepseek-1214/        DeepSeek 四份脱敏 CSV 与一份 JSON 汇总清单
 |   |   |-- judge/                calibration 与 dual-178 分别保存脱敏逐项表、逐票表和汇总
@@ -78,14 +79,14 @@ personal-assistant/
 |   |-- test_timeline.py          中断、并发请求和时间线恢复
 |   |-- test_dreams.py            整理来源、失效、进程恢复和归纳注入对照
 |   |-- test_always_on.py         11 轮脚本模型回放和验收判据反例
-|   |-- test_always_on_bench.py   配对初始状态、判分反例与脱敏报告复算
+|   |-- test_always_on_bench.py   配对初始状态、判分反例和两份发布表离线复核
 |   |-- test_memory.py            记忆版本、排序与压缩
 |   `-- test_tools.py             跨进程读写与重放
 `-- .local/                      运行与评测数据，禁止提交
 ```
 
 - 从根目录执行 `uv sync --locked`。运行 `uv run --locked python -m pytest -q`、`uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
-- `uv run --locked python -m assistant --check` 用合成输入实测两个服务，可能产生费用。`uv run --locked python -m assistant` 启动本地助理。检查点、有效记忆和业务记录分别保存在 .local/profile 下的三个数据库。工具循环回到上下文构建，只有新用户输入触发提取。
+- `uv run --locked python -m assistant --check` 用合成输入实测两个服务，可能产生费用。`uv run --locked python -m assistant` 启动本地助理。网页时间线和终端检查点、有效记忆、业务记录保存在 .local/profile 下三个来源库，后台另写归纳库。工具循环回到上下文构建，只有新用户输入触发提取。
 - `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - `uv run web` 自动打开本机网页。与终端共用 .local/profile。网页保存的配置和密钥位于 ~/.personal_assistant/config.json，未保存的服务沿用环境变量或本机 Ollama。终端按服务优先读取环境变量。

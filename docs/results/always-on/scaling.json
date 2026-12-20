@@ -1,0 +1,247 @@
+{
+  "manifest": {
+    "synthetic": true,
+    "repeats": 2,
+    "sqlite": "disk",
+    "model": "fixed-96",
+    "commit": "66cea1780827d5db8ca0338ce8b134e3be210c20",
+    "dirty": false,
+    "lock_sha256": "f002eeb8a49c3ca7dd9f682b95f78781abc9382fdedafb676c9b5087c1c67741"
+  },
+  "samples": [
+    {
+      "run": 1,
+      "arm": "legacy",
+      "turns": 80,
+      "messages": 160,
+      "turn_ms": 44.12,
+      "bytes": 20000768,
+      "net": 19980288,
+      "checkpoints": 14494595,
+      "writes": 4614570,
+      "summaries": 14,
+      "after_revoke": [
+        79,
+        1
+      ],
+      "n": 80,
+      "p50_ms": 37.97,
+      "p95_ms": 52.01
+    },
+    {
+      "run": 1,
+      "arm": "legacy",
+      "turns": 160,
+      "messages": 320,
+      "turn_ms": 53.84,
+      "bytes": 76828672,
+      "net": 76808192,
+      "checkpoints": 56579451,
+      "writes": 18424890,
+      "summaries": 94,
+      "after_revoke": [
+        159,
+        1
+      ],
+      "n": 80,
+      "p50_ms": 50.01,
+      "p95_ms": 71.95
+    },
+    {
+      "run": 1,
+      "arm": "legacy",
+      "turns": 320,
+      "messages": 640,
+      "turn_ms": 56.02,
+      "bytes": 300847104,
+      "net": 300826624,
+      "checkpoints": 223464081,
+      "writes": 73616985,
+      "summaries": 254,
+      "after_revoke": [
+        319,
+        1
+      ],
+      "n": 160,
+      "p50_ms": 59.95,
+      "p95_ms": 83.97
+    },
+    {
+      "run": 1,
+      "arm": "web",
+      "turns": 80,
+      "turn_ms": 24.03,
+      "bytes": 86016,
+      "net": 32768,
+      "history_bytes": 24960,
+      "state_bytes": 41,
+      "summaries": 1,
+      "n": 80,
+      "p50_ms": 21.93,
+      "p95_ms": 24.06
+    },
+    {
+      "run": 1,
+      "arm": "web",
+      "turns": 160,
+      "turn_ms": 22.05,
+      "bytes": 114688,
+      "net": 61440,
+      "history_bytes": 49920,
+      "state_bytes": 41,
+      "summaries": 5,
+      "n": 80,
+      "p50_ms": 23.96,
+      "p95_ms": 26.06
+    },
+    {
+      "run": 1,
+      "arm": "web",
+      "turns": 320,
+      "turn_ms": 19.9,
+      "bytes": 184320,
+      "net": 131072,
+      "history_bytes": 99840,
+      "state_bytes": 41,
+      "summaries": 13,
+      "n": 160,
+      "p50_ms": 23.94,
+      "p95_ms": 25.96
+    },
+    {
+      "run": 1,
+      "arm": "web",
+      "turns": 1000,
+      "turn_ms": 23.97,
+      "bytes": 446464,
+      "net": 393216,
+      "history_bytes": 312000,
+      "state_bytes": 41,
+      "summaries": 45,
+      "after_revoke": [
+        999,
+        999
+      ],
+      "n": 680,
+      "p50_ms": 24.01,
+      "p95_ms": 26.08
+    },
+    {
+      "run": 2,
+      "arm": "web",
+      "turns": 80,
+      "turn_ms": 23.89,
+      "bytes": 86016,
+      "net": 32768,
+      "history_bytes": 24960,
+      "state_bytes": 41,
+      "summaries": 1,
+      "n": 80,
+      "p50_ms": 22.01,
+      "p95_ms": 24.13
+    },
+    {
+      "run": 2,
+      "arm": "web",
+      "turns": 160,
+      "turn_ms": 23.9,
+      "bytes": 114688,
+      "net": 61440,
+      "history_bytes": 49920,
+      "state_bytes": 41,
+      "summaries": 5,
+      "n": 80,
+      "p50_ms": 23.96,
+      "p95_ms": 25.99
+    },
+    {
+      "run": 2,
+      "arm": "web",
+      "turns": 320,
+      "turn_ms": 24.0,
+      "bytes": 184320,
+      "net": 131072,
+      "history_bytes": 99840,
+      "state_bytes": 41,
+      "summaries": 13,
+      "n": 160,
+      "p50_ms": 24.0,
+      "p95_ms": 26.02
+    },
+    {
+      "run": 2,
+      "arm": "web",
+      "turns": 1000,
+      "turn_ms": 23.93,
+      "bytes": 446464,
+      "net": 393216,
+      "history_bytes": 312000,
+      "state_bytes": 41,
+      "summaries": 45,
+      "after_revoke": [
+        999,
+        999
+      ],
+      "n": 680,
+      "p50_ms": 24.01,
+      "p95_ms": 26.05
+    },
+    {
+      "run": 2,
+      "arm": "legacy",
+      "turns": 80,
+      "messages": 160,
+      "turn_ms": 43.67,
+      "bytes": 20000768,
+      "net": 19980288,
+      "checkpoints": 14494872,
+      "writes": 4614570,
+      "summaries": 14,
+      "after_revoke": [
+        79,
+        1
+      ],
+      "n": 80,
+      "p50_ms": 36.07,
+      "p95_ms": 54.14
+    },
+    {
+      "run": 2,
+      "arm": "legacy",
+      "turns": 160,
+      "messages": 320,
+      "turn_ms": 50.11,
+      "bytes": 76828672,
+      "net": 76808192,
+      "checkpoints": 56580263,
+      "writes": 18424890,
+      "summaries": 94,
+      "after_revoke": [
+        159,
+        1
+      ],
+      "n": 80,
+      "p50_ms": 49.98,
+      "p95_ms": 70.03
+    },
+    {
+      "run": 2,
+      "arm": "legacy",
+      "turns": 320,
+      "messages": 640,
+      "turn_ms": 53.76,
+      "bytes": 300847104,
+      "net": 300826624,
+      "checkpoints": 223463535,
+      "writes": 73616985,
+      "summaries": 254,
+      "after_revoke": [
+        319,
+        1
+      ],
+      "n": 160,
+      "p50_ms": 57.05,
+      "p95_ms": 80.1
+    }
+  ]
+}
