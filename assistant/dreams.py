@@ -17,7 +17,7 @@ from assistant.context import dump
 from assistant.embeddings import embedding_client
 from assistant.evidence import BEIJING, available, connected, snapshot
 from assistant.model import Usage, chat_model
-from assistant.settings import read_settings
+from assistant.settings import UserSettings, read_settings
 from assistant.timeline import exclusive, reader, version
 
 
@@ -115,7 +115,8 @@ def current(refs, sources):
 
 
 class Worker:
-    def __init__(self, root: Path, clock=time.time):
+    def __init__(self, root: Path, clock=time.time, *, load=None):
+        self.load = load or read_settings
         self.root = root
         self.clock = clock
         self.db = sqlite3.connect(root / "dreams.sqlite")
@@ -192,7 +193,10 @@ class Worker:
         ]
         return select_batch(sources, waiting)
 
-    def unchanged(self, batch):
+    def unchanged(self, batch, settings):
+        config = self.load()
+        if config != settings or (isinstance(config, UserSettings) and not config.ready):
+            return False
         fresh = snapshot(self.root, self.clock())
         return all(fresh.get(s.key) == s for s in batch)
 
@@ -204,7 +208,9 @@ class Worker:
         prev = self.db.execute("SELECT max(started) FROM runs").fetchone()[0]
         if prev is not None and now - prev < 1800:
             return "cooldown"
-        settings = read_settings()
+        settings = self.load()
+        if isinstance(settings, UserSettings) and not settings.ready:
+            return "disabled"
         if not self.dirty and self.config_version == version(settings):
             return "idle"
         async with embedding_client(settings=settings) as embeddings:
@@ -218,7 +224,7 @@ class Worker:
                 self.db.execute("INSERT INTO runs VALUES(?,'running','{}')", (now,))
             status = "failed"
             try:
-                if not self.unchanged(batch):
+                if not self.unchanged(batch, settings):
                     status = "stale"
                     return status
                 payload = dump([{"number": i, "text": s.text} for i, s in enumerate(batch, 1)])
@@ -231,7 +237,7 @@ class Worker:
                 if len(reply.tool_calls) != 1 or reply.tool_calls[0]["name"] != "connect_sources":
                     raise AssistantError("整理模型未返回唯一的结构化结果")
                 results = validate(Review.model_validate(reply.tool_calls[0]["args"]), batch, now)
-                if not self.unchanged(batch):
+                if not self.unchanged(batch, settings):
                     status = "stale"
                     return status
                 existing = {row[0] for row in self.db.execute("SELECT signature FROM insights")}
@@ -241,7 +247,7 @@ class Worker:
                     if results
                     else []
                 )
-                if not self.unchanged(batch) or settings != read_settings():
+                if not self.unchanged(batch, settings):
                     status = "stale"
                     return status
                 with self.db:

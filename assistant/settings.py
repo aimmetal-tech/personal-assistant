@@ -49,9 +49,26 @@ def read_settings():
     return data
 
 
+class UserSettings(dict):
+    """An isolated site account never inherits local files or process credentials."""
+
+    def __init__(self, *args, enabled=True):
+        super().__init__(*args)
+        self.enabled = enabled
+
+    @property
+    def ready(self):
+        return self.enabled and bool(self.get("LLM_API_KEY") and self.get("EMBEDDING_API_KEY"))
+
+
 def service(group, *, saved=None):
     # Web uses explicit saved choices. Shell variables override files for CLI invocations.
     fields = GROUPS[group]
+    if isinstance(saved, UserSettings):
+        values = {k: saved[k] for k in fields if k in saved}
+        if group == "INTENT":
+            values.setdefault("DASHSCOPE_INTENT_MODEL", DEFAULT_INTENT_MODEL)
+        return values
     env = {
         k: os.environ[k]
         for k in fields

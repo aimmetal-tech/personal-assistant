@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import socket
 import sqlite3
 import webbrowser
@@ -9,6 +10,7 @@ from contextlib import asynccontextmanager, closing, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 import httpx
 import uvicorn
@@ -26,14 +28,16 @@ from assistant.intent import endpoint as intent_endpoint
 from assistant.model import chat_model
 from assistant.settings import GROUPS, read_settings, service, write_settings
 from assistant.timeline import Conflict, Timeline, exclusive
+from web.accounts import ENDPOINTS, ROOT, Account
+from web.auth import portal
 
 STATIC = Path(__file__).parent
 PROFILE = Path(".local/profile")
 DAILY = ("LLM", "EMBEDDING", "INTENT")
 
 
-def public_settings():
-    saved = read_settings()
+def public_settings(account=None):
+    saved = account.load() if account else read_settings()
     result = {}
     for group in DAILY:
         names = GROUPS[group]
@@ -53,7 +57,9 @@ def public_settings():
             "saved": any(name in saved for name in names),
             "model": values.get(model, ""),
         }
-        if group == "EMBEDDING":
+        if account:
+            result[group]["urls"] = ENDPOINTS[group]
+        elif group == "EMBEDDING":
             local = not any(values.get(name) for name in names[:3])
             result[group]["local"] = local
             if local:
@@ -61,8 +67,8 @@ def public_settings():
     return result
 
 
-async def change_settings(group, data):
-    saved = read_settings()
+async def change_settings(group, data, account=None):
+    saved = account.load() if account else read_settings()
     previous = service(group, saved=saved)
     names = GROUPS[group]
     for name in names:
@@ -75,6 +81,8 @@ async def change_settings(group, data):
         if not isinstance(value, str) or not value.strip():
             raise AssistantError("请填写模型名称")
         value = value.strip()
+        if account and (url not in ENDPOINTS[group] or data.get("local")):
+            raise AssistantError("请选择支持的服务")
         if group == "EMBEDDING" and data.get("local") is True:
             saved["OLLAMA_MODEL"] = value
         else:
@@ -88,15 +96,18 @@ async def change_settings(group, data):
                 chat_model(settings=saved)
             elif group == "INTENT":
                 intent_endpoint(url, secret)
-    if group == "EMBEDDING":
+    if group == "EMBEDDING" and not (account and data.get("reset") is True):
         async with embedding_client(settings=saved) as client:
-            memory = PROFILE / "memory.sqlite"
+            memory = (account.root if account else PROFILE) / "memory.sqlite"
             if memory.exists():
                 with closing(sqlite3.connect(memory)) as db:
                     if db.execute(
                         "SELECT 1 FROM facts WHERE model<>?", (client.identity,)
                     ).fetchone():
                         raise AssistantError("已有记忆使用其他嵌入模型，请保留原配置。")
+    if account:
+        account.save(saved)
+        return public_settings(account)
     try:
         write_settings(saved)
     except OSError:
@@ -104,11 +115,16 @@ async def change_settings(group, data):
     return public_settings()
 
 
-async def chat(timeline, source, text):
+async def chat(timeline, source, text, account=None):
     reply = timeline.receipt(source, text)
     if reply is None:
         day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-        async with assistant(PROFILE, settings=read_settings(), timeline=timeline) as app:
+        settings = account.load() if account else read_settings()
+        if account and not (settings.get("LLM_API_KEY") and settings.get("EMBEDDING_API_KEY")):
+            raise AssistantError("请先配置大模型和嵌入模型")
+        async with assistant(
+            account.root if account else PROFILE, settings=settings, timeline=timeline
+        ) as app:
             try:
                 reply = await app.turn(text, "web:main", day, source=source)
             except Conflict:
@@ -131,12 +147,17 @@ async def chat(timeline, source, text):
     return JSONResponse({"reply": reply, "seq": seq})
 
 
-def create_app(host):
-    lock = asyncio.Lock()
+def create_app(host, *, root=None):
+    locks = WeakValueDictionary()
+    slots = asyncio.Semaphore(4)
     pending = set()
 
     @asynccontextmanager
     async def lifespan(app):
+        if root is not None:
+            with exclusive(root, "web"):
+                yield
+            return
         with exclusive(PROFILE, "web"), closing(Timeline(PROFILE)) as timeline:
             timeline.recover()
             app.state.timeline = timeline
@@ -148,13 +169,20 @@ def create_app(host):
     async def api(request: Request):
         if request.headers.get("x-assistant") != "web":
             return JSONResponse({"error": "请从本机页面访问"}, status_code=403)
-        timeline = request.app.state.timeline
+        account = None
+        uid = "local"
+        if root is not None:
+            uid = request.state.uid
+            if request.headers.get("x-account") != uid:
+                return JSONResponse({"error": "登录账号已变更，请刷新"}, status_code=401)
+            account = Account(root, request.state.accounts, uid)
+        lock = locks.setdefault(uid, asyncio.Lock())
         try:
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
             if request.method == "GET":
                 if request.url.path == "/api/settings":
-                    return JSONResponse(public_settings())
+                    return JSONResponse(public_settings(account))
                 before = request.query_params.get("before")
                 if before is not None and (
                     not before.isascii()
@@ -163,7 +191,13 @@ def create_app(host):
                     or not 0 < int(before) < 2**63
                 ):
                     raise AssistantError("无效的历史游标")
-                return JSONResponse(timeline.history(int(before) if before else None))
+                cursor = int(before) if before else None
+                if account:
+                    with closing(Timeline(account.root)) as timeline:
+                        if not lock.locked():
+                            timeline.recover()
+                        return JSONResponse(timeline.history(cursor))
+                return JSONResponse(request.app.state.timeline.history(cursor))
             data = await request.json()
             if not isinstance(data, dict):
                 raise AssistantError("请求格式无效")
@@ -180,19 +214,34 @@ def create_app(host):
                     source = "web:" + str(UUID(key))
                 except ValueError:
                     raise AssistantError("请求 ID 无效") from None
-                if source in pending:
+                if (uid, source) in pending:
                     return JSONResponse({"error": "消息正在处理", "pending": True}, status_code=409)
-                pending.add(source)
+                pending.add((uid, source))
                 try:
-                    async with lock:
-                        return await chat(timeline, source, text.strip())
+                    async with lock, slots:
+                        if account:
+                            with (
+                                exclusive(account.root, "web"),
+                                closing(Timeline(account.root)) as timeline,
+                            ):
+                                timeline.recover()
+                                return await chat(timeline, source, text.strip(), account)
+                        return await chat(request.app.state.timeline, source, text.strip())
                 finally:
-                    pending.remove(source)
+                    pending.remove((uid, source))
             group = request.path_params["group"]
+            if account and group == "worker":
+                if not isinstance(data.get("enabled"), bool):
+                    raise AssistantError("请选择是否启用后台整理")
+                with account.db:
+                    account.db.execute(
+                        "UPDATE users SET enabled=? WHERE id=?", (data["enabled"], uid)
+                    )
+                return JSONResponse({"enabled": data["enabled"]})
             if group not in DAILY:
                 raise AssistantError("未知服务")
             async with lock:
-                return JSONResponse(await change_settings(group, data))
+                return JSONResponse(await change_settings(group, data, account))
         except (json.JSONDecodeError, UnicodeError):
             return JSONResponse({"error": "请求格式无效"}, status_code=400)
         except Conflict as error:
@@ -224,7 +273,8 @@ def create_app(host):
         )
         return response
 
-    app.add_middleware(BaseHTTPMiddleware, dispatch=local_only)
+    if root is None:
+        app.add_middleware(BaseHTTPMiddleware, dispatch=local_only)
     return app
 
 
@@ -241,3 +291,8 @@ def main():
         webbrowser.open(url)
         with suppress(KeyboardInterrupt):
             server.run(sockets=[sock])
+
+
+def production():
+    app = portal(ROOT, os.environ["PUBLIC_ORIGIN"], create_app(None, root=ROOT))
+    uvicorn.run(app, host="0.0.0.0", port=8080, access_log=False, proxy_headers=False)

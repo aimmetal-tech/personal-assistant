@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
+from cryptography.fernet import Fernet
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
@@ -52,6 +53,7 @@ def portal(root, origin, application, *, transport=None):
     if not host or origin != f"https://{host}":
         raise ValueError("PUBLIC_ORIGIN 必须是 HTTPS 站点根地址，不带末尾斜杠")
     secret = os.environ["APP_ENCRYPTION_KEY"].encode()
+    Fernet(secret)
     site = os.environ["TURNSTILE_SITE_KEY"]
     turnstile = os.environ["TURNSTILE_SECRET_KEY"]
     sender = os.environ["RESEND_FROM"]
@@ -118,6 +120,8 @@ def portal(root, origin, application, *, transport=None):
         db = app.state.db
         action = request.path_params["action"]
         if action == "logout":
+            if request.headers.get("x-account") != request.state.uid:
+                return error("登录账号已变更，请刷新", 401)
             with db:
                 db.execute("DELETE FROM sessions WHERE digest=?", (request.state.session,))
             response = JSONResponse({"ok": True})
@@ -174,7 +178,13 @@ def portal(root, origin, application, *, transport=None):
         return FileResponse(STATIC / ("login.html" if request.url.path == "/login" else "login.js"))
 
     async def me(request):
-        return JSONResponse({"email": request.state.email, "enabled": request.state.enabled})
+        return JSONResponse(
+            {
+                "email": request.state.email,
+                "enabled": request.state.enabled,
+                "uid": request.state.uid,
+            }
+        )
 
     async def config(request):
         return JSONResponse({"siteKey": site})

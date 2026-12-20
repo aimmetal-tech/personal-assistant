@@ -4,6 +4,7 @@ const conversation = $("#conversation");
 const messages = $("#messages");
 let busy = true;
 let settings;
+let account;
 let before;
 let loading = false;
 let generation = 0;
@@ -13,6 +14,7 @@ let turns = [];
 
 async function api(path, data) {
   const headers = { "X-Assistant": "web" };
+  if (account) headers["X-Account"] = account.uid;
   const options = { headers };
   if (data) {
     headers["Content-Type"] = "application/json";
@@ -20,8 +22,9 @@ async function api(path, data) {
     options.body = JSON.stringify(data);
   }
   const response = await fetch("/api/" + path, options);
+  if (response.status === 401) { location.reload(); throw new Error("请重新登录"); }
   if (!response.headers.get("content-type")?.includes("application/json")) {
-    throw new Error("本地服务异常，请检查终端。");
+    throw new Error("服务暂时不可用，请稍后重试。");
   }
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error), { pending: result.pending });
@@ -204,13 +207,23 @@ function renderForm(group) {
     return control;
   }
   let provider;
-  if (group === "EMBEDDING") {
+  if (!account && group === "EMBEDDING") {
     form.innerHTML = '<label>嵌入服务<select><option value="local">本机 Ollama</option><option value="remote">远程 · OpenAI 兼容</option></select></label>';
     provider = form.querySelector("select");
     provider.value = current.local ? "local" : "remote";
     $("#EMBEDDING small").textContent = current.local ? "本机 Ollama" : "远程";
   }
-  const url = field("url", "服务地址", current.url, "url");
+  let url = field("url", "服务地址", current.url, "url");
+  if (account) {
+    const select = document.createElement("select");
+    for (const address of current.urls) {
+      select.add(new Option(address.includes("deepseek.com") ? "DeepSeek" : "百炼", address));
+    }
+    if (current.url) select.value = current.url;
+    url.replaceWith(select);
+    url = select;
+    if (group === "EMBEDDING") $("#EMBEDDING small").textContent = "百炼";
+  }
   url.placeholder = group === "LLM" ? "https://api.example.com" : "https://api.example.com/v1";
   if (group === "INTENT") url.placeholder = "https://dashscope.aliyuncs.com/compatible-mode/v1";
   const key = field("key", "API 密钥", "", "password");
@@ -240,9 +253,10 @@ function renderForm(group) {
   actions.innerHTML = '<output></output><button type="button">恢复默认</button><button type="submit">保存</button>';
   form.append(actions);
   const reset = actions.querySelector("button");
+  if (account) reset.textContent = "清除配置";
   reset.hidden = !current.saved;
   reset.onclick = () => {
-    if (confirm("将删除此服务保存在本机的配置和密钥，恢复环境变量或默认值。继续吗？")) save({ reset: true });
+    if (confirm(account ? "将删除此服务的配置和密钥。继续吗？" : "将删除此服务保存在本机的配置和密钥，恢复环境变量或默认值。继续吗？")) save({ reset: true });
   };
   form.onsubmit = e => {
     e.preventDefault();
@@ -258,7 +272,7 @@ function renderForm(group) {
       settings = await api("settings/" + group, data);
       renderForm(group);
       modelLabel();
-      form.querySelector("output").textContent = data.reset ? "已恢复默认" : "已保存";
+      form.querySelector("output").textContent = data.reset ? (account ? "已清除" : "已恢复默认") : "已保存";
     } catch (error) {
       const output = form.querySelector("output");
       output.className = "error";
@@ -270,6 +284,27 @@ function renderForm(group) {
 }
 
 async function start() {
+  const me = await fetch("/api/auth/me");
+  if (me.ok) {
+    account = await me.json();
+    $("#account").hidden = false;
+    $("#account span").textContent = account.email;
+    $("#logout").onclick = async () => {
+      await api("auth/logout", {});
+      location.replace("/login");
+    };
+    const worker = $("#worker");
+    worker.checked = account.enabled;
+    worker.onchange = async () => {
+      worker.disabled = true;
+      try { await api("settings/worker", {enabled: worker.checked}); }
+      catch (error) { worker.checked = !worker.checked; notice(error); }
+      finally { worker.disabled = false; }
+    };
+  } else if (me.status !== 404) {
+    location.replace("/login");
+    return;
+  }
   settings = await api("settings");
   modelLabel();
   for (const group of Object.keys(settings)) renderForm(group);

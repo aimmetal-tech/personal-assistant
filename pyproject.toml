@@ -16,10 +16,12 @@ dependencies = [
     "anthropic>=2,<3",
     "starlette>=1,<2",
     "uvicorn>=0.58,<1",
+    "cryptography>=46",
 ]
 
 [project.scripts]
 web = "web.server:main"
+web-production = "web.server:production"
 memory-worker = "assistant.dreams:main"
 
 [build-system]

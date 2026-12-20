@@ -111,3 +111,9 @@ input, select { width: 100%; margin-top: 7px; border: 1px solid #d9ddea; backgro
 #login button[type=submit] { background: var(--accent); color: white; }
 #login button:disabled { opacity: .55; }
 #login output { color: var(--muted); font-size: 14px; }
+
+#account { margin-bottom: 18px; overflow-wrap: anywhere; }
+#account div { display: flex; align-items: center; justify-content: space-between; }
+#account button { flex-shrink: 0; color: var(--accent); }
+#account label { display: flex; gap: 6px; align-items: baseline; font-size: 14px; }
+#account input { width: auto; accent-color: var(--accent); }

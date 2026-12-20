@@ -31,9 +31,9 @@ def endpoint(base, key):
     return url
 
 
-async def classify(query, has_advice, trace, calls):
+async def classify(query, has_advice, trace, calls, settings=None):
     try:
-        config = service("INTENT")
+        config = service("INTENT", saved=settings)
         key = config.get("DASHSCOPE_API_KEY")
         base = config.get("DASHSCOPE_BASE_URL")
         model = config["DASHSCOPE_INTENT_MODEL"]

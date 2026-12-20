@@ -65,6 +65,10 @@
     <section id="preferences" hidden>
       <div class="workspace">
         <h1>模型设置</h1>
+        <div id="account" hidden>
+          <div><span></span><button id="logout">退出登录</button></div>
+          <label><input type="checkbox" id="worker"> 后台整理记忆（会额外调用你的模型并产生费用）</label>
+        </div>
         <details id="LLM" open>
           <summary><svg><use href="#chip"/></svg>大模型<small>Anthropic Messages</small><svg><use href="#down"/></svg></summary>
           <form></form>

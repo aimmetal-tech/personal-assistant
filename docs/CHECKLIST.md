@@ -1,5 +1,9 @@
 # Always-on 私人助理开发与验收清单
 
+## 部署阶段 3 · 多用户
+
+生产使用 web-production 和 python -m web.accounts，必须挂载 /data，单进程运行。模型配置按账户加密，用户可关闭后台整理。本机入口保留。
+
 ## 部署阶段 2 · 邮箱认证
 
 登录和会话通过模拟 Turnstile、Resend 验证。真实发信和浏览器联调待站点配置。

@@ -84,7 +84,9 @@ class Assistant:
         compress=True,
         *,
         timeline=None,
+        settings=None,
     ):
+        self.settings = settings
         self.timeline = timeline
         self.memory = memory
         self.usage = Usage(model)
@@ -176,7 +178,7 @@ class Assistant:
             self.timeline, self.memory.client.identity, self.trace
         ):
             return
-        intent = await classify(text, bool(previous), self.trace, self.usage.calls)
+        intent = await classify(text, bool(previous), self.trace, self.usage.calls, self.settings)
         self.trace["intent"] = intent
         if intent == "chat":
             self.advice_vector = self.vector
@@ -406,4 +408,4 @@ async def assistant(root: Path, *, deepseek=False, settings=None, timeline=None)
                     else AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite"))
                 ) as cp,
             ):
-                yield Assistant(model, memory, tools, cp, timeline=timeline)
+                yield Assistant(model, memory, tools, cp, timeline=timeline, settings=settings)

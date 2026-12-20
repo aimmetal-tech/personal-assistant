@@ -2,6 +2,7 @@
 
 ```text
 digital-assistant/
+|-- web/accounts.py               生产账号配置加密、独立资料目录、单进程轮询整理
 |-- web/auth.py, login.html, login.js  生产登录、会话及认证边界
 |-- tests/test_auth.py            离线验证码和会话验证
 |-- .github/workflows/ci.yml      PR、main 和发布复用的离线检查
