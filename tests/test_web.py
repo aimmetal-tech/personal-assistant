@@ -39,7 +39,12 @@ async def browser(tmp_path, monkeypatch):
 
 
 async def test_local_only(browser):
-    for path in ("/", "/app.js", "/style.css"):
+    import re
+
+    html = (await browser.get("/")).text
+    assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
+    assert any(a.endswith(".js") for a in assets)
+    for path in ("/", *assets):
         response = await browser.get(path)
         assert response.status_code == 200
         assert "frame-ancestors 'none'" in response.headers["content-security-policy"]

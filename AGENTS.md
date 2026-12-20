@@ -2,6 +2,8 @@
 
 ```text
 digital-assistant/
+|-- frontend/src/components/auth/  邮箱验证、Turnstile 和六位验证码
+|-- tests/preview.py              回环预览，模拟发信与服务端人机验证，不打包
 |-- frontend/src/components/chat/  日期导航与动态高度虚拟时间线
 |-- frontend/src/components/settings/  分区草稿、服务商表单与模型搜索
 |-- frontend/src/lib/api.ts       同源认证和类型化请求
@@ -22,7 +24,7 @@ digital-assistant/
 |-- Dockerfile, .dockerignore, .gitattributes  非 root 生产镜像和 Linux 换行
 |-- deploy/compose.yaml, scripts/smoke.sh  双容器与隔离检查
 |-- web/accounts.py               生产账号配置加密、独立资料目录、单进程轮询整理
-|-- web/auth.py, login.html, login.js  生产登录、会话及认证边界
+|-- web/auth.py  生产登录、会话及认证边界
 |-- tests/test_auth.py            离线验证码和会话验证
 |-- .github/workflows/ci.yml      PR、main 和发布复用的离线检查
 |-- AGENTS.md
@@ -50,8 +52,7 @@ digital-assistant/
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
 |   |-- __init__.py, server.py    本机时间线、请求去重和日常模型接口
-|   |-- index.html, style.css     单栏对话及大模型、嵌入、意图识别设置
-|   `-- app.js                    历史翻页、稳定请求 ID 和按服务保存
+|   `-- dist/                     哈希静态资源和 React 入口，测试前执行前端构建
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪

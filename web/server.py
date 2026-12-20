@@ -3,8 +3,10 @@
 import asyncio
 import json
 import os
+import shutil
 import socket
 import sqlite3
+import subprocess
 import webbrowser
 from contextlib import asynccontextmanager, closing, suppress
 from datetime import datetime, timedelta, timezone
@@ -18,7 +20,8 @@ from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
 from assistant import AssistantError
 from assistant.__main__ import SERVICE_ERRORS, error_message
@@ -32,7 +35,7 @@ from web import providers
 from web.accounts import ENDPOINTS, ROOT, Account
 from web.auth import portal
 
-STATIC = Path(__file__).parent
+STATIC = Path(__file__).parent / "dist"
 PROFILE = Path(".local/profile")
 DAILY = ("LLM", "EMBEDDING", "INTENT")
 
@@ -183,7 +186,7 @@ def create_app(host, *, root=None):
             yield
 
     async def index(request):
-        return FileResponse(STATIC / (request.url.path[1:] or "index.html"))
+        return FileResponse(STATIC / "index.html")
 
     async def api(request: Request):
         if request.headers.get("x-assistant") != "web":
@@ -312,7 +315,8 @@ def create_app(host, *, root=None):
     app = Starlette(
         lifespan=lifespan,
         routes=[
-            *(Route(path, index) for path in ("/", "/style.css", "/app.js")),
+            Route("/", index),
+            Mount("/assets", app=StaticFiles(directory=STATIC / "assets", check_dir=False)),
             Route("/api/providers", api, methods=["GET", "POST"]),
             Route("/api/providers/detect", api, methods=["POST"]),
             Route("/api/providers/{identifier}", api, methods=["PUT", "DELETE"]),
@@ -333,7 +337,7 @@ def create_app(host, *, root=None):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
         return response
 
@@ -343,6 +347,13 @@ def create_app(host, *, root=None):
 
 
 def main():
+    if not (STATIC / "index.html").is_file():
+        frontend = STATIC.parents[1] / "frontend"
+        pnpm = shutil.which("pnpm")
+        if not pnpm or not frontend.is_dir():
+            raise SystemExit("缺少网页构建产物，请在源码目录安装 Node.js 24 和 pnpm")
+        subprocess.run([pnpm, "install", "--frozen-lockfile"], cwd=frontend, check=True)
+        subprocess.run([pnpm, "build"], cwd=frontend, check=True)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         sock.listen()

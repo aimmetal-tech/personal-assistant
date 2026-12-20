@@ -19,7 +19,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.routing import Mount, Route
 
 COOKIE = "__Host-assistant"
-STATIC = Path(__file__).parent
+STATIC = Path(__file__).parent / "dist"
 MONTH = 30 * 86400
 
 
@@ -175,13 +175,13 @@ def portal(root, origin, application, *, transport=None):
         return response
 
     async def login(request):
-        return FileResponse(STATIC / ("login.html" if request.url.path == "/login" else "login.js"))
+        return FileResponse(STATIC / "index.html")
 
     async def me(request):
         return JSONResponse(
             {
                 "email": request.state.email,
-                "enabled": request.state.enabled,
+                "enabled": bool(request.state.enabled),
                 "uid": request.state.uid,
             }
         )
@@ -200,7 +200,6 @@ def portal(root, origin, application, *, transport=None):
             Route("/healthz", health),
             Route("/readyz", health),
             Route("/login", login),
-            Route("/login.js", login),
             Route("/api/auth/config", config),
             Route("/api/auth/me", me),
             Route("/api/auth/{action}", auth, methods=["POST"]),
@@ -209,8 +208,6 @@ def portal(root, origin, application, *, transport=None):
     )
     public = {
         "/login",
-        "/login.js",
-        "/style.css",
         "/healthz",
         "/readyz",
         "/api/auth/config",
@@ -227,7 +224,7 @@ def portal(root, origin, application, *, transport=None):
         ):
             return error("请从本站访问", 403)
         request.state.session = digest(request.cookies.get(COOKIE, ""))
-        if path not in public:
+        if path not in public and not path.startswith("/assets/"):
             row = app.state.db.execute(
                 """SELECT id,email,enabled FROM users JOIN sessions ON users.id=sessions.user
                 WHERE digest=? AND expires>?""",
@@ -246,7 +243,7 @@ def portal(root, origin, application, *, transport=None):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; "
-            "script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"
+            "style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"
         )
         return response
 

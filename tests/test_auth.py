@@ -72,6 +72,7 @@ async def test_login(tmp_path, monkeypatch):
         result = await login(client, sent, email)
         assert "HttpOnly" in result.headers["set-cookie"]
         assert (await client.get("/api/auth/me")).json()["email"] == email
+        assert (await client.get("/api/auth/me")).json()["enabled"] is True
         assert (
             await client.post("/api/auth/verify", json={"email": email, "code": sent[email]})
         ).status_code == 400

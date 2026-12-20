@@ -1,5 +1,9 @@
 # 私人助理交接说明
 
+## 夸夸阶段 5 · 登录和静态入口
+
+先构建 frontend，再用 uv run --locked python -m tests.preview 访问 http://127.0.0.1:8766/login。使用测试邮箱和页面显示的验证码，退出预览后丢弃临时数据。
+
 ## 夸夸阶段 4 · 对话
 
 每账号仍只有一条对话。GET /api/history/dates 和 /api/history 的 anchor、before、after 游标分别用于日期定位及双向加载，跳转不改变模型上下文。
