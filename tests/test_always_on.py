@@ -4,6 +4,7 @@ import json
 import sqlite3
 from contextlib import AsyncExitStack, asynccontextmanager, closing
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 from langchain_core.messages import AIMessage
 
@@ -109,6 +110,9 @@ class Script(FixedReply):
 async def test_acceptance_and_bad_reports(tmp_path, embeddings, monkeypatch):
     root = tmp_path / "case"
     root.mkdir()
+    monkeypatch.setattr(
+        graph, "classify", AsyncMock(side_effect=["chat", "explain", "task", "chat", "chat"])
+    )
 
     @asynccontextmanager
     async def embed(**kwargs):

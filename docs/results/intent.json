@@ -1,0 +1,1780 @@
+{
+  "provenance": {
+    "commit": "07064ab982991c712add55b1e9af9bb320d05fd7",
+    "dirty": true,
+    "lock_sha256": "21ce1c1ef206a740958d0ae91e603701b451cfe0f711ccd2f9e22879b49f016f"
+  },
+  "warmup": [
+    {
+      "id": "warmup",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 385.092,
+      "input": 149,
+      "output": 1
+    },
+    {
+      "id": "warmup",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 404.46,
+      "input": 147,
+      "output": 1
+    }
+  ],
+  "rows": [
+    {
+      "id": "write-10",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 181.47,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "write-10",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 334.809,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "chat-11",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 355.41,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "chat-11",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 216.967,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "read-01",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 204.026,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "read-01",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 277.537,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "write-03",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 338.439,
+      "input": 159,
+      "output": 1
+    },
+    {
+      "id": "write-03",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 236.07,
+      "input": 159,
+      "output": 1
+    },
+    {
+      "id": "advice-08",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 197.765,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "advice-08",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 301.852,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "edge-10",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 353.494,
+      "input": 138,
+      "output": 1
+    },
+    {
+      "id": "edge-10",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 215.784,
+      "input": 138,
+      "output": 1
+    },
+    {
+      "id": "read-15",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 206.191,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "read-15",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 541.688,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "why-12",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 319.91,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "why-12",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 198.853,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "read-14",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 214.626,
+      "input": 130,
+      "output": 1
+    },
+    {
+      "id": "read-14",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 353.917,
+      "input": 131,
+      "output": 1
+    },
+    {
+      "id": "advice-06",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 348.996,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "advice-06",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 223.126,
+      "input": 131,
+      "output": 1
+    },
+    {
+      "id": "write-05",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 265.873,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "write-05",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 307.171,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "read-07",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 292.509,
+      "input": 148,
+      "output": 1
+    },
+    {
+      "id": "read-07",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 200.774,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "chat-19",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 195.291,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "chat-19",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 247.518,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "chat-15",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 353.233,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "chat-15",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 200.108,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "why-06",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 210.084,
+      "input": 158,
+      "output": 1
+    },
+    {
+      "id": "why-06",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 300.033,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "advice-14",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 297.076,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "advice-14",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 185.013,
+      "input": 137,
+      "output": 1
+    },
+    {
+      "id": "edge-06",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 206.863,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "edge-06",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 306.594,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "read-02",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 368.099,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "read-02",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 239.355,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "why-11",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 207.597,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "why-11",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 324.229,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "read-13",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 352.97,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "read-13",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 233.01,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "advice-05",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 203.524,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "advice-05",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 319.499,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "why-10",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 331.898,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "why-10",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 190.569,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "advice-07",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 204.196,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "advice-07",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 363.357,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "write-11",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 337.194,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "write-11",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 211.219,
+      "input": 157,
+      "output": 1
+    },
+    {
+      "id": "advice-15",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 144.127,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "advice-15",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 313.696,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "read-11",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 298.103,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "read-11",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 209.806,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "advice-17",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 214.089,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "advice-17",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 369.226,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "read-12",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 291.309,
+      "input": 137,
+      "output": 1
+    },
+    {
+      "id": "read-12",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 194.425,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "why-05",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 247.372,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "why-05",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 350.763,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "chat-14",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 290.955,
+      "input": 130,
+      "output": 1
+    },
+    {
+      "id": "chat-14",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 192.782,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "edge-08",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 241.589,
+      "input": 139,
+      "output": 1
+    },
+    {
+      "id": "edge-08",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 414.164,
+      "input": 140,
+      "output": 1
+    },
+    {
+      "id": "edge-03",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 334.213,
+      "input": 138,
+      "output": 1
+    },
+    {
+      "id": "edge-03",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 151.027,
+      "input": 139,
+      "output": 1
+    },
+    {
+      "id": "write-04",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 199.085,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "write-04",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 1041.935,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "advice-19",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 371.753,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "advice-19",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 194.294,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "chat-18",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 203.433,
+      "input": 131,
+      "output": 1
+    },
+    {
+      "id": "chat-18",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 357.538,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "read-08",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 441.732,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "read-08",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 191.774,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "edge-14",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 212.435,
+      "input": 159,
+      "output": 1
+    },
+    {
+      "id": "edge-14",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 338.152,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "why-13",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 354.369,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "why-13",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 194.919,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "chat-20",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 192.765,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "chat-20",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 378.276,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "chat-08",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 333.732,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "chat-08",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 149.638,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "chat-07",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 203.823,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "chat-07",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 366.128,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "read-04",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 343.791,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "read-04",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 200.826,
+      "input": 131,
+      "output": 1
+    },
+    {
+      "id": "edge-09",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 135.085,
+      "input": 145,
+      "output": 1
+    },
+    {
+      "id": "edge-09",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 373.62,
+      "input": 142,
+      "output": 1
+    },
+    {
+      "id": "edge-07",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 364.452,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "edge-07",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 141.483,
+      "input": 158,
+      "output": 1
+    },
+    {
+      "id": "edge-05",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 199.076,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "edge-05",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 242.945,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "advice-16",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 286.748,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "advice-16",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 184.341,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "chat-01",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 207.677,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "chat-01",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 343.824,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "edge-13",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 366.047,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "edge-13",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 191.307,
+      "input": 160,
+      "output": 1
+    },
+    {
+      "id": "why-04",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 203.84,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "why-04",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 291.487,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "edge-01",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 311.863,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "edge-01",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 210.676,
+      "input": 160,
+      "output": 1
+    },
+    {
+      "id": "write-07",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 233.711,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "write-07",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 348.387,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "write-01",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 276.531,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "write-01",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 197.986,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "advice-04",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 148.554,
+      "input": 139,
+      "output": 1
+    },
+    {
+      "id": "advice-04",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 271.632,
+      "input": 140,
+      "output": 1
+    },
+    {
+      "id": "chat-03",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 293.687,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "chat-03",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 199.322,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "read-09",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 219.052,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "read-09",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 441.823,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "write-13",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 344.112,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "write-13",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 228.899,
+      "input": 157,
+      "output": 1
+    },
+    {
+      "id": "write-02",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 200.118,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "write-02",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 306.897,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "chat-09",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 360.216,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "chat-09",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 203.142,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "read-05",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 201.431,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "read-05",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 305.452,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "read-03",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 343.058,
+      "input": 158,
+      "output": 1
+    },
+    {
+      "id": "read-03",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 260.187,
+      "input": 158,
+      "output": 1
+    },
+    {
+      "id": "write-12",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 134.264,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "write-12",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 368.421,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "edge-12",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 377.569,
+      "input": 157,
+      "output": 1
+    },
+    {
+      "id": "edge-12",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 195.571,
+      "input": 157,
+      "output": 1
+    },
+    {
+      "id": "chat-05",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 199.759,
+      "input": 157,
+      "output": 1
+    },
+    {
+      "id": "chat-05",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 336.056,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "write-09",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 495.698,
+      "input": 158,
+      "output": 1
+    },
+    {
+      "id": "write-09",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 212.178,
+      "input": 160,
+      "output": 1
+    },
+    {
+      "id": "edge-02",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 196.741,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "edge-02",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 381.117,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-06",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 379.109,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-06",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 192.746,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "why-14",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 236.571,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "why-14",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 304.396,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "chat-17",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 365.734,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "chat-17",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 194.5,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "why-15",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 204.493,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "why-15",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 336.571,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "why-07",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 435.097,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "why-07",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 183.455,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "why-09",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 193.04,
+      "input": 150,
+      "output": 1
+    },
+    {
+      "id": "why-09",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 358.401,
+      "input": 148,
+      "output": 1
+    },
+    {
+      "id": "chat-16",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 293.376,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "chat-16",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 201.201,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "advice-12",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 200.362,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "advice-12",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 319.443,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-10",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 347.805,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "chat-10",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 145.13,
+      "input": 133,
+      "output": 1
+    },
+    {
+      "id": "write-08",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 209.161,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "write-08",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 388.167,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "advice-02",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 302.757,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "advice-02",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 198.076,
+      "input": 131,
+      "output": 1
+    },
+    {
+      "id": "advice-10",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 194.095,
+      "input": 137,
+      "output": 1
+    },
+    {
+      "id": "advice-10",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 325.963,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "advice-13",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 310.374,
+      "input": 157,
+      "output": 1
+    },
+    {
+      "id": "advice-13",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 194.256,
+      "input": 158,
+      "output": 1
+    },
+    {
+      "id": "why-01",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 139.042,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "why-01",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 272.667,
+      "input": 151,
+      "output": 1
+    },
+    {
+      "id": "write-06",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 316.861,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "write-06",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 194.778,
+      "input": 134,
+      "output": 1
+    },
+    {
+      "id": "advice-03",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 205.398,
+      "input": 157,
+      "output": 1
+    },
+    {
+      "id": "advice-03",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 319.303,
+      "input": 156,
+      "output": 1
+    },
+    {
+      "id": "advice-11",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 293.062,
+      "input": 160,
+      "output": 1
+    },
+    {
+      "id": "advice-11",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 204.22,
+      "input": 161,
+      "output": 1
+    },
+    {
+      "id": "advice-20",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 201.722,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "advice-20",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 346.038,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-04",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 370.904,
+      "input": 140,
+      "output": 1
+    },
+    {
+      "id": "chat-04",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 198.922,
+      "input": 138,
+      "output": 1
+    },
+    {
+      "id": "write-15",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 208.776,
+      "input": 159,
+      "output": 1
+    },
+    {
+      "id": "write-15",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 314.718,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "advice-01",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 368.904,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "advice-01",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 188.969,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "edge-04",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 191.107,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "edge-04",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 369.047,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-02",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 342.159,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-02",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 158.391,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "edge-15",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 133.656,
+      "input": 138,
+      "output": 1
+    },
+    {
+      "id": "edge-15",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 258.67,
+      "input": 139,
+      "output": 1
+    },
+    {
+      "id": "read-06",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 314.306,
+      "input": 137,
+      "output": 1
+    },
+    {
+      "id": "read-06",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 227.995,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "why-03",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 167.793,
+      "input": 148,
+      "output": 1
+    },
+    {
+      "id": "why-03",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 293.813,
+      "input": 148,
+      "output": 1
+    },
+    {
+      "id": "advice-09",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 291.489,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "advice-09",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 160.121,
+      "input": 155,
+      "output": 1
+    },
+    {
+      "id": "edge-11",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 196.459,
+      "input": 158,
+      "output": 1
+    },
+    {
+      "id": "edge-11",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 350.828,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "why-02",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 321.399,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "why-02",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 226.959,
+      "input": 154,
+      "output": 1
+    },
+    {
+      "id": "read-10",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 217.866,
+      "input": 137,
+      "output": 1
+    },
+    {
+      "id": "read-10",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 291.651,
+      "input": 137,
+      "output": 1
+    },
+    {
+      "id": "advice-18",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 350.958,
+      "input": 136,
+      "output": 1
+    },
+    {
+      "id": "advice-18",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 217.742,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-13",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 219.181,
+      "input": 153,
+      "output": 1
+    },
+    {
+      "id": "chat-13",
+      "model": "qwen3.7-flash",
+      "prediction": "A",
+      "ms": 273.848,
+      "input": 152,
+      "output": 1
+    },
+    {
+      "id": "write-14",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 328.888,
+      "input": 132,
+      "output": 1
+    },
+    {
+      "id": "write-14",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "B",
+      "ms": 192.84,
+      "input": 131,
+      "output": 1
+    },
+    {
+      "id": "chat-12",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "A",
+      "ms": 199.295,
+      "input": 135,
+      "output": 1
+    },
+    {
+      "id": "chat-12",
+      "model": "qwen3.7-flash",
+      "prediction": "invalid",
+      "ms": 404.327,
+      "input": 135,
+      "output": 6
+    },
+    {
+      "id": "why-08",
+      "model": "qwen3.7-flash",
+      "prediction": "B",
+      "ms": 344.812,
+      "input": 147,
+      "output": 1
+    },
+    {
+      "id": "why-08",
+      "model": "tongyi-intent-detect-v3",
+      "prediction": "C",
+      "ms": 230.972,
+      "input": 150,
+      "output": 1
+    }
+  ],
+  "cases_sha256": "6d243ab1a3988da730a85c1be731ef49bb63032838b476c14c70c7458f66c050",
+  "runner_sha256": "4fa83d8a8a14a636d3cf75774c2808fa137765636277689a383245d69b647c60",
+  "summary": {
+    "tongyi-intent-detect-v3": {
+      "total": 100,
+      "correct": 94,
+      "binary_correct": 95,
+      "by_group": {
+        "write": {
+          "correct": 15,
+          "total": 15
+        },
+        "chat": {
+          "correct": 19,
+          "total": 20
+        },
+        "read": {
+          "correct": 15,
+          "total": 15
+        },
+        "advice": {
+          "correct": 17,
+          "total": 20
+        },
+        "edge": {
+          "correct": 13,
+          "total": 15
+        },
+        "why": {
+          "correct": 15,
+          "total": 15
+        }
+      },
+      "matrix": {
+        "A": {
+          "A": 40,
+          "B": 5,
+          "C": 1
+        },
+        "B": {
+          "B": 36
+        },
+        "C": {
+          "C": 18
+        }
+      },
+      "errors": [
+        "advice-06",
+        "chat-19",
+        "edge-03",
+        "advice-02",
+        "edge-15",
+        "advice-18"
+      ],
+      "mean_ms": 199.203,
+      "p50_ms": 200.24,
+      "p95_ms": 236.571,
+      "max_ms": 265.873,
+      "input": 14658,
+      "output": 100,
+      "list_price_cny": 0.0059632
+    },
+    "qwen3.7-flash": {
+      "total": 100,
+      "correct": 64,
+      "binary_correct": 65,
+      "by_group": {
+        "write": {
+          "correct": 15,
+          "total": 15
+        },
+        "chat": {
+          "correct": 13,
+          "total": 20
+        },
+        "read": {
+          "correct": 15,
+          "total": 15
+        },
+        "advice": {
+          "correct": 10,
+          "total": 20
+        },
+        "edge": {
+          "correct": 11,
+          "total": 15
+        },
+        "why": {
+          "correct": 0,
+          "total": 15
+        }
+      },
+      "matrix": {
+        "A": {
+          "A": 28,
+          "B": 17,
+          "invalid": 1
+        },
+        "B": {
+          "B": 36
+        },
+        "C": {
+          "B": 17,
+          "A": 1
+        }
+      },
+      "errors": [
+        "why-12",
+        "chat-19",
+        "why-06",
+        "why-11",
+        "advice-05",
+        "why-10",
+        "advice-07",
+        "advice-15",
+        "advice-17",
+        "why-05",
+        "advice-19",
+        "why-13",
+        "chat-07",
+        "edge-13",
+        "why-04",
+        "edge-01",
+        "chat-03",
+        "chat-09",
+        "edge-12",
+        "chat-05",
+        "why-14",
+        "why-15",
+        "why-07",
+        "why-09",
+        "chat-10",
+        "advice-02",
+        "advice-13",
+        "why-01",
+        "advice-03",
+        "advice-11",
+        "why-03",
+        "advice-09",
+        "edge-11",
+        "why-02",
+        "chat-12",
+        "why-08"
+      ],
+      "mean_ms": 344.548,
+      "p50_ms": 337.673,
+      "p95_ms": 435.097,
+      "max_ms": 1041.935,
+      "input": 14566,
+      "output": 105,
+      "list_price_cny": 0.0029972
+    }
+  }
+}

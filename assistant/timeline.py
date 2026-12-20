@@ -8,6 +8,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage
 
 from assistant import AssistantError
@@ -93,6 +94,8 @@ class Timeline:
         CREATE TABLE IF NOT EXISTS web_stale(source TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS web_advice(
           source TEXT NOT NULL,signature TEXT NOT NULL,topics TEXT NOT NULL,boundary INTEGER NOT NULL,PRIMARY KEY(source,signature));
+        CREATE TABLE IF NOT EXISTS web_advice_query(
+          source TEXT PRIMARY KEY,model TEXT NOT NULL,vector BLOB NOT NULL);
         """)
 
     def close(self):
@@ -183,7 +186,20 @@ class Timeline:
                SELECT source FROM web_turns WHERE status='done' ORDER BY seq DESC LIMIT 1)""")
         }
 
-    def use_advice(self, item):
+    def last_advice_vector(self, model, shape):
+        row = self.db.execute(
+            """SELECT vector FROM web_advice_query WHERE model=? AND source=(
+               SELECT source FROM web_turns WHERE status='done' ORDER BY seq DESC LIMIT 1)
+               AND source NOT IN (SELECT source FROM web_stale)""",
+            (model,),
+        ).fetchone()
+        if row is None or not isinstance(row[0], bytes) or len(row[0]) != shape[0] * 4:
+            return None
+        vector = np.frombuffer(row[0], dtype=np.float32)
+        return vector if np.isfinite(vector).all() else None
+
+    def use_advice(self, item, model, vector):
+        self.advice_query = (model, vector.astype(np.float32, copy=False).tobytes())
         self.advice[item.signature] = dump(
             sorted(topic_keys(" ".join(s.text for s in item.sources)))
         )
@@ -373,6 +389,12 @@ class Timeline:
                 "INSERT INTO web_advice VALUES(?,?,?,?)",
                 [(source, key, tags, self.boundary) for key, tags in self.advice.items()],
             )
+            # Only the last completed turn can be the target of a follow-up.
+            self.db.execute("DELETE FROM web_advice_query")
+            if self.advice:
+                self.db.execute(
+                    "INSERT INTO web_advice_query VALUES(?,?,?)", (source, *self.advice_query)
+                )
             self.db.executemany(
                 "INSERT INTO web_objects VALUES(?,?,?)",
                 [(source, key, v) for key, v in self.objects.items()],

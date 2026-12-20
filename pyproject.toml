@@ -9,6 +9,7 @@ dependencies = [
     "langchain-mcp-adapters>=0.2,<1",
     "mcp>=1.26,<2",
     "httpx[socks]>=0.28,<1",
+    "python-dotenv>=1,<2",
     "numpy>=2,<3",
     "pydantic>=2,<3",
     "langchain-core>=1,<2",

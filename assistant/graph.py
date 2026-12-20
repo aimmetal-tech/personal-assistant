@@ -20,7 +20,9 @@ from langgraph.prebuilt import ToolNode
 from assistant import AssistantError
 from assistant.context import compose, dump, estimate, turns
 from assistant.embeddings import embedding_client
+from assistant.insights import has_candidates
 from assistant.insights import select as recommendations
+from assistant.intent import classify
 from assistant.memory import Memory
 from assistant.model import Usage, chat_model
 from assistant.retrieval import eligible, rank
@@ -141,7 +143,15 @@ class Assistant:
         if stale:
             active = {name: {"id": record["id"]} for name, record in active.items()}
         messages = [*history, HumanMessage(text, id=state["source"])]
-        if self.timeline and not self.clarify:
+        self.advice_vector = None
+        self.previous_advice = None
+        if self.timeline and self.variant == "C" and not updates and not self.clarify:
+            await self.route_advice(text)
+        if (
+            self.timeline
+            and not self.clarify
+            and self.trace.get("intent") not in ("chat", "explain")
+        ):
             self.clarify = self.timeline.question
         if self.clarify:
             # A clarification bypasses compose, but it can quote the extractor's context.
@@ -159,6 +169,25 @@ class Assistant:
             "dependencies": dependencies,
             "batches": 0,
         }
+
+    async def route_advice(self, text):
+        previous = self.timeline.last_advice()
+        if not previous and not has_candidates(
+            self.timeline, self.memory.client.identity, self.trace
+        ):
+            return
+        intent = await classify(text, bool(previous), self.trace, self.usage.calls)
+        self.trace["intent"] = intent
+        if intent == "chat":
+            self.advice_vector = self.vector
+        elif intent == "explain" and previous:
+            self.previous_advice = previous
+            self.advice_vector = self.timeline.last_advice_vector(
+                self.memory.client.identity, self.vector.shape
+            )
+        self.trace["explaining"] = bool(self.previous_advice)
+        if self.advice_vector is None:
+            self.trace["dreams"] = "unavailable" if self.previous_advice else "skipped"
 
     async def recall(self, state):
         self.memories = []
@@ -178,13 +207,14 @@ class Assistant:
         if self.memories:
             header += "仅在本次任务需要时使用匹配的偏好，回复中不要列出其他记忆。"
         supports = []
-        if self.timeline and not self.trace["memory_ops"] and self.variant == "C":
+        if self.advice_vector is not None:
             supports = recommendations(
                 self.timeline,
                 state["request"],
-                self.vector,
+                self.advice_vector,
                 self.memory.client.identity,
                 self.trace,
+                previous=self.previous_advice,
             )
         full = self.variant == "B"
         ctx = await compose(
@@ -204,7 +234,7 @@ class Assistant:
         self.prompt = ctx.messages
         self.supports = ctx.supports
         for item in ctx.supports:
-            self.timeline.use_advice(item)
+            self.timeline.use_advice(item, self.memory.client.identity, self.advice_vector)
         if self.timeline:
             self.trace["support"] = sorted(self.timeline.advice)
         self.trace["contexts"].append(
@@ -242,6 +272,12 @@ class Assistant:
                     if "operation_id" not in self.tools[s["name"]].args_schema["properties"]
                 ]
             reply = await self.usage.ask("decision", self.prompt, specs)
+            if (
+                self.timeline
+                and self.timeline.question
+                and any(call["name"] == "calendar_update" for call in reply.tool_calls)
+            ):
+                reply = AIMessage(self.timeline.question)
         if (
             self.timeline
             and not reply.tool_calls

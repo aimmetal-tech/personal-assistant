@@ -38,6 +38,12 @@ uv run web
 
 整理结果和用量在 `.local/profile/dreams.sqlite`。后台只读原始资料，不修改日程、待办或笔记。保留此目录的私密性。
 
+网页要使用整理结果，在右上角「模型设置 → 意图识别模型」填写服务地址、API 密钥和模型名称。默认使用 `tongyi-intent-detect-v3`。百炼地址填到 `/compatible-mode/v1`。其他模型需支持 OpenAI 兼容的 Chat Completions 接口和单字母分类输出。
+
+未保存或点「恢复默认」后，先读取进程环境，如果未设置该服务的任何变量，再读取根目录 `.env`（[模板](.env.example)）。地址、密钥和可选模型名分别为 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_INTENT_MODEL`。原有两项配置继续有效。网页不会修改 `.env`，对比评测仍单独读取 `INTENT_MODEL_A/B`。
+
+有同一嵌入模型的未过期归纳或上轮建议时，网页在需要检索的轮次向意图识别服务发送当前问句和上轮是否用过建议的标记，最多一次，会产生用量。咨询按向量相似度筛选，追问只核对上轮建议，查原记录或要求执行操作时跳过归纳。分类未配置或服务异常时仍可聊天和使用工具。
+
 例如先保存一篇动态规划错题笔记和一项相关的复盘待办。整理完成后问“我接下来该复习什么？”，再问“为什么这样建议？”。网页会核对笔记与待办的当前状态。单独查询原记录仍可使用正常工具。关闭后台后已有效的归纳仍可按需使用。
 
 ### 开发验收
@@ -49,6 +55,10 @@ uv run web
 - `uv run --locked python -m pytest -q tests/test_timeline.py tests/test_dreams.py tests/test_always_on.py` 在离线环境验证跨轮状态、整理与建议，使用模拟模型和独立数据库。
 - `uv run --locked python -m evals.always_on --live` 在全新的 `.local/runs/always-on-*` 目录演练 11 轮合成对话。使用日常模型和真实 MCP，会产生用量。脚本将整理时钟前移 301 秒验证空闲触发，不修改系统时间。
 - `uv run --locked python -m evals.always_on --recheck <运行目录>` 对已有合成快照和数据库执行离线复核。检查项未通过时退出码为 1，失败记录保留。
+
+## 意图识别对比
+
+[百炼实测报告](docs/INTENT_EVALUATION.md)对比两个模型在 100 条合成输入上的分类准确率与延迟。离线复算用 `uv run --locked python -m evals.intent --recheck docs/results/intent.json`。在线复跑使用独立的 [.env.example](.env.example) 配置，步骤和用量见报告。
 
 ## 命令行启动
 

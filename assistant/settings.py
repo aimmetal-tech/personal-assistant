@@ -1,17 +1,23 @@
 """Resolve whole service configurations without mixing credentials between hosts."""
 
 import json
+import logging
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from dotenv import dotenv_values
+
 from assistant import AssistantError
 
 CONFIG = Path.home() / ".personal_assistant" / "config.json"
+ENV = Path(".env")
+DEFAULT_INTENT_MODEL = "tongyi-intent-detect-v3"
 DEFAULT_PANEL = ("gpt-5.4-mini", "claude-haiku-5-5", "gemini-3.8-flash")
 GROUPS = {
     "LLM": ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"),
     "EMBEDDING": ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY", "EMBEDDING_MODEL", "OLLAMA_MODEL"),
+    "INTENT": ("DASHSCOPE_BASE_URL", "DASHSCOPE_API_KEY", "DASHSCOPE_INTENT_MODEL"),
     "JUDGE": ("JUDGE_BASE_URL", "JUDGE_API_KEY", "JUDGE_MODELS"),
 }
 
@@ -53,11 +59,22 @@ def service(group, *, saved=None):
     }
     if saved is None:
         saved = read_settings()
-        if any(env.values()):
+        if any(env.values()) and group != "INTENT":
             if group == "JUDGE" and "JUDGE_MODELS" in saved:
                 env["JUDGE_MODELS"] = saved["JUDGE_MODELS"]
             return env
-    return {k: saved[k] for k in fields if k in saved} or env
+    values = {k: saved[k] for k in fields if k in saved} or env
+    if group == "INTENT":
+        if not values:
+            try:
+                local = dotenv_values(ENV, interpolate=False)
+                values = {k: local[k] for k in fields if local.get(k)}
+            except (OSError, UnicodeError):
+                logging.getLogger(__name__).warning("无法读取 .env，未加载意图识别配置")
+        values = {k: v.strip() for k, v in values.items()}
+        if not values.get("DASHSCOPE_INTENT_MODEL"):
+            values["DASHSCOPE_INTENT_MODEL"] = DEFAULT_INTENT_MODEL
+    return values
 
 
 def write_settings(data):

@@ -2,7 +2,9 @@ import json
 import sqlite3
 from contextlib import asynccontextmanager, closing
 from datetime import datetime
+from unittest.mock import AsyncMock
 
+import numpy as np
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -287,7 +289,14 @@ class Daily(FixedReply):
         )
 
 
-async def test_live_supports_and_explanation(tmp_path, model, embeddings):
+@pytest.fixture
+def router(monkeypatch):
+    classify = AsyncMock(return_value="chat")
+    monkeypatch.setattr("assistant.graph.classify", classify)
+    return classify
+
+
+async def test_live_supports_and_explanation(tmp_path, model, embeddings, router):
     populate(tmp_path)
     turn_clock(tmp_path, NOW - 600)
     with closing(Worker(tmp_path, lambda: NOW)) as worker:
@@ -298,27 +307,82 @@ async def test_live_supports_and_explanation(tmp_path, model, embeddings):
         closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
     ):
         vector = (await embeddings.embed(["提问"]))[0]
-        for q in ("列出我的待办事项", "查一下明天的日程", "怎么准备英语四级", "帮我安排动态规划"):
-            assert not select(tl, q, vector, embeddings.identity, {}, now=NOW)
         assert not select(tl, "动态规划", vector, "different", {}, now=NOW)
         app = Assistant(daily, mem, {}, None, timeline=tl)
         q = "我接下来该复习什么？"
         assert "错题" in await app.turn(q, "web:main", DAY, source="r1")
         assert app.trace["support"]
-        trace = {}
-        select(tl, "去机场从哪坐车", vector, embeddings.identity, trace, now=NOW)
-        assert not trace["explaining"]
-        reason = await app.turn("为什么这样建议？", "web:main", DAY, source="r2")
+    with (
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        app = Assistant(daily, mem, {}, None, timeline=tl)
+        router.return_value = "explain"
+        embeddings.embed = AsyncMock(return_value=np.array([[0, 1]], dtype=np.float32))
+        reason = await app.turn("为什么建议我修改作息？", "web:main", DAY, source="r2")
         assert "动态规划复盘" in reason and "动态规划错题" in reason
+        assert "动态规划复盘" in await app.turn("这建议哪来的？", "web:main", DAY)
+        assert len(tl.last_advice()) == 1
         with closing(connect(tmp_path / "tools.sqlite")) as db, db:
             db.execute("update todos set done=1")
         assert "已变化" in await app.turn("为什么这样建议？", "web:main", DAY, source="r3")
+        router.return_value = "chat"
+        embeddings.embed.return_value = np.array([[1, 0]], dtype=np.float32)
         assert "没有复盘建议" in await app.turn(q, "web:main", DAY, source="r4")
         assert "动态规划复盘" not in daily.prompts[-1]
         assert not app.trace["support"]
 
 
-async def test_unavailable_optional_store_does_not_block_chat(tmp_path, embeddings):
+@pytest.mark.parametrize("change", ["missing", "model", "low", "expired"])
+async def test_explanation_never_substitutes_another_insight(
+    tmp_path, model, embeddings, router, change
+):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 600)
+    with (
+        closing(Worker(tmp_path, lambda: NOW)) as worker,
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        assert await worker.tick() == "done"
+        app = Assistant(Daily(), mem, {}, None, timeline=tl)
+        await app.turn("该怎么准备？", "web:main", DAY)
+        assert app.trace["support"]
+        with worker.db, tl.db:
+            worker.db.execute("""INSERT INTO insights
+                SELECT 'other',conclusion,refs,inferred,until,model,embedding FROM insights""")
+            if change == "missing":
+                tl.db.execute("DELETE FROM web_advice_query")
+            elif change == "model":
+                tl.db.execute("UPDATE web_advice_query SET model='other'")
+            elif change == "low":
+                worker.db.execute(
+                    "UPDATE insights SET embedding=? WHERE signature!='other'",
+                    (np.array([0, 1], dtype=np.float32).tobytes(),),
+                )
+            else:
+                worker.db.execute("UPDATE insights SET until=0 WHERE signature!='other'")
+        router.return_value = "explain"
+        result = await app.turn("能解释下为什么这么建议吗", "web:main", DAY)
+        assert "已变化" in result and not app.trace["support"]
+        assert not tl.db.execute("SELECT * FROM web_advice_query").fetchone()
+
+
+async def test_no_classifier_does_not_use_keyword_fallback(tmp_path, model, embeddings):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 600)
+    with (
+        closing(Worker(tmp_path, lambda: NOW)) as worker,
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        assert await worker.tick() == "done"
+        app = Assistant(Daily(), mem, {}, None, timeline=tl)
+        assert "没有复盘建议" in await app.turn("我接下来该复习什么？", "web:main", DAY)
+        assert app.trace["intent_error"] == "unconfigured" and not app.trace["support"]
+
+
+async def test_unavailable_optional_store_does_not_block_chat(tmp_path, embeddings, router):
     (tmp_path / "dreams.sqlite").write_bytes(b"not sqlite")
     with (
         closing(Timeline(tmp_path)) as tl,
@@ -327,9 +391,75 @@ async def test_unavailable_optional_store_does_not_block_chat(tmp_path, embeddin
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
         assert await app.turn("复习什么", "web:main", DAY)
         assert app.trace["dreams"] == "unavailable"
+        router.assert_not_awaited()
 
 
-async def test_advice_cannot_become_a_write_after_tool_loop(tmp_path, model, embeddings):
+async def test_empty_expired_or_different_space_never_sends_query(
+    tmp_path, model, embeddings, router
+):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 600)
+    with (
+        closing(Worker(tmp_path, lambda: NOW)) as worker,
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        app = Assistant(Daily(), mem, {}, None, timeline=tl)
+        await app.turn("空库", "web:main", DAY)
+        turn_clock(tmp_path, NOW - 600)
+        assert await worker.tick() == "done"
+        for update in ("until=0", "until=NULL,model='different'"):
+            with worker.db:
+                worker.db.execute(f"UPDATE insights SET {update}")
+            await app.turn("新问题", "web:main", DAY)
+            assert app.trace["dreams"] == "empty"
+        router.assert_not_awaited()
+
+
+async def test_calendar_clarification_does_not_preempt_advice(tmp_path, model, embeddings, router):
+    populate(tmp_path)
+    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+        db.execute(
+            "INSERT INTO events(title,day,start,minutes) VALUES('游泳',?,'15:00',30)", (DAY,)
+        )
+    turn_clock(tmp_path, NOW - 600)
+    with (
+        closing(Worker(tmp_path, lambda: NOW)) as worker,
+        closing(Timeline(tmp_path)) as tl,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        assert await worker.tick() == "done"
+        app = Assistant(Daily(), mem, {}, None, timeline=tl)
+        query = "我要不要调整一下周末安排？"
+        assert "错题" in await app.turn(query, "web:main", DAY)
+        assert tl.question and app.trace["support"]
+        router.return_value = "task"
+        assert "要修改哪条日程" in await app.turn("调整一下周末安排", "web:main", DAY)
+        router.return_value = "chat"
+        embeddings.embed = AsyncMock(return_value=np.array([[0, 1]], dtype=np.float32))
+        app.usage.ask = AsyncMock(
+            side_effect=[
+                AIMessage(
+                    "",
+                    tool_calls=[
+                        {
+                            "name": "record_facts",
+                            "id": "facts",
+                            "args": {"facts": [], "clarify": ""},
+                        }
+                    ],
+                ),
+                AIMessage(
+                    "",
+                    tool_calls=[{"name": "calendar_update", "id": "move", "args": {"event_id": 1}}],
+                ),
+            ]
+        )
+        assert "要修改哪条日程" in await app.turn(query, "web:main", DAY)
+        assert not app.trace["tools"]
+
+
+async def test_advice_cannot_become_a_write_after_tool_loop(tmp_path, model, embeddings, router):
     populate(tmp_path)
     turn_clock(tmp_path, NOW - 600)
     with closing(Worker(tmp_path, lambda: NOW)) as worker:
@@ -362,11 +492,14 @@ async def test_advice_cannot_become_a_write_after_tool_loop(tmp_path, model, emb
             app = Assistant(Misleading(), mem, tools, None, timeline=tl)
             with pytest.raises(ValueError, match="仅用于建议"):
                 await app.turn("我接下来该复习什么？", "web:main", DAY)
+            router.assert_awaited_once()
     with closing(connect(tmp_path / "tools.sqlite")) as db:
         assert db.execute("SELECT count(*) FROM todos").fetchone()[0] == 1
 
 
-async def test_forget_hides_advice_from_independent_business_sources(tmp_path, model, embeddings):
+async def test_forget_hides_advice_from_independent_business_sources(
+    tmp_path, model, embeddings, router
+):
     populate(tmp_path)
     turn_clock(tmp_path, NOW - 600)
     with closing(Worker(tmp_path, lambda: NOW)) as worker:
@@ -399,16 +532,35 @@ async def test_forget_hides_advice_from_independent_business_sources(tmp_path, m
 
 
 @pytest.mark.parametrize(
-    ("query", "completed", "expect"),
+    ("query", "completed", "intent", "score", "expect"),
     [
-        ("我接下来该复习什么？", False, True),
-        ("我接下来该复习什么？", True, False),
-        ("如何准备动态规划？", False, True),
-        ("如何准备英语四级？", False, False),
-        ("列出我的待办事项", False, False),
+        ("我接下来该复习什么？", False, "chat", 1, True),
+        ("我接下来该复习什么？", False, "chat", 0.44, False),
+        ("我接下来该复习什么？", True, "chat", 1, False),
+        ("如何准备动态规划？", False, "chat", 1, True),
+        ("如何准备英语四级？", False, "chat", 0, False),
+        ("列出我的待办事项", False, "task", 1, False),
+        ("帮我安排动态规划", False, "task", 1, False),
+        ("你还记住我说过什么吗", False, "chat", 0.45, True),
+        ("最近该看哪部分笔记", False, "chat", 0.8, True),
+        ("为什么需要修改计划", False, "chat", 0.9, True),
+        ("动态规划错题复盘", False, "chat", 0.44, False),
+        ("动态规划", False, None, 1, False),
+        ("这建议哪来的", False, "explain", 1, False),
     ],
 )
-async def test_paired_suggestion(tmp_path, model, embeddings, query, completed, expect):
+async def test_paired_suggestion(
+    tmp_path, model, embeddings, router, query, completed, intent, score, expect
+):
+    router.return_value = intent
+    original = embeddings.embed
+
+    async def embed(texts):
+        if texts == [query]:
+            return np.array([[score, (1 - score**2) ** 0.5]], dtype=np.float32)
+        return await original(texts)
+
+    embeddings.embed = embed
     outcomes = []
     for enabled in (False, True):
         root = tmp_path / str(enabled)
@@ -431,6 +583,7 @@ async def test_paired_suggestion(tmp_path, model, embeddings, query, completed, 
             assert db.execute("select done from todos").fetchone()[0] == int(completed)
             assert db.execute("select count(*) from operations").fetchone()[0] == 0
     assert outcomes == [False, expect]
+    router.assert_awaited_once()
 
 
 async def test_named_project_keeps_its_own_advice(tmp_path, embeddings, monkeypatch):

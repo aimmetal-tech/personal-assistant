@@ -22,13 +22,14 @@ from assistant import AssistantError
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.graph import assistant
+from assistant.intent import endpoint as intent_endpoint
 from assistant.model import chat_model
 from assistant.settings import GROUPS, read_settings, service, write_settings
 from assistant.timeline import Conflict, Timeline, exclusive
 
 STATIC = Path(__file__).parent
 PROFILE = Path(".local/profile")
-DAILY = ("LLM", "EMBEDDING")
+DAILY = ("LLM", "EMBEDDING", "INTENT")
 
 
 def public_settings():
@@ -85,6 +86,8 @@ async def change_settings(group, data):
             saved.update({base: url, key: secret, model: value})
             if group == "LLM":
                 chat_model(settings=saved)
+            elif group == "INTENT":
+                intent_endpoint(url, secret)
     if group == "EMBEDDING":
         async with embedding_client(settings=saved) as client:
             memory = PROFILE / "memory.sqlite"

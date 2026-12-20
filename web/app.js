@@ -212,6 +212,7 @@ function renderForm(group) {
   }
   const url = field("url", "服务地址", current.url, "url");
   url.placeholder = group === "LLM" ? "https://api.example.com" : "https://api.example.com/v1";
+  if (group === "INTENT") url.placeholder = "https://dashscope.aliyuncs.com/compatible-mode/v1";
   const key = field("key", "API 密钥", "", "password");
   url.oninput = () => {
     key.required = !current.keySet || url.value.replace(/\/+$/, "") !== current.url.replace(/\/+$/, "");

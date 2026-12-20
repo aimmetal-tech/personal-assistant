@@ -5,16 +5,19 @@ digital-assistant/
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存
+|-- .env.example                  百炼 Web 意图识别与对比评测配置，密钥仅填入本地 .env
 |-- docs/
 |   |-- PLAN.md, DESIGN.md        原定计划与当前实现的技术设计
 |   |-- ALWAYS_ON_PLAN.md         单一对话与后台记忆整理的两阶段开发计划
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
 |   |-- ALWAYS_ON_EVALUATION.md   归纳配对量化、同盘长对话与阶段验收
+|   |-- INTENT_EVALUATION.md      百炼意图分类的准确率、延迟、费用与误判分析
 |   |-- EVALUATION.md, RESUME.md  首轮实测报告与可追溯的简历材料
 |   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
 |   |-- DEEPSEEK_EVALUATION.md    DeepSeek 1214 验收、费用和同版双模型复验
 |   |-- JUDGE_EVALUATION.md       盲评、独立校准、隐私分歧复核、一致性与重试用量
 |   |-- results/                  脱敏逐项指标与清单
+|   |   |-- intent.json           合成题逐次分类、计时、用量和汇总
 |   |   |-- always-on/            online.json 首轮、online-entity.json 消歧复验、scaling.json 同盘回放、latency.csv 逐轮计时
 |   |   |-- qwen/                 Qwen 六份脱敏 CSV 与一份 JSON 汇总清单
 |   |   |-- deepseek-1214/        DeepSeek 四份脱敏 CSV 与一份 JSON 汇总清单
@@ -24,14 +27,15 @@ digital-assistant/
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
 |   |-- __init__.py, server.py    本机时间线、请求去重和日常模型接口
-|   |-- index.html, style.css     单栏对话与日常模型设置
+|   |-- index.html, style.css     单栏对话及大模型、嵌入、意图识别设置
 |   `-- app.js                    历史翻页、稳定请求 ID 和按服务保存
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
-|   |-- settings.py               用户目录配置、服务优先级和三裁判名单校验
+|   |-- settings.py               用户配置、环境变量、意图识别 .env 和三裁判名单校验
 |   |-- graph.py                  LangGraph 节点、状态和工具循环
-|   |-- timeline.py               网页时间线、来源依赖、业务版本与中断恢复
+|   |-- timeline.py               网页时间线、上轮建议向量、来源依赖、业务版本与中断恢复
+|   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
 |   |-- context.py                预算、滑动窗口和增量摘要
@@ -45,7 +49,9 @@ digital-assistant/
 |-- evals/
 |   |-- __init__.py
 |   |-- cases/                    dev.jsonl 开发题、paired.jsonl 正式题、holdout.jsonl 独立题
-|   |   `-- always_on.jsonl        持续对话独立合成资料与近似主题干扰项
+|   |   |-- always_on.jsonl        持续对话独立合成资料与近似主题干扰项
+|   |   `-- intent.jsonl           100 条独立合成意图题与预设标签
+|   |-- intent.py                 两模型交替串行分类与离线复算
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
@@ -69,6 +75,7 @@ digital-assistant/
 |   |-- test_cli.py               接口自检、故障脱敏和终端恢复
 |   |-- test_embeddings.py        接口协议、批量顺序、配置与索引隔离
 |   |-- test_eval.py              评分器、数据隔离和标签检查
+|   |-- test_intent.py            意图分类请求、逐题配对与发布结果复核
 |   |-- test_evidence.py          离线复核发布表、逐题排名与跨轮模型比较
 |   |-- test_report.py            配对、用量、判分复核与新旧清单兼容
 |   |-- test_judge.py             业务约束、投票、盲评输入与汇总
@@ -90,9 +97,10 @@ digital-assistant/
 - `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - `uv run web` 自动打开本机网页。与终端共用 .local/profile。网页保存的配置和密钥位于 ~/.personal_assistant/config.json，未保存的服务沿用环境变量或本机 Ollama。终端按服务优先读取环境变量。
-- 日常使用只配置大模型和嵌入模型。Judge 仅用于评测，三个模型共用一个独立端点，旧批次按各自清单复算。禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
+- 日常聊天配置大模型和嵌入模型。Web 建议检索单独配置意图识别模型，按网页、进程环境、根目录 `.env` 的顺序整组读取。默认使用 `tongyi-intent-detect-v3`，只发送本轮问句和上轮建议标记。分类失败跳过归纳。Judge 仅用于评测，三个模型共用一个独立端点，旧批次按各自清单复算。禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - `uv run memory-worker` 单独启动后台整理，每分钟检查，网页空闲 5 分钟、自动尝试间隔至少 30 分钟。只读原始资料，独立写入 .local/profile/dreams.sqlite。真实整理会调用日常模型，测试使用隔离资料。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。
+- `uv run --locked --env-file .env python -m evals.intent --live` 向配置的百炼端点发送合成题并产生用量。用 `uv run --locked python -m evals.intent --recheck docs/results/intent.json` 离线复算。
 - 用 `uv run --locked python -m evals.always_on --live` 进行 11 轮隔离合成实测，会调用日常模型。`--recheck <运行目录>` 只读复核本地合成记录，不发起模型请求。
 - `uv run --locked python -m evals.always_on_bench --scale` 离线测 SQLite 增长与延迟。`--live` 对 8 组独立资料运行 8 个整理批次和 32 轮前台请求，会调用日常服务。`--recheck <运行目录>` 在本机复算同批结果，原始记录不得提交。
 - 评测命令见 README.md。助理评测每次在 .local/runs/ 下生成独立目录，裁判同一批次复用回执。正式任务和独立题不能用于调参，公开题的答案标注仅用于评分。
