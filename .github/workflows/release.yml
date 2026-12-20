@@ -1,0 +1,89 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require version on main
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+  ci:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+  build:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build Linux image
+        run: docker build --platform linux/amd64 --provenance=false -t kuakua:check .
+      - run: bash deploy/scripts/smoke.sh kuakua:check
+      - run: docker save kuakua:check | gzip -1 > "${RUNNER_TEMP}/image.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-amd64
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 1
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    env:
+      REGISTRY: swr.cn-north-4.myhuaweicloud.com
+      VERSION: ${{ github.ref_name }}
+      ACTION: release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: linux-amd64
+          path: ${{ runner.temp }}
+      - name: Push tested image and capture digest
+        env:
+          SWR_USERNAME: ${{ secrets.SWR_USERNAME }}
+          SWR_PASSWORD: ${{ secrets.SWR_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/swr"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          docker load -i "$RUNNER_TEMP/image.tar.gz"
+          printf '%s' "$SWR_PASSWORD" | docker login "$REGISTRY" -u "$SWR_USERNAME" --password-stdin
+          repo="$REGISTRY/kuakua/digital-assistant"
+          docker tag kuakua:check "$repo:sha-$GITHUB_SHA"
+          docker tag kuakua:check "$repo:$VERSION"
+          docker push "$repo:sha-$GITHUB_SHA"
+          docker push "$repo:$VERSION" | tee "$RUNNER_TEMP/push.log"
+          digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/push.log" | tail -1)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+          echo "$VERSION $digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run restricted deployment
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: bash deploy/scripts/remote.sh

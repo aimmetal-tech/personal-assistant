@@ -12,6 +12,7 @@ export COMPOSE_PROJECT_NAME=assistant-smoke-$$
 trap 'docker compose down --timeout 5; cd /; sudo rm -rf -- "$dir"' EXIT
 sudo install -d -o 10001 -g 10001 -m 700 data
 docker compose up -d --pull never --wait --wait-timeout 120
-curl -fsS -H 'Host: smoke.invalid' http://127.0.0.1:8080/login | grep -q 'login.js'
+curl -fsS -H 'Host: smoke.invalid' http://127.0.0.1:8080/login > login.html
+grep -q 'login.js' login.html
 test "$(curl -so /dev/null -w '%{http_code}' -H 'Host: smoke.invalid' http://127.0.0.1:8080/api/history)" = 401
 docker compose exec -T web python -c 'import sqlite3; sqlite3.connect("/data/accounts.sqlite").execute("SELECT id FROM users")'

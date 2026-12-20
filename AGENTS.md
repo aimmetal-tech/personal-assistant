@@ -2,6 +2,9 @@
 
 ```text
 digital-assistant/
+|-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚
+|-- deploy/scripts/backup.sh, deploy.sh, remote.sh  备份、版本切换与受限 SSH 调度
+|-- docs/DEPLOYMENT.md            双云配置、凭据和发布流程
 |-- deploy/gateway/               宝塔 Nginx 站点及 SSH 转发单元
 |-- deploy/scripts/bootstrap.sh   华为云目录、Compose 和应用主密钥
 |-- Dockerfile, .dockerignore, .gitattributes  非 root 生产镜像和 Linux 换行
