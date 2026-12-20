@@ -1,0 +1,9 @@
+[Unit]
+Description=Snapshot personal assistant databases
+[Service]
+Type=oneshot
+ExecStart=/opt/digital-assistant/bin/backup.sh
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/opt/digital-assistant
+PrivateTmp=true

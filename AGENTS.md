@@ -2,6 +2,8 @@
 
 ```text
 digital-assistant/
+|-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
+|-- deploy/scripts/rehearse.sh    断网容器内模拟切换、恢复并检查真实 SQLite 副本
 |-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚
 |-- deploy/scripts/backup.sh, deploy.sh, remote.sh  备份、版本切换与受限 SSH 调度
 |-- docs/DEPLOYMENT.md            双云配置、凭据和发布流程

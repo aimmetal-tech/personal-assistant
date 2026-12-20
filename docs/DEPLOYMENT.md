@@ -24,3 +24,13 @@
 发布时在已合入 main 的提交上创建并推送 vX.Y.Z 标签。CI、容器检查通过后推送版本和完整提交 SHA 标签，按摘要切换，生产任务串行执行。失败先检查 Actions Summary、服务器 current 及容器状态。相同版本禁止替换为不同摘要。需要重新部署或恢复时，在 main 上运行 Redeploy or roll back，输入最近 5 个成功版本之一。
 
 服务端使用全局文件锁，切换前停止双容器并备份，120 秒内检查两个容器健康，再从本机及公网探测就绪接口。失败恢复上一版本，首次失败没有上一版本时保持停机。回滚只切换代码与配置，数据库保持原状。只允许向后兼容的数据结构变更。日常备份通过 SQLite 在线备份逐库生成，不提供跨库同时刻快照或异地容灾。
+
+## 备份和故障演练
+
+将 deploy/backup 的两个单元安装到华为云 /etc/systemd/system，再执行 systemctl daemon-reload 和 systemctl enable --now assistant-backup.timer。每天北京时间 03:20 备份，保留七天。恢复前停应用，另存当前数据，核对副本后恢复目录和 UID 10001 权限。应用配置和主密钥单独保管。
+
+在仓库根目录用临时 Linux 容器运行以下命令。脚本模拟 Docker 和 HTTP 的失败，执行真实的切换及 SQLite 备份脚本。不要直接在生产服务器运行演练脚本。
+
+```sh
+docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /src/scripts/rehearse.sh
+```
