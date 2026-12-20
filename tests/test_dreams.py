@@ -396,3 +396,38 @@ async def test_forget_hides_advice_from_independent_business_sources(tmp_path, m
         assert tl.history()["turns"][-1]["reply"] is None
         with pytest.raises(ValueError, match="失效"):
             tl.receipt("r", q)
+
+
+@pytest.mark.parametrize(
+    ("query", "completed", "expect"),
+    [
+        ("我接下来该复习什么？", False, True),
+        ("我接下来该复习什么？", True, False),
+        ("如何准备动态规划？", False, True),
+        ("如何准备英语四级？", False, False),
+        ("列出我的待办事项", False, False),
+    ],
+)
+async def test_paired_suggestion(tmp_path, model, embeddings, query, completed, expect):
+    outcomes = []
+    for enabled in (False, True):
+        root = tmp_path / str(enabled)
+        populate(root)
+        turn_clock(root, NOW - 600)
+        if enabled:
+            with closing(Worker(root, lambda: NOW)) as worker:
+                assert await worker.tick() == "done"
+        if completed:
+            with closing(connect(root / "tools.sqlite")) as db, db:
+                db.execute("update todos set done=1")
+        with (
+            closing(Timeline(root)) as tl,
+            closing(Memory(root / "memory.sqlite", embeddings)) as mem,
+        ):
+            app = Assistant(Daily(), mem, {}, None, timeline=tl)
+            await app.turn(query, "web:main", DAY, source="sample")
+            outcomes.append(bool(app.trace["support"]))
+        with closing(connect(root / "tools.sqlite")) as db:
+            assert db.execute("select done from todos").fetchone()[0] == int(completed)
+            assert db.execute("select count(*) from operations").fetchone()[0] == 0
+    assert outcomes == [False, expect]

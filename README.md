@@ -6,9 +6,9 @@
 
 基于 Python LangGraph 的私人助理，支持网页和命令行。用本地 MCP 管理日程、待办和笔记，跨会话记住用户偏好。
 
-**最新验收**涵盖 Qwen 和 DeepSeek 各 89 条冻结合成记录。严格评分通过 165/178，语义评分经[逐例复核](docs/JUDGE_EVALUATION.md#6-条隐私分歧)后通过 170/178（95.51%）。两套助理各有一次在追问时主动提及无关偏好，这一问题仍需改进。
+**此前的双模型验收**涵盖 Qwen 和 DeepSeek 各 89 条冻结合成记录。严格评分通过 165/178，语义评分经[逐例复核](docs/JUDGE_EVALUATION.md#6-条隐私分歧)后通过 170/178（95.51%）。两套助理各有一次在追问时主动提及无关偏好，这一问题仍需改进。
 
-用 `uv run --locked python -m evals.timeline_probe` 在内存数据库回放 160 轮固定合成对话，测量检查点占用、摘要次数和撤销后可见消息数。该命令不调用在线模型。
+用 `uv run --locked python -m evals.timeline_probe` 用内存检查点与临时网页资料库分别回放 160 轮固定合成对话，测量检查点占用、摘要次数和撤销后可见消息数。该命令不调用在线模型。
 
 [持续对话与后台记忆验收记录](docs/ALWAYS_ON_EVALUATION.md)
 
@@ -35,6 +35,12 @@ uv run web
 整理结果和用量在 `.local/profile/dreams.sqlite`。后台只读原始资料，不修改日程、待办或笔记。保留此目录的私密性。
 
 例如先保存一篇动态规划错题笔记和一项相关的复盘待办。整理完成后问“我接下来该复习什么？”，再问“为什么这样建议？”。网页会核对笔记与待办的当前状态。单独查询原记录仍可使用正常工具。关闭后台后已有效的归纳仍可按需使用。
+
+### 开发验收
+
+- `uv run --locked python -m pytest -q tests/test_timeline.py tests/test_dreams.py tests/test_always_on.py` 在离线环境验证跨轮状态、整理与建议，使用模拟模型和独立数据库。
+- `uv run --locked python -m evals.always_on --live` 在全新的 `.local/runs/always-on-*` 目录演练 11 轮合成对话。使用日常模型和真实 MCP，会产生用量。脚本将整理时钟前移 301 秒验证空闲触发，不修改系统时间。
+- `uv run --locked python -m evals.always_on --recheck <运行目录>` 对已有合成快照和数据库执行离线复核。检查项未通过时退出码为 1，失败记录保留。
 
 ## 命令行启动
 
