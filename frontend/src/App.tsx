@@ -1,7 +1,13 @@
-import { useState, useEffect } from "react";
-import { Settings, type Tab } from "./components/settings/Settings";
+import { Chat } from "./components/chat/Chat";
+import { useState, useEffect, lazy, Suspense } from "react";
+import { type Tab } from "./components/settings/Settings";
 import { useTheme } from "./lib/theme";
 import { type Config, load, message } from "./lib/api";
+const Settings = lazy(() =>
+  import("./components/settings/Settings").then((m) => ({
+    default: m.Settings,
+  })),
+);
 export default function App() {
   const mode = useTheme();
   const [config, update] = useState<Config>();
@@ -20,15 +26,17 @@ export default function App() {
     );
   return (
     <>
-      <button onClick={() => open("providers")}>设置</button>
+      <Chat config={config} open={open} setTheme={mode.setTheme} />
       {tab && (
-        <Settings
-          {...mode}
-          initial={tab}
-          config={config}
-          update={update}
-          close={() => open(null)}
-        />
+        <Suspense fallback={null}>
+          <Settings
+            {...mode}
+            initial={tab}
+            config={config}
+            update={update}
+            close={() => open(null)}
+          />
+        </Suspense>
       )}
     </>
   );

@@ -274,3 +274,24 @@ async def test_web_erasure_does_not_echo_old_time(tmp_path, embeddings):
         answer = await app.turn("忘掉我的复习时间", "web:main", DAY, source="rm")
         assert answer == "已处理遗忘请求。"
         assert not mem.active() and not tl.history()["turns"]
+
+
+def test_date_anchors(tmp_path, monkeypatch):
+    from datetime import date, timedelta
+
+    with closing(Timeline(tmp_path)) as t, t.db:
+        t.db.executemany(
+            "INSERT INTO web_turns(source,request,reply,status,day,updated) VALUES(?,?,'答','done',?,0)",
+            [
+                (str(n), str(n), (date(2026, 1, 1) + timedelta(days=(n - 1) // 10)).isoformat())
+                for n in range(1, 1001)
+            ],
+        )
+        monkeypatch.setattr(t, "revoked", lambda: {"501"})
+        page = t.dates()
+        assert len(page["days"]) == 50 and page["days"][-1]["seq"] == 502
+        assert t.dates(page["next_before"])["days"][0]["seq"] == 491
+        window = t.history(anchor=502)
+        assert window["turns"][50]["seq"] == 502 and len(window["turns"]) == 100
+        assert t.history(window["next_before"])["turns"][-1]["seq"] == 450
+        assert t.history(after=window["next_after"])["turns"][0]["seq"] == 552

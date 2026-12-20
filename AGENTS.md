@@ -2,6 +2,7 @@
 
 ```text
 digital-assistant/
+|-- frontend/src/components/chat/  日期导航与动态高度虚拟时间线
 |-- frontend/src/components/settings/  分区草稿、服务商表单与模型搜索
 |-- frontend/src/lib/api.ts       同源认证和类型化请求
 |-- assistant/outbound.py         生产模型请求公网校验与连接地址固定

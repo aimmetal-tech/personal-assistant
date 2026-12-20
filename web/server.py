@@ -229,21 +229,35 @@ def create_app(host, *, root=None):
             if request.method == "GET":
                 if request.url.path == "/api/settings":
                     return JSONResponse(public_settings(account))
-                before = request.query_params.get("before")
-                if before is not None and (
-                    not before.isascii()
-                    or not before.isdecimal()
-                    or len(before) > 19
-                    or not 0 < int(before) < 2**63
-                ):
-                    raise AssistantError("无效的历史游标")
-                cursor = int(before) if before else None
+
+                def history(timeline):
+                    params = request.query_params
+                    if request.url.path == "/api/history/dates":
+                        day = params.get("before")
+                        if day is not None:
+                            day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
+                        return JSONResponse(timeline.dates(day))
+                    cursors = {}
+                    for field in ("before", "after", "anchor"):
+                        value = params.get(field)
+                        if value is not None:
+                            if (
+                                cursors
+                                or not value.isascii()
+                                or not value.isdecimal()
+                                or len(value) > 19
+                                or not 0 < int(value) < 2**63
+                            ):
+                                raise AssistantError("无效的历史游标")
+                            cursors[field] = int(value)
+                    return JSONResponse(timeline.history(**cursors))
+
                 if account:
                     with closing(Timeline(account.root)) as timeline:
                         if not lock.locked():
                             timeline.recover()
-                        return JSONResponse(timeline.history(cursor))
-                return JSONResponse(request.app.state.timeline.history(cursor))
+                        return history(timeline)
+                return history(request.app.state.timeline)
             data = await request.json()
             if not isinstance(data, dict):
                 raise AssistantError("请求格式无效")
@@ -305,6 +319,7 @@ def create_app(host, *, root=None):
             Route("/api/settings", api),
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/history", api),
+            Route("/api/history/dates", api),
             Route("/api/chat", api, methods=["POST"]),
         ],
     )

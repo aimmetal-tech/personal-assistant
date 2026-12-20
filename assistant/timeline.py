@@ -81,6 +81,7 @@ class Timeline:
           seq INTEGER PRIMARY KEY, source TEXT UNIQUE NOT NULL, day TEXT NOT NULL,
           request TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, updated REAL NOT NULL,
           operations TEXT NOT NULL DEFAULT '[]');
+        CREATE INDEX IF NOT EXISTS web_dates ON web_turns(day,seq);
         CREATE TABLE IF NOT EXISTS web_state(
           id INTEGER PRIMARY KEY CHECK(id=1), summary TEXT NOT NULL,
           through_seq INTEGER NOT NULL, active TEXT NOT NULL);
@@ -138,24 +139,55 @@ class Timeline:
             if any(excluded.get(t, 0) > boundary for t in json.loads(tags))
         }
 
-    def history(self, before=None):
+    def dates(self, before=None):
+        excluded = self.affected(self.revoked() | self.removed_advice())
+        rows = self.db.execute(
+            """SELECT day,seq,source,substr(request,1,64) AS title FROM web_turns
+            WHERE day<? ORDER BY day DESC,seq ASC""",
+            (before or "9999-12-31",),
+        )
+        days = []
+        for row in rows:
+            if (days and days[-1]["day"] == row["day"]) or row["source"] in excluded:
+                continue
+            if len(days) == 50:
+                return {"days": days, "next_before": days[-1]["day"]}
+            days.append(
+                {"day": row["day"], "seq": row["seq"], "title": " ".join(row["title"].split())}
+            )
+        return {"days": days, "next_before": None}
+
+    def history(self, before=None, *, after=None, anchor=None):
         revoked = self.revoked()
         affected = self.affected(revoked | self.removed_advice())
-        rows = self.db.execute(
-            "SELECT seq,source,request,reply,day,status FROM web_turns WHERE seq<? ORDER BY seq DESC",
-            (before if before is not None else 2**63 - 1,),
-        )
-        turns = []
-        for row in rows:
-            if row["source"] in revoked:
-                continue
-            if len(turns) == 50:
-                return {"turns": turns[::-1], "next_before": turns[-1]["seq"]}
-            item = dict(row)
-            if item.pop("source") in affected:
-                item.update(reply=None, status="hidden")
-            turns.append(item)
-        return {"turns": turns[::-1], "next_before": None}
+
+        def page(cursor, forward):
+            clause = "seq>? ORDER BY seq" if forward else "seq<? ORDER BY seq DESC"
+            rows = self.db.execute(
+                "SELECT seq,source,request,reply,day,status FROM web_turns WHERE " + clause,
+                (cursor,),
+            )
+            turns = []
+            for row in rows:
+                if row["source"] in revoked:
+                    continue
+                if len(turns) == 50:
+                    return turns, turns[-1]["seq"]
+                item = dict(row)
+                if item.pop("source") in affected:
+                    item.update(reply=None, status="hidden")
+                turns.append(item)
+            return turns, None
+
+        if anchor is not None:
+            older, prev = page(anchor, False)
+            newer, nxt = page(anchor - 1, True)
+            return {"turns": older[::-1] + newer, "next_before": prev, "next_after": nxt}
+        if after is not None:
+            turns, nxt = page(after, True)
+            return {"turns": turns, "next_after": nxt}
+        turns, prev = page(before if before is not None else 2**63 - 1, False)
+        return {"turns": turns[::-1], "next_before": prev}
 
     def receipt(self, source, text):
         row = self.db.execute("SELECT * FROM web_turns WHERE source=?", (source,)).fetchone()
