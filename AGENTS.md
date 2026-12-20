@@ -9,6 +9,7 @@ personal-assistant/
 |   |-- PLAN.md, DESIGN.md        原定计划与当前实现的技术设计
 |   |-- ALWAYS_ON_PLAN.md         单一对话与后台记忆整理的两阶段开发计划
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
+|   |-- ALWAYS_ON_EVALUATION.md   持续对话与后台整理阶段验收记录
 |   |-- EVALUATION.md, RESUME.md  首轮实测报告与可追溯的简历材料
 |   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
 |   |-- DEEPSEEK_EVALUATION.md    DeepSeek 1214 验收、费用和同版双模型复验
@@ -21,9 +22,9 @@ personal-assistant/
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
-|   |-- __init__.py, server.py    本机 HTTP 入口、会话历史、对话和配置接口
-|   |-- index.html, style.css     对话页与分区模型设置
-|   `-- app.js                    会话切换、发送消息与按服务保存
+|   |-- __init__.py, server.py    本机时间线、请求去重和日常模型接口
+|   |-- index.html, style.css     单栏对话与日常模型设置
+|   `-- app.js                    历史翻页、稳定请求 ID 和按服务保存
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪

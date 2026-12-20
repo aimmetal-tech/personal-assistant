@@ -10,6 +10,8 @@
 
 用 `uv run --locked python -m evals.timeline_probe` 在内存数据库回放 160 轮固定合成对话，测量检查点占用、摘要次数和撤销后可见消息数。该命令不调用在线模型。
 
+[持续对话与后台记忆验收记录](docs/ALWAYS_ON_EVALUATION.md)
+
 ## 网页启动
 
 在项目根目录执行以下命令，浏览器会自动打开本机页面。终端也会显示访问地址，按 `Ctrl+C` 停止服务。
@@ -18,7 +20,7 @@
 uv run web
 ```
 
-在「模型设置」中按服务分别保存。**日常对话只需要大模型和嵌入模型。** 大模型使用 Anthropic Messages。嵌入可选择本机 Ollama 或远程 OpenAI 兼容服务。使用本机模式时先启动 Ollama 并安装所选模型，默认模型为 `qwen3-embedding:0.6b`。Judge 位于「评测专用」，可留空。按 Enter 发送，Shift+Enter 换行，侧栏可新建或恢复对话。
+在「模型设置」中按服务分别保存。**日常对话只需要大模型和嵌入模型。** 大模型使用 Anthropic Messages。嵌入可选择本机 Ollama 或远程 OpenAI 兼容服务。使用本机模式时先启动 Ollama 并安装所选模型，默认模型为 `qwen3-embedding:0.6b`。右上角进入模型设置。按 Enter 发送，Shift+Enter 换行。网页始终打开同一条时间线，上滑加载更早消息。终端仍可手动切换会话。
 
 配置和密钥以明文保存在当前用户的 `~/.personal_assistant/config.json`。网页只回显密钥是否已配置。地址不变时留空保留原密钥，换地址需重新填写。「恢复默认」删除该服务的本机配置。网页优先使用已保存的设置，未保存时读取对应的环境变量。终端和评测命令按服务优先使用环境变量，未设置时读取配置文件。不会把不同来源的地址与密钥拼在一起。
 
@@ -56,7 +58,7 @@ uv run --locked python -m assistant --deepseek
 
 若模型请求中断，终端会保留会话并列出本轮已确认的写入 ID。可先查日程或待办，只补缺失步骤。例如，已创建日程但关联待办失败时，可在原会话输入“只为刚才的日程补建复盘待办”。`/trace` 含本地工具参数和业务数据，请勿公开原文。
 
-当前项目目录对应一个本地用户。对话检查点、长期偏好、业务记录分别位于 `.local/profile/` 的 `checkpoints.sqlite`、`memory.sqlite`、`tools.sqlite`。显式遗忘删除匹配的偏好版本与索引。下次读取会话时会移除相关原文和遗忘指令，清空受影响的摘要。为避免间接复述，首次受影响的轮次及其后的已有助手回复和工具结果一并排除，保留其他用户输入、原始检查点和实际业务记录。
+当前项目目录对应一个本地用户。对话检查点、长期偏好、业务记录分别位于 `.local/profile/` 的 `checkpoints.sqlite`、`memory.sqlite`、`tools.sqlite`。显式遗忘删除匹配的偏好版本与索引。网页隐藏已撤销原文及受影响的回复，保留独立记录。终端下次读取会话时会移除相关原文和遗忘指令，清空受影响的摘要。为避免间接复述，首次受影响的轮次及其后的已有助手回复和工具结果一并排除，保留其他用户输入、原始检查点和实际业务记录。
 
 代码调用 `Assistant.turn(..., source=...)` 时可为一次逻辑请求提供稳定消息 ID。记忆组在同一会话重放已完成的同一条消息时复用回执。不同内容、跨会话、已遗忘或没有完整回执的请求不能按该 ID 重放。交互终端的每次输入视为新请求。
 
@@ -142,7 +144,7 @@ uv run --locked python -m evals.report --recheck ".local/runs/paired-复验编�
 
 用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 可离线核算[脱敏逐票表](docs/results/judge/dual-178/votes.csv)，无需密钥和原始运行目录。测试复算自动盲评结果，复核依据见[分歧明细](docs/JUDGE_EVALUATION.md#6-条隐私分歧)。
 
-裁判使用独立的 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY`，不读取助理的聊天或嵌入密钥。地址使用 HTTPS，可填服务根地址、以 `/v1` 结尾的地址或完整的 `/chat/completions` 端点。三个裁判默认为 `gpt-5.4-mini`、`claude-haiku-5-5`、`gemini-3.8-flash`，需支持 OpenAI 兼容的 JSON Schema 输出。在网页「评测专用」中可更换为三个不同的模型，名单写入配置文件的 `JUDGE_MODELS` 数组。更换后新批次独立计票，离线复算使用原批次清单。
+裁判使用独立的 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY`，不读取助理的聊天或嵌入密钥。地址使用 HTTPS，可填服务根地址、以 `/v1` 结尾的地址或完整的 `/chat/completions` 端点。三个裁判默认为 `gpt-5.4-mini`、`claude-haiku-5-5`、`gemini-3.8-flash`，需支持 OpenAI 兼容的 JSON Schema 输出。在 `~/.personal_assistant/config.json` 的 `JUDGE_MODELS` 数组中可指定三个不同的模型。网页不读写裁判设置。更换后新批次独立计票，离线复算使用原批次清单。
 
 自检、校准和正式评审会产生实际调用。不包含助理个人资料库。发送给裁判的是合成请求、判定所需的目标、逐步业务快照、精简的工具记录和最终回复。被评模型、策略、规则分数和其他裁判意见均不进入请求。多轮任务只保留了最终回复，不能逐轮评判回复措辞。
 

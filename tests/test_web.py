@@ -2,6 +2,7 @@ import asyncio
 import json
 import sqlite3
 from contextlib import asynccontextmanager, closing
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -25,11 +26,15 @@ async def browser(tmp_path, monkeypatch):
         for name in fields:
             monkeypatch.delenv(name, raising=False)
     host = "127.0.0.1:8090"
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=server.create_app(host)),
-        base_url="http://" + host,
-        headers={"X-Assistant": "web"},
-    ) as client:
+    app = server.create_app(host)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://" + host,
+            headers={"X-Assistant": "web"},
+        ) as client,
+    ):
         yield client
 
 
@@ -88,7 +93,6 @@ async def test_incompatible_embedding_reset_preserves_key(browser, embeddings):
     assert (await browser.post(path, json=config)).is_success
     async with embedding_client() as client:
         embeddings.identity = client.identity
-    server.PROFILE.mkdir()
     with closing(Memory(server.PROFILE / "memory.sqlite", embeddings)) as memory:
         fact = Fact(action="add", key="饮品", scope="早餐", value="茶", evidence="茶", labels=[])
         await memory.apply("source", "茶", [fact])
@@ -100,11 +104,24 @@ async def test_incompatible_embedding_reset_preserves_key(browser, embeddings):
 async def test_optional_custom_judges_and_frozen_recount(browser, tmp_path, capsys, monkeypatch):
     path = "/api/settings/JUDGE"
     panel = ["test-alpha", "test-beta", "test-gamma"]
-    payload = {"url": "https://judges.invalid", "key": "only-judge", "model": panel}
+    assert "JUDGE" not in (await browser.get("/api/settings")).json()
+    assert (await browser.post(path, json={"reset": True})).status_code == 400
+    cfg = {
+        "JUDGE_BASE_URL": "https://judges.invalid",
+        "JUDGE_API_KEY": "only-judge",
+        "JUDGE_MODELS": panel,
+    }
     for bad in (["one", "two"], ["one", "one", "one"], "bad"):
-        assert (await browser.post(path, json={**payload, "model": bad})).status_code == 400
-    response = await browser.post(path, json=payload)
-    assert response.is_success and "only-judge" not in response.text
+        with pytest.raises(ValueError):
+            Endpoint.configured({**cfg, "JUDGE_MODELS": bad})
+    settings.write_settings(cfg)
+    response = await browser.post(
+        "/api/settings/LLM",
+        json={"url": "https://chat.invalid", "key": "new-key", "model": "daily"},
+    )
+    assert (
+        response.is_success and "only-judge" not in response.text and "JUDGE" not in response.text
+    )
     endpoint = Endpoint.configured()
     assert list(endpoint.panel) == panel
     assert await asyncio.to_thread(main, ["run", "--preset", "calibration", "--dry-run"]) == 0
@@ -129,7 +146,7 @@ async def test_optional_custom_judges_and_frozen_recount(browser, tmp_path, caps
     monkeypatch.setattr(runner, "submit", mock_submit)
     await runner.evaluate(endpoint, items[:1], folder, 1)
     assert seen == set(panel)
-    assert (await browser.post(path, json={"reset": True})).is_success
+    settings.write_settings({})
     assert list(report(folder)["judges"]) == panel
     path = folder / "manifest.json"
     manifest = json.loads(path.read_text(encoding="utf8"))
@@ -157,24 +174,27 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
 
     monkeypatch.setattr("assistant.graph.chat_model", lambda **kwargs: Model())
     monkeypatch.setattr("assistant.graph.embedding_client", local)
-    data = {"thread": "sample", "text": "列出我的待办事项"}
+    data = {"request_id": str(uuid4()), "text": "列出我的待办事项"}
     response = await browser.post("/api/chat", json=data)
-    assert response.json() == {"reply": "暂无待办"}
-    assert (await browser.get("/api/history")).json() == [{"id": "sample", "title": data["text"]}]
-    assert (await browser.get("/api/history?thread=sample")).json()[0]["messages"] == [
-        {"role": "human", "text": data["text"]},
-        {"role": "ai", "text": "暂无待办"},
-    ]
+    assert response.json() == {"reply": "暂无待办", "seq": 1}
+    assert (await browser.post("/api/chat", json=data)).json() == response.json()
+    assert (await browser.post("/api/chat", json={**data, "text": "查询日程"})).status_code == 409
+    assert (await browser.post("/api/chat", json={**data, "thread": "main"})).status_code == 400
+    assert (await browser.get("/api/history?thread=sample")).status_code == 400
+    for invalid in ["0", "-1", "bad", "1" * 20]:
+        assert (await browser.get("/api/history?before=" + invalid)).status_code == 400
+    rows = (await browser.get("/api/history")).json()["turns"]
+    assert len(rows) == 1 and rows[0]["request"] == data["text"] and rows[0]["reply"] == "暂无待办"
     with closing(sqlite3.connect(server.PROFILE / "memory.sqlite")) as db:
         db.execute("UPDATE processed SET revoked=1")
         db.commit()
-    assert (await browser.get("/api/history")).json() == []
-    assert (await browser.get("/api/history?thread=sample")).json() == []
+    assert (await browser.get("/api/history")).json()["turns"] == []
+    assert (await browser.post("/api/chat", json=data)).status_code == 409
 
 
 async def test_chat_failure_does_not_leak(browser, monkeypatch):
     assert (await browser.post("/api/chat", json={})).status_code == 400
-    data = {"thread": "sample", "text": "查询日程"}
+    data = {"request_id": str(uuid4()), "text": "查询日程"}
     response = await browser.post("/api/chat", json=data)
     assert response.status_code == 400 and "LLM_API_KEY" in response.text
 
@@ -182,7 +202,7 @@ async def test_chat_failure_does_not_leak(browser, monkeypatch):
         def __init__(self):
             self.trace = {"tools": [{"ok": True, "name": "calendar_create", "id": 3}]}
 
-        async def turn(self, *args):
+        async def turn(self, *args, **kwargs):
             raise httpx.ConnectError("do-not-show")
 
     @asynccontextmanager
@@ -193,3 +213,32 @@ async def test_chat_failure_does_not_leak(browser, monkeypatch):
     response = await browser.post("/api/chat", json=data)
     assert response.status_code == 400
     assert "do-not-show" not in response.text and "calendar_create #3" in response.text
+
+
+async def test_parallel_read_and_duplicate(browser, monkeypatch):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Slow:
+        def __init__(self):
+            self.trace = {"tools": []}
+
+        async def turn(self, *args, **kwargs):
+            started.set()
+            await release.wait()
+            raise httpx.ConnectError("offline")
+
+    @asynccontextmanager
+    async def slow(*args, **kwargs):
+        yield Slow()
+
+    monkeypatch.setattr(server, "assistant", slow)
+    data = {"request_id": str(uuid4()), "text": "查询日程"}
+    first = asyncio.create_task(browser.post("/api/chat", json=data))
+    await asyncio.wait_for(started.wait(), 2)
+    try:
+        async with asyncio.timeout(2):
+            assert (await browser.get("/api/history")).is_success
+            assert (await browser.post("/api/chat", json=data)).status_code == 409
+    finally:
+        release.set()
+        assert (await first).status_code == 400
