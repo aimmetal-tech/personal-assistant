@@ -309,11 +309,11 @@ class Memory:
                 if fact.action == "forget":
                     topics = {key, scope, *fact.labels}
                     for old in self.db.execute(
-                        "SELECT labels,scope FROM facts WHERE key=? AND (scope=? OR ?='*')",
+                        "SELECT labels,scope,value FROM facts WHERE key=? AND (scope=? OR ?='*')",
                         (key, scope, scope),
                     ):
                         topics.update(json.loads(old[0]))
-                        topics.add(old["scope"])
+                        topics.update((old["scope"], old["value"]))
                     tags = topic_keys(" ".join(topics))
                     self.db.execute(
                         """INSERT INTO exclusions(key,scope,topics,source,boundary)

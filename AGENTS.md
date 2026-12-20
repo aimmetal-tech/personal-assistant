@@ -36,6 +36,7 @@ personal-assistant/
 |   |-- context.py                预算、滑动窗口和增量摘要
 |   |-- memory.py                 提取、临时指令及时长范围、用户事实、显式遗忘
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
+|   |-- evidence.py               只读来源快照、独立性和有效时间
 |   |-- mcp_server.py             本地日程、待办和笔记，事务写入 SQLite
 |   `-- tools.py                  stdio 客户端和工具发现
 |-- evals/
@@ -70,6 +71,7 @@ personal-assistant/
 |   |-- test_rank_audit.py        排名变化、同会话多片段及只读缓存复算
 |   |-- test_graph.py             图状态恢复和真实 MCP 联调
 |   |-- test_timeline.py          中断、并发请求和时间线恢复
+|   |-- test_dreams.py            整理来源、有效时间与遗忘边界
 |   |-- test_memory.py            记忆版本、排序与压缩
 |   `-- test_tools.py             跨进程读写与重放
 `-- .local/                      运行与评测数据，禁止提交
