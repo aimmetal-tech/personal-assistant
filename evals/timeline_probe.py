@@ -1,0 +1,83 @@
+"""Offline continuous-dialogue regression probe. Never opens the user's profile."""
+
+import asyncio
+import json
+from contextlib import closing
+from time import perf_counter
+
+import numpy as np
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from assistant.graph import Assistant, valid_history
+from assistant.memory import Memory
+
+
+class FixedEmbedding:
+    model = identity = "static"
+    calls = ()
+
+    async def embed(self, texts):
+        return np.array([[1, 0]] * len(texts), dtype=np.float32)
+
+
+class FixedReply:
+    def bind_tools(self, *args, **kwargs):
+        return self
+
+    async def ainvoke(self, messages):
+        answer = (
+            "本轮没有新增待办，已核对。"
+            if "只保留仍然有效的约束" in messages[0].text
+            else "离线模拟的短回复，用于检查长期对话摘要触发之后的检查点占用情况。" * 3
+        )
+        return AIMessage(
+            answer, usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+        )
+
+
+async def probe():
+    with closing(Memory(":memory:", FixedEmbedding())) as memory:
+        async with AsyncSqliteSaver.from_conn_string(":memory:") as cp:
+            await cp.setup()
+            app = Assistant(FixedReply(), memory, {}, cp)
+
+            async def scalar(sql):
+                return (await cp.conn.execute_fetchall(sql))[0][0]
+
+            page = await scalar("pragma page_size")
+            empty = page * await scalar("pragma page_count")
+            rows = []
+            for i in range(1, 161):
+                start = perf_counter()
+                await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=f"fake-{i:04d}")
+                elapsed = perf_counter() - start
+                if i not in (40, 80, 160):
+                    continue
+                state = (
+                    await app.graph.aget_state({"configurable": {"thread_id": "web:main"}})
+                ).values
+                visible = valid_history(state["messages"], state["dependencies"], {"fake-0002"})
+                total = page * await scalar("pragma page_count")
+                rows.append(
+                    {
+                        "turns": i,
+                        "messages": len(state["messages"]),
+                        "turn_ms": round(elapsed * 1000, 2),
+                        "bytes": total,
+                        "net": total - empty,
+                        "checkpoints": await scalar(
+                            "select sum(length(checkpoint)) from checkpoints"
+                        ),
+                        "writes": await scalar("select sum(length(value)) from writes"),
+                        "summaries": sum(c["stage"] == "summary" for c in app.usage.calls),
+                        "after_revoke": [
+                            sum(m.type == role for m in visible) for role in ("human", "ai")
+                        ],
+                    }
+                )
+            return rows
+
+
+if __name__ == "__main__":
+    print(json.dumps(asyncio.run(probe()), indent=2))

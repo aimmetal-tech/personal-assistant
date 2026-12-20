@@ -42,6 +42,7 @@ personal-assistant/
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
+|   |-- timeline_probe.py         持续对话离线回放、存储与遗忘基线
 |   |-- judge/                    三裁判独立盲评，仅处理冻结的合成记录
 |   |   |-- __init__.py
 |   |   |-- __main__.py           接口自检、校准、续跑和离线汇总入口
@@ -66,6 +67,7 @@ personal-assistant/
 |   |-- test_judge_evidence.py    离线核对发布票、原判分、通过率、一致性和用量
 |   |-- test_rank_audit.py        排名变化、同会话多片段及只读缓存复算
 |   |-- test_graph.py             图状态恢复和真实 MCP 联调
+|   |-- test_timeline.py          中断、并发请求和时间线恢复
 |   |-- test_memory.py            记忆版本、排序与压缩
 |   `-- test_tools.py             跨进程读写与重放
 `-- .local/                      运行与评测数据，禁止提交
