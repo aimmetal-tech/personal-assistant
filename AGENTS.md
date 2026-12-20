@@ -2,6 +2,8 @@
 
 ```text
 digital-assistant/
+|-- deploy/gateway/               宝塔 Nginx 站点及 SSH 转发单元
+|-- deploy/scripts/bootstrap.sh   华为云目录、Compose 和应用主密钥
 |-- Dockerfile, .dockerignore, .gitattributes  非 root 生产镜像和 Linux 换行
 |-- deploy/compose.yaml, scripts/smoke.sh  双容器与隔离检查
 |-- web/accounts.py               生产账号配置加密、独立资料目录、单进程轮询整理

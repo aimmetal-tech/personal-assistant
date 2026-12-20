@@ -1,0 +1,18 @@
+[Unit]
+Description=Private assistant upstream
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=deploy
+EnvironmentFile=/etc/assistant-tunnel.env
+ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/deploy/.ssh/assistant-known-hosts -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -i /home/deploy/.ssh/assistant-tunnel -L 127.0.0.1:18080:127.0.0.1:8080 -p ${PORT} ${TARGET}
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

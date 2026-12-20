@@ -1,5 +1,9 @@
 # 私人助理交接说明
 
+## 部署阶段 5 · 网关与服务器
+
+网关由宝塔 Nginx 管理，Certbot 续签，SSH 转发到华为云回环地址。本轮只准备服务器，不推送、不发布。
+
 ## 部署阶段 4 · 容器
 
 执行 docker build -t kuakua:check .，在空闲的 Linux Runner 用 bash deploy/scripts/smoke.sh kuakua:check 验证。
