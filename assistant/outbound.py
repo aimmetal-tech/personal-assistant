@@ -1,0 +1,66 @@
+"""Restrict production inference and discovery to the resolved public peer."""
+
+import asyncio
+import ipaddress
+import socket
+from contextlib import nullcontext
+
+import httpx
+
+from assistant import AssistantError
+from assistant.settings import UserSettings
+
+
+def public_ip(address):
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address) and (
+        ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip in ipaddress.ip_network("64:ff9b::/96")
+    ):
+        return False
+    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+
+
+async def resolve(url):
+    if url.scheme != "https" or not url.host or url.userinfo or url.query or url.fragment:
+        raise AssistantError("请填写不带账号和参数的公网 HTTPS 地址")
+    try:
+        records = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(
+                url.host, url.port or 443, type=socket.SOCK_STREAM
+            ),
+            5,
+        )
+    except (OSError, TimeoutError):
+        raise AssistantError("无法解析服务地址") from None
+    addresses = [record[4][0] for record in records]
+    if not addresses or not all(map(public_ip, addresses)):
+        raise AssistantError("仅允许公网 HTTPS 地址")
+    return next((a for a in addresses if ":" not in a), addresses[0])
+
+
+class PublicTransport(httpx.AsyncHTTPTransport):
+    def __init__(self):
+        super().__init__(trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
+
+    async def handle_async_request(self, request):
+        url = request.url
+        peer = await resolve(url)
+        # Connect to the inspected IP, preserving the original Host header and TLS identity.
+        direct = httpx.Request(
+            request.method,
+            url.copy_with(host=peer),
+            headers=request.headers,
+            stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": url.raw_host.decode()},
+        )
+        result = await super().handle_async_request(direct)
+        if result.is_redirect:
+            await result.aclose()
+            raise httpx.RequestError("服务地址不允许重定向", request=request)
+        return result
+
+
+def chat_http(settings):
+    if isinstance(settings, UserSettings):
+        return httpx.AsyncClient(transport=PublicTransport(), trust_env=False, timeout=70)
+    return nullcontext()

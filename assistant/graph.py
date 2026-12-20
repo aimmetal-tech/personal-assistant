@@ -25,6 +25,7 @@ from assistant.insights import select as recommendations
 from assistant.intent import classify
 from assistant.memory import Memory
 from assistant.model import Usage, chat_model
+from assistant.outbound import chat_http
 from assistant.retrieval import eligible, rank
 from assistant.tools import local_tools
 
@@ -395,9 +396,9 @@ class Assistant:
 
 @asynccontextmanager
 async def assistant(root: Path, *, deepseek=False, settings=None, timeline=None):
-    model = chat_model(deepseek=deepseek, settings=settings)
     root.mkdir(parents=True, exist_ok=True)
-    async with embedding_client(settings=settings) as client:
+    async with chat_http(settings) as http, embedding_client(settings=settings) as client:
+        model = chat_model(deepseek=deepseek, settings=settings, http=http)
         # Check the saved embedding space before launching the MCP process.
         with closing(Memory(root / "memory.sqlite", client)) as memory:
             async with (

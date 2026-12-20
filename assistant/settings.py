@@ -43,7 +43,9 @@ def read_settings():
     except (ValueError, OSError):
         raise AssistantError("无法读取 ~/.personal_assistant/config.json") from None
     if not isinstance(data, dict) or any(
-        not isinstance(v, str) for k, v in data.items() if k != "JUDGE_MODELS"
+        not isinstance(v, str)
+        for k, v in data.items()
+        if k not in ("JUDGE_MODELS", "PROVIDERS", "BINDINGS")
     ):
         raise AssistantError("config.json 配置格式无效")
     return data

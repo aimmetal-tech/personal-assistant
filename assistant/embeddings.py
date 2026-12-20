@@ -10,7 +10,8 @@ import httpx
 import numpy as np
 
 from assistant import AssistantError
-from assistant.settings import service
+from assistant.outbound import PublicTransport
+from assistant.settings import UserSettings, service
 
 OLLAMA_MODEL = "qwen3-embedding:0.6b"
 
@@ -132,5 +133,9 @@ async def embedding_client(*, transport=None, settings=None):
     endpoint = str(url).rstrip("/")
     if not endpoint.endswith("/embeddings"):
         endpoint += "/embeddings"
-    async with httpx.AsyncClient(timeout=120, transport=transport) as http:
+    if isinstance(settings, UserSettings):
+        transport = PublicTransport()
+    async with httpx.AsyncClient(
+        timeout=120, transport=transport, trust_env=not isinstance(settings, UserSettings)
+    ) as http:
         yield Embeddings(http, model, endpoint, key)

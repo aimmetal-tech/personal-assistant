@@ -6,7 +6,8 @@ import time
 import httpx
 
 from assistant import AssistantError
-from assistant.settings import service
+from assistant.outbound import PublicTransport
+from assistant.settings import UserSettings, service
 
 INTENTS = {"A": "chat", "B": "task", "C": "explain"}
 TAGS = {
@@ -55,7 +56,12 @@ async def classify(query, has_advice, trace, calls, settings=None):
     messages.append({"role": "user", "content": query})
     start = time.perf_counter()
     try:
-        async with httpx.AsyncClient(base_url=url, timeout=5, trust_env=False) as client:
+        async with httpx.AsyncClient(
+            base_url=url,
+            timeout=5,
+            trust_env=False,
+            transport=PublicTransport() if isinstance(settings, UserSettings) else None,
+        ) as client:
             response = await client.post(
                 "chat/completions",
                 headers={"Authorization": "Bearer " + key},
@@ -65,7 +71,7 @@ async def classify(query, has_advice, trace, calls, settings=None):
     except httpx.HTTPStatusError as error:
         trace["intent_error"] = f"http_{error.response.status_code}"
         return None
-    except httpx.RequestError as error:
+    except (httpx.RequestError, AssistantError) as error:
         trace["intent_error"] = type(error).__name__
         return None
     try:

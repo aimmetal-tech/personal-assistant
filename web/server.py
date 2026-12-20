@@ -28,6 +28,7 @@ from assistant.intent import endpoint as intent_endpoint
 from assistant.model import chat_model
 from assistant.settings import GROUPS, read_settings, service, write_settings
 from assistant.timeline import Conflict, Timeline, exclusive
+from web import providers
 from web.accounts import ENDPOINTS, ROOT, Account
 from web.auth import portal
 
@@ -69,6 +70,15 @@ def public_settings(account=None):
 
 async def change_settings(group, data, account=None):
     saved = account.load() if account else read_settings()
+    provider = data.get("provider")
+    if provider is not None:
+        items, bindings = providers.catalog(saved)
+        if not isinstance(provider, str) or provider not in items:
+            raise AssistantError("请选择已保存的服务商")
+        bindings[group] = provider
+        data = {**providers.bound_values(items[provider], group), "model": data.get("model")}
+    elif "BINDINGS" in saved:
+        saved["BINDINGS"].pop(group, None)
     previous = service(group, saved=saved)
     names = GROUPS[group]
     for name in names:
@@ -81,7 +91,7 @@ async def change_settings(group, data, account=None):
         if not isinstance(value, str) or not value.strip():
             raise AssistantError("请填写模型名称")
         value = value.strip()
-        if account and (url not in ENDPOINTS[group] or data.get("local")):
+        if account and provider is None and (url not in ENDPOINTS[group] or data.get("local")):
             raise AssistantError("请选择支持的服务")
         if group == "EMBEDDING" and data.get("local") is True:
             saved["OLLAMA_MODEL"] = value
@@ -180,6 +190,33 @@ def create_app(host, *, root=None):
         try:
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
+            if request.url.path.startswith("/api/providers"):
+                async with lock:
+                    saved = account.load() if account else read_settings()
+                    if request.method == "GET":
+                        return JSONResponse(providers.listing(saved))
+                    data = {} if request.method == "DELETE" else await request.json()
+                    if not isinstance(data, dict):
+                        raise AssistantError("请求格式无效")
+                    if request.url.path == "/api/providers/detect":
+                        items, _ = providers.catalog(saved)
+                        id = data.get("id")
+                        if id is not None and (not isinstance(id, str) or id not in items):
+                            raise AssistantError("请选择已保存的服务商")
+                        item = await providers.validate(data, items.get(id), bool(account))
+                        return JSONResponse(await providers.detect(item, bool(account)))
+                    await providers.update(
+                        saved,
+                        request.method,
+                        request.path_params.get("identifier"),
+                        data,
+                        bool(account),
+                    )
+                    if account:
+                        account.save(saved)
+                    else:
+                        write_settings(saved)
+                    return JSONResponse(providers.listing(saved))
             if request.method == "GET":
                 if request.url.path == "/api/settings":
                     return JSONResponse(public_settings(account))
@@ -253,6 +290,9 @@ def create_app(host, *, root=None):
         lifespan=lifespan,
         routes=[
             *(Route(path, index) for path in ("/", "/style.css", "/app.js")),
+            Route("/api/providers", api, methods=["GET", "POST"]),
+            Route("/api/providers/detect", api, methods=["POST"]),
+            Route("/api/providers/{identifier}", api, methods=["PUT", "DELETE"]),
             Route("/api/settings", api),
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/history", api),

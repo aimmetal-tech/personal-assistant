@@ -10,7 +10,7 @@ from assistant import AssistantError
 from assistant.settings import service
 
 
-def chat_model(*, deepseek=False, settings=None):
+def chat_model(*, deepseek=False, settings=None, http=None):
     # Never combine credentials from one provider with another provider's URL.
     names = ("DEEPSEEK_API_KEY",) if deepseek else ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
     config = os.environ if deepseek else service("LLM", saved=settings)
@@ -39,6 +39,7 @@ def chat_model(*, deepseek=False, settings=None):
     if base == "https://api.deepseek.com":
         base += "/anthropic"
     return ChatAnthropic(
+        http_async_client=http,
         api_key=key,
         base_url=base,
         model=model,

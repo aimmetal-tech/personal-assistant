@@ -17,6 +17,7 @@ from assistant.context import dump
 from assistant.embeddings import embedding_client
 from assistant.evidence import BEIJING, available, connected, snapshot
 from assistant.model import Usage, chat_model
+from assistant.outbound import chat_http
 from assistant.settings import UserSettings, read_settings
 from assistant.timeline import exclusive, reader, version
 
@@ -213,13 +214,13 @@ class Worker:
             return "disabled"
         if not self.dirty and self.config_version == version(settings):
             return "idle"
-        async with embedding_client(settings=settings) as embeddings:
+        async with chat_http(settings) as http, embedding_client(settings=settings) as embeddings:
             batch = self.reconcile(snapshot(self.root, now), now, embeddings.identity)
             if not batch:
                 self.config_version = version(settings)
                 self.dirty = False
                 return "idle"
-            usage = Usage(chat_model(settings=settings))
+            usage = Usage(chat_model(settings=settings, http=http))
             with self.db:
                 self.db.execute("INSERT INTO runs VALUES(?,'running','{}')", (now,))
             status = "failed"

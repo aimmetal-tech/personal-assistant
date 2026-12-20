@@ -1,5 +1,9 @@
 # 私人助理交接说明
 
+## 夸夸阶段 2 · 服务商
+
+/api/providers 管理账号独立服务商和模型列表，/api/settings 按用途绑定。旧网页写入接口保留，正式账号可通过新服务商库配置公网 HTTPS。
+
 ## 夸夸阶段 1 · 前端基础
 
 在 frontend 执行 pnpm install --frozen-lockfile、pnpm lint、pnpm run format:check、pnpm test、pnpm build。独立构建，尚未替换旧入口。

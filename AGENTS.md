@@ -2,6 +2,9 @@
 
 ```text
 digital-assistant/
+|-- assistant/outbound.py         生产模型请求公网校验与连接地址固定
+|-- web/providers.py              服务商库、旧配置映射和模型检测
+|-- tests/test_providers.py       模型绑定、密钥隔离和出站约束
 |-- frontend/                     React 19 + Vite + TypeScript，pnpm 管理
 |   |-- src/components/ui/        shadcn/ui 组件
 |   `-- src/lib/                  主题与共享逻辑
