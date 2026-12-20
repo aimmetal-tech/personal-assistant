@@ -1,0 +1,56 @@
+x-service: &service
+  image: ${APP_IMAGE:?set APP_IMAGE}
+  restart: unless-stopped
+  user: "10001:10001"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes:
+    - ./data:/data
+  stop_grace_period: 120s
+  logging:
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  web:
+    <<: *service
+    mem_limit: 4g
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:?}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:?}
+      RESEND_API_KEY: ${RESEND_API_KEY:?}
+      RESEND_FROM: ${RESEND_FROM:?}
+      OPENBLAS_NUM_THREADS: "1"
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, urllib.request as u
+          host=os.environ["PUBLIC_ORIGIN"].split("//")[1]
+          u.urlopen(u.Request("http://127.0.0.1:8080/readyz", headers={"Host":host}),timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  worker:
+    <<: *service
+    mem_limit: 1536m
+    command: [python, -m, web.accounts]
+    environment:
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?}
+      OPENBLAS_NUM_THREADS: "1"
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","python","-c","import time,os,sys;sys.exit(time.time()-os.stat('/tmp/worker.heartbeat').st_mtime>600)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6

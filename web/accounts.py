@@ -53,6 +53,7 @@ async def sweep(root, db):
     for (uid,) in db.execute(
         "SELECT id FROM users WHERE enabled AND settings IS NOT NULL"
     ).fetchall():
+        Path("/tmp/worker.heartbeat").write_text(str(time.time()))
         account = Account(root, db, uid)
         try:
             if not account.root.is_dir() or not account.load().ready:

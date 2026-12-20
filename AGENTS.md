@@ -2,6 +2,8 @@
 
 ```text
 digital-assistant/
+|-- Dockerfile, .dockerignore, .gitattributes  非 root 生产镜像和 Linux 换行
+|-- deploy/compose.yaml, scripts/smoke.sh  双容器与隔离检查
 |-- web/accounts.py               生产账号配置加密、独立资料目录、单进程轮询整理
 |-- web/auth.py, login.html, login.js  生产登录、会话及认证边界
 |-- tests/test_auth.py            离线验证码和会话验证

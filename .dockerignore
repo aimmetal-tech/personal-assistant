@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!uv.lock
+!assistant/
+!assistant/*.py
+!web/
+!web/*.py
+!web/*.html
+!web/*.js
+!web/*.css

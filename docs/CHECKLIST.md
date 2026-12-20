@@ -1,5 +1,9 @@
 # Always-on 私人助理开发与验收清单
 
+## 部署阶段 4 · 容器
+
+执行 docker build -t kuakua:check .，在空闲的 Linux Runner 用 bash deploy/scripts/smoke.sh kuakua:check 验证。
+
 ## 部署阶段 3 · 多用户
 
 生产使用 web-production 和 python -m web.accounts，必须挂载 /data，单进程运行。模型配置按账户加密，用户可关闭后台整理。本机入口保留。
