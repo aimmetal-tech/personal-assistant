@@ -1,6 +1,6 @@
 # 私人助理
 
-[项目计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
+[持续对话与记忆升级计划](docs/ALWAYS_ON_PLAN.md) · [首版计划](docs/PLAN.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md)
 
 [三模型盲评与隐私复核](docs/JUDGE_EVALUATION.md) · [DeepSeek 1214 验收与双模型复验](docs/DEEPSEEK_EVALUATION.md) · [Qwen 验收与混合排序分析](docs/QWEN_EVALUATION.md) · [DeepSeek 历史报告](docs/EVALUATION.md) · [简历项目描述](docs/RESUME.md)
 

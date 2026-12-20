@@ -7,6 +7,7 @@ personal-assistant/
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存
 |-- docs/
 |   |-- PLAN.md, DESIGN.md        原定计划与当前实现的技术设计
+|   |-- ALWAYS_ON_PLAN.md         单一对话与后台记忆整理的两阶段开发计划
 |   |-- CHECKLIST.md, HANDOFF.md  开发清单与接手状态
 |   |-- EVALUATION.md, RESUME.md  首轮实测报告与可追溯的简历材料
 |   |-- QWEN_EVALUATION.md        Qwen 验收、排名归因与两轮模型比较
