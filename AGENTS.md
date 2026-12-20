@@ -29,7 +29,7 @@ personal-assistant/
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
 |   |-- settings.py               用户目录配置、服务优先级和三裁判名单校验
 |   |-- graph.py                  LangGraph 节点、状态和工具循环
-|   |-- timeline.py               网页时间线、最新工作状态、请求与工具回执恢复
+|   |-- timeline.py               网页时间线、来源依赖、业务版本与中断恢复
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
 |   |-- context.py                预算、滑动窗口和增量摘要

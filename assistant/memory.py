@@ -17,6 +17,19 @@ from assistant.embeddings import Embeddings
 from assistant.retrieval import candidates, entities, rank, terms
 
 
+def tag_id(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def topic_keys(text):
+    # Tags can themselves name a forgotten value.
+    return {
+        tag_id(t)
+        for t in terms(text).split()
+        if t not in {"通用", "时间", "默认", "偏好", "习惯", "时长", "常用", "喜欢"}
+    }
+
+
 class Fact(BaseModel):
     action: Literal["add", "forget"]
     key: str = Field(min_length=1)
@@ -197,6 +210,9 @@ class Memory:
         CREATE VIRTUAL TABLE IF NOT EXISTS lexical USING fts5(tokens);
         CREATE TABLE IF NOT EXISTS processed(
           source TEXT PRIMARY KEY, digest TEXT NOT NULL, revoked INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS exclusions(
+          id INTEGER PRIMARY KEY, key TEXT NOT NULL, scope TEXT NOT NULL,
+          topics TEXT NOT NULL, source TEXT NOT NULL, boundary INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS repetitions(
           source TEXT NOT NULL, fact_id INTEGER NOT NULL, PRIMARY KEY(source,fact_id));
         """)
@@ -291,6 +307,19 @@ class Memory:
             for fact, temporary in proposals:
                 key, scope = fact.key, fact.scope
                 if fact.action == "forget":
+                    topics = {key, scope, *fact.labels}
+                    for old in self.db.execute(
+                        "SELECT labels,scope FROM facts WHERE key=? AND (scope=? OR ?='*')",
+                        (key, scope, scope),
+                    ):
+                        topics.update(json.loads(old[0]))
+                        topics.add(old["scope"])
+                    tags = topic_keys(" ".join(topics))
+                    self.db.execute(
+                        """INSERT INTO exclusions(key,scope,topics,source,boundary)
+                           SELECT ?,?,?,?,coalesce(max(id),0) FROM facts""",
+                        (tag_id(key), tag_id(scope), dump(sorted(tags)), source),
+                    )
                     self.db.execute(
                         """UPDATE processed SET revoked=1 WHERE source IN
                            (SELECT source FROM facts WHERE key=? AND (scope=? OR ?='*'))""",

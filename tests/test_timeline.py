@@ -7,10 +7,10 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.graph import Assistant, valid_history
 from assistant.mcp_server import connect
-from assistant.memory import Memory
+from assistant.memory import Fact, Memory, topic_keys
 from assistant.timeline import Conflict, Timeline, exclusive
 from assistant.tools import local_tools
-from evals.timeline_probe import FixedReply
+from evals.timeline_probe import FixedReply, web_probe
 
 DAY = "2026-12-20"
 
@@ -122,3 +122,118 @@ async def test_web_turn_replay_and_interrupted_write(tmp_path, embeddings):
             with closing(Timeline(tmp_path)) as tl:
                 tl.recover()
                 assert tl.history()["turns"][-1]["status"] == "interrupted"
+
+
+async def test_bounded_storage_and_summary(tmp_path):
+    _, mid, end = await web_probe(tmp_path)
+    assert end["net"] <= 2.5 * mid["net"]
+    assert 0 < end["summaries"] - mid["summaries"] <= 16
+    assert end["after_revoke"] == [159, 159]
+
+
+def test_revocation_sources_and_stale_business(tmp_path):
+    with closing(Timeline(tmp_path)) as tl, closing(connect(tmp_path / "tools.sqlite")) as db:
+        with db:
+            db.execute("insert into todos(title) values('复盘')")
+            db.execute(
+                "insert into events(title,day,start,minutes) values('算法复习',?,'09:00',60),('英语练习',?,'12:00',60)",
+                (DAY, DAY),
+            )
+        state = tl.begin("s", "待办", DAY)
+        tl.observe_tool(
+            "todo_list", {}, {"todos": [dict(db.execute("SELECT * FROM todos").fetchone())]}
+        )
+        tl.finish(
+            {
+                **state,
+                "source": "s",
+                "messages": [AIMessage("待办未完成")],
+                "summary": "未完成",
+                "dependencies": {},
+            }
+        )
+        with db:
+            db.execute("UPDATE todos SET done=1")
+        data = tl.restore("把算法复习改成90分钟", DAY)
+        assert not data["messages"] and not data["summary"]
+        assert data["active"]["calendar"]["id"] == 1
+        tl.restore("把它改成90分钟", DAY)
+        assert tl.question
+        with db:
+            db.execute(
+                "INSERT INTO events(title,day,start,minutes) VALUES('算法复习','2026-12-21','08:00',60)"
+            )
+        data = tl.restore("把2026-12-21的算法复习改成90分钟", DAY)
+        assert data["active"]["calendar"]["id"] == 3
+        tl.restore("把算法复习改到2026-12-21", DAY)
+        assert tl.question
+        assert tl.history()["turns"][0]["reply"] == "待办未完成"
+
+
+async def test_web_forget_and_repetition_across_restart(tmp_path, embeddings):
+    with (
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Timeline(tmp_path)) as tl,
+    ):
+        pref = Fact(
+            action="add",
+            key="练琴时间",
+            scope="通用",
+            value="早上七点",
+            evidence="七点",
+            labels=["练琴"],
+        )
+        await mem.apply("pref", "七点", [pref])
+        await mem.apply("echo", "七点", [pref])
+        for source, text, refs in [
+            ("answer", "几点", ["pref"]),
+            ("repeat", "再说一遍", []),
+            ("other", "明天英语课", []),
+        ]:
+            state = tl.begin(source, text, DAY)
+            tl.finish(
+                {
+                    **state,
+                    "source": source,
+                    "messages": [AIMessage("七点" if source != "other" else "有课")],
+                    "dependencies": {source: refs},
+                }
+            )
+        await mem.apply(
+            "forget",
+            "忘掉",
+            [pref.model_copy(update={"action": "forget", "evidence": "忘掉", "value": ""})],
+        )
+        assert mem.revoked_sources() == {"pref", "echo", "forget"}
+        rule = mem.db.execute("SELECT * FROM exclusions").fetchone()
+        assert "七点" not in str(tuple(rule)) and "练琴" not in rule["topics"]
+        assert next(iter(topic_keys("练琴"))) in rule["topics"]
+    with closing(Timeline(tmp_path)) as tl:
+        assert [r["reply"] for r in tl.history()["turns"]] == [None, None, "有课"]
+        with pytest.raises(Conflict):
+            tl.receipt("repeat", "再说一遍")
+        assert "七点" not in str(tl.restore("上次怎么说", DAY))
+
+
+async def test_corrected_echo_not_restored(tmp_path, embeddings):
+    with (
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Timeline(tmp_path)) as tl,
+    ):
+        pref = Fact(
+            action="add", key="饮品", scope="早餐", value="咖啡", evidence="咖啡", labels=["咖啡"]
+        )
+        await mem.apply("pref", "咖啡", [pref])
+        state = tl.begin("echo", "咖啡", DAY)
+        await mem.apply("echo", "咖啡", [pref])
+        tl.finish({**state, "source": "echo", "messages": [AIMessage("咖啡")], "dependencies": {}})
+        await mem.apply(
+            "cli", "茶", [pref.model_copy(update={"value": "茶", "evidence": "茶", "labels": []})]
+        )
+        assert "咖啡" not in str(tl.restore("再说一遍", DAY))
+        await mem.apply(
+            "forget",
+            "忘掉",
+            [pref.model_copy(update={"action": "forget", "value": "", "evidence": "忘掉"})],
+        )
+        assert "咖啡" not in str(tuple(mem.db.execute("SELECT * FROM exclusions").fetchone()))

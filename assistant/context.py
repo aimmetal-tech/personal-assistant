@@ -60,6 +60,7 @@ async def compose(
     budget=8192,
     compress=True,
     full=False,
+    rolling=False,
 ):
     groups = turns(history)
     request = groups[-1]
@@ -74,7 +75,7 @@ async def compose(
     visible = [{k: v for k, v in m.items() if k not in ("id", "source")} for m in memories]
     memory_costs = [estimate(dump(m)) + 10 for m in visible]
     all_cost = sum(costs[through:]) + sum(memory_costs)
-    if compress and groups[:-1] and (summary or all_cost > remaining):
+    if (compress or rolling) and groups[:-1] and (summary or all_cost > remaining):
         reserve = min(remaining, max(200, estimate(summary) + 12))
     selected = []
     selected_ids = []
@@ -87,6 +88,9 @@ async def compose(
     # Reserve space for a summary only when old turns would otherwise spill.
     if not summary and sum(costs[through:]) <= remaining:
         reserve = 0
+    if rolling and compress and sum(costs[through:]) > remaining - reserve:
+        # Leave headroom for several new turns, not just the next message.
+        reserve += int(remaining * 0.30)
     while start > through and costs[start - 1] <= remaining - reserve:
         remaining -= costs[start - 1]
         start -= 1

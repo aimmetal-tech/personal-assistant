@@ -1,6 +1,8 @@
 """Durable web turns. Graph node snapshots never become the user's transcript."""
 
+import hashlib
 import json
+import re
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -10,6 +12,37 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from assistant import AssistantError
 from assistant.context import dump
+from assistant.retrieval import terms
+
+
+def version(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def business(db, key):
+    table, identifier = key.split(":", 1)
+    if table not in ("events", "todos", "notes"):
+        raise ValueError("未知业务类型")
+    if identifier == "*":
+        return [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+    if table == "events" and "-" in identifier:
+        return [
+            dict(r)
+            for r in db.execute("SELECT * FROM events WHERE day=? ORDER BY start", (identifier,))
+        ]
+    row = db.execute(f"SELECT * FROM {table} WHERE id=?", (identifier,)).fetchone()
+    return dict(row) if row else None
+
+
+def references(text):
+    return bool(
+        re.search(
+            "刚才|上次|之前|再说|继续|为什么|为啥|依据|怎么知道|来源|那[条个天]|[这那个它]个?|刚刚|还有呢|上面|前面",
+            text,
+        )
+    )
 
 
 class Conflict(AssistantError):
@@ -53,6 +86,10 @@ class Timeline:
         CREATE TABLE IF NOT EXISTS web_sources(
           source TEXT NOT NULL, dependency TEXT NOT NULL, PRIMARY KEY(source,dependency));
         CREATE INDEX IF NOT EXISTS web_dependents ON web_sources(dependency);
+        CREATE TABLE IF NOT EXISTS web_objects(
+          source TEXT NOT NULL, object TEXT NOT NULL, version TEXT NOT NULL,
+          PRIMARY KEY(source,object));
+        CREATE TABLE IF NOT EXISTS web_stale(source TEXT PRIMARY KEY);
         """)
 
     def close(self):
@@ -107,32 +144,148 @@ class Timeline:
         return row["reply"]
 
     def begin(self, source, text, day):
-        revoked = self.revoked()
-        affected = self.affected(revoked)
-        state = self.db.execute("SELECT * FROM web_state").fetchone()
-        self.through = state["through_seq"]
-        self.window = []
-        messages = []
-        for row in self.db.execute(
-            "SELECT * FROM web_turns WHERE seq>? AND status='done' ORDER BY seq", (self.through,)
-        ):
-            if row["source"] in affected:
-                continue
-            self.window.append(row["seq"])
-            messages.extend(
-                [HumanMessage(row["request"], id=row["source"]), AIMessage(row["reply"])]
-            )
+        self.objects = {}
         with self.db:
             self.db.execute(
                 "INSERT INTO web_turns(source,day,request,status,updated) VALUES(?,?,?,'running',?)",
                 (source, day, text, time.time()),
             )
-        return {
-            "messages": messages,
-            "active": json.loads(state["active"]),
-            "summary": state["summary"],
-            "through": 0,
-        }
+        return self.restore(text, day)
+
+    def observe_tool(self, name, args, value):
+        if name == "calendar_list":
+            self.objects["events:" + args["day"]] = version(value["events"])
+        elif name == "todo_list":
+            self.objects["todos:*"] = version(value["todos"])
+        elif name == "note_search":
+            # Only the note titles and excerpts were visible.
+            for note in value["notes"]:
+                self.objects[f"notes:{note['id']}"] = ""
+        else:
+            table = {"calendar": "events", "todo": "todos", "note": "notes"}[name.split("_")[0]]
+            self.objects[f"{table}:{value['id']}"] = version(value) if name != "note_save" else ""
+
+    def refresh(self, day):
+        revoked = self.revoked()
+        outdated = set()
+        private = set()
+        path = self.root / "memory.sqlite"
+        if path.exists():
+            with closing(reader(path)) as db:
+                private.update(
+                    s
+                    for (s,) in db.execute(
+                        "SELECT source FROM facts UNION SELECT source FROM repetitions"
+                    )
+                )
+                outdated.update(
+                    s
+                    for (s,) in db.execute(
+                        """WITH old AS (SELECT id,source FROM facts WHERE id NOT IN
+                        (SELECT max(id) FROM facts GROUP BY key,scope))
+                        SELECT source FROM old UNION SELECT source FROM repetitions WHERE fact_id IN (SELECT id FROM old)"""
+                    )
+                )
+        path = self.root / "tools.sqlite"
+        if path.exists():
+            with closing(reader(path)) as db:
+                db.row_factory = sqlite3.Row
+                values = {}
+                for source, key, fingerprint in self.db.execute(
+                    "SELECT source,object,version FROM web_objects WHERE source NOT IN (SELECT source FROM web_stale)"
+                ):
+                    if key not in values:
+                        values[key] = business(db, key)
+                    current = values[key]
+                    expired = key.startswith("events:") and (
+                        key.split(":")[1] < day
+                        if isinstance(current, list)
+                        else current and current["day"] < day
+                    )
+                    if (
+                        expired
+                        or current is None
+                        or (fingerprint and version(current) != fingerprint)
+                    ):
+                        outdated.add(source)
+        invalid = self.affected(revoked | outdated)
+        already = {r[0] for r in self.db.execute("SELECT source FROM web_stale")}
+        if invalid - already:
+            with self.db:
+                self.db.executemany(
+                    "INSERT INTO web_stale VALUES(?)", [(s,) for s in invalid - already]
+                )
+                self.db.execute("UPDATE web_state SET summary=''")
+        return self.affected(private), already | invalid
+
+    def restore(self, text, day):
+        private, invalid = self.refresh(day)
+        self.links = set()
+        self.question = ""
+        self.calendar_id = None
+        state = self.db.execute("SELECT * FROM web_state").fetchone()
+        self.through = state["through_seq"]
+        self.window = []
+        messages = []
+        rows = self.db.execute(
+            "SELECT * FROM web_turns WHERE seq>? AND status='done' ORDER BY seq", (self.through,)
+        ).fetchall()
+        follow = references(text)
+        for row in rows:
+            source = row["source"]
+            if source in invalid:
+                continue
+            # An unrelated task must not inherit a previous personalized reply.
+            if source in private and not (follow and row is rows[-1]):
+                continue
+            if follow and row is rows[-1]:
+                self.links.add(source)
+            self.window.append(row["seq"])
+            prefix = f"（发于{row['day']}）" if row["day"] != day else ""
+            messages.extend(
+                [HumanMessage(prefix + row["request"], id=source), AIMessage(row["reply"])]
+            )
+        active = self.live_objects(text, day, json.loads(state["active"]))
+        return {"messages": messages, "active": active, "summary": state["summary"], "through": 0}
+
+    def live_objects(self, text, day, stored):
+        path = self.root / "tools.sqlite"
+        if not path.exists():
+            return {}
+        active = {}
+        with closing(reader(path)) as db:
+            db.row_factory = sqlite3.Row
+            for kind, table in (("calendar", "events"), ("todo", "todos"), ("note", "notes")):
+                if kind not in stored:
+                    continue
+                obj = business(db, f"{table}:{stored[kind]['id']}")
+                if obj and (kind != "calendar" or obj["day"] >= day):
+                    active[kind] = {k: v for k, v in obj.items() if k != "body"}
+            if re.search("改|调整|延长|缩短|挪", text) and re.search(
+                "日程|安排|事件|时长|分钟|小时|点|时间|改到|改期|挪到|调整到", text
+            ):
+                candidates = [
+                    dict(r) for r in db.execute("SELECT * FROM events WHERE day>=?", (day,))
+                ]
+                original = re.split(r"改[成到为]|调整[到为]|挪[到至]", text, 1)[0]
+                date = re.search(r"\d{4}-\d{2}-\d{2}", original)
+                identity = re.search(r"(?:ID|编号|#)\s*(\d+)", original, re.IGNORECASE)
+                if identity:
+                    candidates = [c for c in candidates if c["id"] == int(identity[1])]
+                elif date:
+                    candidates = [c for c in candidates if c["day"] == date[0]]
+                active.pop("calendar", None)
+                words = set(terms(original).split())
+                scores = [len(words.intersection(terms(c["title"]).split())) for c in candidates]
+                if scores:
+                    best = max(scores)
+                    matches = [c for c, s in zip(candidates, scores, strict=True) if s == best]
+                    if len(matches) == 1 and (best or identity or date or references(text)):
+                        active["calendar"] = matches[0]
+                        self.calendar_id = matches[0]["id"]
+                    elif not identity:
+                        self.question = "要修改哪条日程？请告诉我标题和日期。"
+        return active
 
     def record_operation(self, source, name, op):
         with self.db:
@@ -156,7 +309,15 @@ class Timeline:
             )
             self.db.executemany(
                 "INSERT OR IGNORE INTO web_sources VALUES(?,?)",
-                [(source, s) for s in result["dependencies"].get(source, [])],
+                [
+                    (source, s)
+                    for s in self.links.union(result["dependencies"].get(source, []))
+                    if s != source
+                ],
+            )
+            self.db.executemany(
+                "INSERT INTO web_objects VALUES(?,?,?)",
+                [(source, key, v) for key, v in self.objects.items()],
             )
 
     def recover(self):

@@ -131,15 +131,23 @@ class Assistant:
                 self.usage, state["source"], text, self.vector, recent, trace=self.trace
             )
             self.trace["extracted"] = len(self.usage.calls) != before
+        if self.timeline and updates:
+            state.update(self.timeline.restore(text, state["day"]))
+            original = history = state["messages"]
         history = valid_history(history, dependencies, self.memory.revoked_sources())
         stale = len(history) != len(original)
         active = state.get("active", {})
         if stale:
             active = {name: {"id": record["id"]} for name, record in active.items()}
         messages = [*history, HumanMessage(text, id=state["source"])]
+        if self.timeline and not self.clarify:
+            self.clarify = self.timeline.question
         if self.clarify:
             # A clarification bypasses compose, but it can quote the extractor's context.
-            dependencies = {**dependencies, state["source"]: self.trace["extraction_sources"]}
+            dependencies = {
+                **dependencies,
+                state["source"]: self.trace.get("extraction_sources", []),
+            }
             messages.append(AIMessage(self.clarify))
         self.trace["memory_ops"] = updates
         return {
@@ -178,7 +186,8 @@ class Assistant:
             state["summary"],
             state["through"],
             budget=self.budget,
-            compress=self.compress and not full,
+            compress=self.compress and not full and (not self.timeline or not state["batches"]),
+            rolling=self.timeline is not None,
             full=full,
         )
         self.prompt = ctx.messages
@@ -212,6 +221,13 @@ class Assistant:
         for call in reply.tool_calls:
             args = {k: v for k, v in call["args"].items() if k != "operation_id" and v is not None}
             name = call["name"]
+            if (
+                self.timeline
+                and name == "calendar_update"
+                and self.timeline.calendar_id
+                and args.get("event_id") != self.timeline.calendar_id
+            ):
+                raise AssistantError("日程 ID 与指定的对象不一致，未修改。")
             if name in self.tools and "operation_id" in self.tools[name].args_schema["properties"]:
                 key = json.dumps([state["source"], name, args], sort_keys=True)
                 args["operation_id"] = hashlib.sha256(key.encode()).hexdigest()
@@ -230,6 +246,8 @@ class Assistant:
             }
             if ok:
                 value = json.loads(tool.text)
+                if self.timeline:
+                    self.timeline.observe_tool(name, args, value)
                 if "operation_id" in args:
                     table = name.split("_")[0]
                     active[table] = {k: v for k, v in value.items() if k != "body"}

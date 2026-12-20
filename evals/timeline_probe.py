@@ -3,6 +3,8 @@
 import asyncio
 import json
 from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import numpy as np
@@ -11,6 +13,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.graph import Assistant, valid_history
 from assistant.memory import Memory
+from assistant.timeline import Timeline
 
 
 class FixedEmbedding:
@@ -79,5 +82,62 @@ async def probe():
             return rows
 
 
+async def web_probe(root):
+    rows = []
+    with (
+        closing(Memory(root / "memory.sqlite", FixedEmbedding())) as memory,
+        closing(Timeline(root)) as tl,
+    ):
+        app = Assistant(FixedReply(), memory, {}, None, timeline=tl)
+
+        def size():
+            return tl.db.execute(
+                "SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()"
+            ).fetchone()[0]
+
+        empty = size()
+        for i in range(1, 161):
+            start = perf_counter()
+            await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=f"fake-{i:04d}")
+            elapsed = perf_counter() - start
+            if i in (40, 80, 160):
+                rows.append(
+                    {
+                        "turns": i,
+                        "turn_ms": round(elapsed * 1000, 2),
+                        "bytes": size(),
+                        "net": size() - empty,
+                        "history_bytes": tl.db.execute(
+                            "SELECT sum(length(cast(request as blob))+length(cast(reply as blob))) FROM web_turns"
+                        ).fetchone()[0],
+                        "state_bytes": tl.db.execute(
+                            "SELECT length(cast(summary as blob))+length(active) FROM web_state"
+                        ).fetchone()[0],
+                        "summaries": sum(c["stage"] == "summary" for c in app.usage.calls),
+                    }
+                )
+        with memory.db:
+            memory.db.execute("UPDATE processed SET revoked=1 WHERE source='fake-0002'")
+        before = None
+        visible = []
+        while True:
+            page = tl.history(before)
+            visible += page["turns"]
+            before = page["next_before"]
+            if before is None:
+                break
+        rows[-1]["after_revoke"] = [
+            len({v["seq"] for v in visible}),
+            sum(v["reply"] is not None for v in visible),
+        ]
+        return rows
+
+
 if __name__ == "__main__":
-    print(json.dumps(asyncio.run(probe()), indent=2))
+    with TemporaryDirectory() as folder:
+        print(
+            json.dumps(
+                {"legacy": asyncio.run(probe()), "web": asyncio.run(web_probe(Path(folder)))},
+                indent=2,
+            )
+        )
