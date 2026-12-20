@@ -170,3 +170,32 @@ def test_published_durable_history_and_timings():
         assert len(samples) == 640
         assert statistics.median(samples) == pytest.approx(p50, abs=0.00051)
         assert samples[math.ceil(0.95 * len(samples)) - 1] == pytest.approx(p95, abs=0.00051)
+
+
+def test_published_entity_recheck():
+    baseline = json.loads((RESULTS / "online.json").read_text(encoding="utf8"))
+    data = json.loads((RESULTS / "online-entity.json").read_text(encoding="utf8"))
+    for key in ("model", "embedding", "cases_sha256", "lock_sha256", "dirty"):
+        assert data["manifest"][key] == baseline["manifest"][key]
+    rows = data["turns"]
+    assert len(rows) == 32
+    assert {(r["pair"], r["arm"]) for r in rows} == {
+        (r["pair"], r["arm"]) for r in baseline["turns"]
+    }
+    assert data["summary"] == bench.summarize(rows)
+    for row in rows:
+        assert row["correct"] and not any(
+            row[k] for k in ("stale", "decoy", "other_source", "changed")
+        )
+        expected = row["arm"] == "on" and row["pair"].endswith("-open")
+        assert row["linked"] == expected and row["injected"] == int(expected)
+    assert len(data["workers"]) == 8
+    assert all(worker["status"] == "done" and worker["linked"] for worker in data["workers"])
+    groups = {
+        "off": [r for r in rows if r["arm"] == "off"],
+        "on": [r for r in rows if r["arm"] == "on"] + data["workers"],
+    }
+    assert [
+        [sum(r.get(k, 0) for r in group) for k in ("calls", "input", "output", "tools")]
+        for group in groups.values()
+    ] == [[56, 71677, 2270, 46], [59, 60839, 4002, 38]]

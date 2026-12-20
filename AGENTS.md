@@ -15,7 +15,7 @@ digital-assistant/
 |   |-- DEEPSEEK_EVALUATION.md    DeepSeek 1214 验收、费用和同版双模型复验
 |   |-- JUDGE_EVALUATION.md       盲评、独立校准、隐私分歧复核、一致性与重试用量
 |   |-- results/                  脱敏逐项指标与清单
-|   |   |-- always-on/            online.json 配对记录、scaling.json 同盘回放、latency.csv 逐轮计时
+|   |   |-- always-on/            online.json 首轮、online-entity.json 消歧复验、scaling.json 同盘回放、latency.csv 逐轮计时
 |   |   |-- qwen/                 Qwen 六份脱敏 CSV 与一份 JSON 汇总清单
 |   |   |-- deepseek-1214/        DeepSeek 四份脱敏 CSV 与一份 JSON 汇总清单
 |   |   |-- judge/                calibration 与 dual-178 分别保存脱敏逐项表、逐票表和汇总
