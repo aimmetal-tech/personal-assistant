@@ -242,6 +242,13 @@ class Assistant:
                     if "operation_id" not in self.tools[s["name"]].args_schema["properties"]
                 ]
             reply = await self.usage.ask("decision", self.prompt, specs)
+        if (
+            self.timeline
+            and not reply.tool_calls
+            and any(op["action"] == "forget" for op in self.trace["memory_ops"])
+        ):
+            # The final model text may repeat details from an existing calendar entry.
+            reply = AIMessage("已处理遗忘请求。")
         return {"messages": [*state["messages"], reply]}
 
     async def execute(self, state, config):

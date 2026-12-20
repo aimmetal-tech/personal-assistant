@@ -237,3 +237,40 @@ async def test_corrected_echo_not_restored(tmp_path, embeddings):
             [pref.model_copy(update={"action": "forget", "value": "", "evidence": "忘掉"})],
         )
         assert "咖啡" not in str(tuple(mem.db.execute("SELECT * FROM exclusions").fetchone()))
+
+
+async def test_web_erasure_does_not_echo_old_time(tmp_path, embeddings):
+    with (
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Timeline(tmp_path)) as tl,
+    ):
+        fact = Fact(
+            action="add",
+            key="复习时间",
+            scope="通用",
+            value="九点",
+            evidence="九点",
+            labels=["算法"],
+        )
+        await mem.apply("old", "九点", [fact])
+        erase = fact.model_copy(update={"action": "forget", "evidence": "忘掉", "value": ""})
+
+        class Model(CalendarModel):
+            async def ainvoke(self, messages):
+                result = await super().ainvoke(messages)
+                return (
+                    result
+                    if result.tool_calls
+                    else result.model_copy(update={"content": "之前是九点"})
+                )
+
+        app = Assistant(
+            Model([("record_facts", {"facts": [erase.model_dump()], "clarify": ""}), "done"]),
+            mem,
+            {},
+            None,
+            timeline=tl,
+        )
+        answer = await app.turn("忘掉我的复习时间", "web:main", DAY, source="rm")
+        assert answer == "已处理遗忘请求。"
+        assert not mem.active() and not tl.history()["turns"]

@@ -381,3 +381,27 @@ def test_history_drops_indirect_answers_only_until_it_has_been_cleaned():
     assert clean == [*before, history[2], later]
     after = clean + [HumanMessage("新的请求", id="d"), AIMessage("已完成")]
     assert valid_history(after, {"b": ["revoked"]}, {"revoked"}) == after
+
+
+@pytest.mark.parametrize("when", ["2026-12-22", "12月22日", "2026年12月22号"])
+async def test_single_dated_change_never_promoted(when, embeddings):
+    text = f"把{when}的算法复习改成90分钟，其他安排不变。"
+    candidate = change(f"用户把{when}的算法复习安排为90分钟，其他安排不变。").model_copy(
+        update={"key": "算法复习时长", "scope": when, "evidence": "90分钟"}
+    )
+    store = Memory(":memory:", embeddings)
+    try:
+        assert not await store.apply("example", text, [candidate])
+        assert not await store.apply(
+            "full", text, [candidate.model_copy(update={"evidence": text})]
+        )
+        assert not store.active()
+        standing = candidate.model_copy(update={"scope": "通用", "value": "算法复习90分钟"})
+        assert await store.apply("explicit", f"从{when}开始每次算法复习90分钟。", [standing])
+    finally:
+        store.close()
+
+
+def test_yearly_schedule_is_standing():
+    pref = change("复习算法90分钟").model_copy(update={"evidence": "90分钟"})
+    assert not memory.temporary_instruction("请记住，我每年12月22日都复习算法90分钟。", pref)
