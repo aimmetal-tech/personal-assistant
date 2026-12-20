@@ -2,6 +2,8 @@
 
 ```text
 digital-assistant/
+|-- frontend/src/components/settings/  分区草稿、服务商表单与模型搜索
+|-- frontend/src/lib/api.ts       同源认证和类型化请求
 |-- assistant/outbound.py         生产模型请求公网校验与连接地址固定
 |-- web/providers.py              服务商库、旧配置映射和模型检测
 |-- tests/test_providers.py       模型绑定、密钥隔离和出站约束

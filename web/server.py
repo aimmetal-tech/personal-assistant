@@ -75,6 +75,15 @@ async def change_settings(group, data, account=None):
         items, bindings = providers.catalog(saved)
         if not isinstance(provider, str) or provider not in items:
             raise AssistantError("请选择已保存的服务商")
+        if "models" in data:
+            models = data["models"]
+            if (
+                not isinstance(models, list)
+                or len(models) > 5000
+                or not all(isinstance(m, str) and m.strip() for m in models)
+            ):
+                raise AssistantError("模型列表无效")
+            items[provider]["models"] = list(dict.fromkeys(models))
         bindings[group] = provider
         data = {**providers.bound_values(items[provider], group), "model": data.get("model")}
     elif "BINDINGS" in saved:

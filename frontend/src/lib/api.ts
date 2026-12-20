@@ -1,0 +1,76 @@
+export type User = { uid: string; email: string; enabled: boolean };
+export type Group = "LLM" | "EMBEDDING" | "INTENT";
+export type Provider = {
+  id?: string;
+  name: string;
+  url: string;
+  chatPath: string;
+  apiPath: string;
+  modelsPath: string;
+  models: string[];
+  key?: string;
+};
+export type Catalog = {
+  providers: Provider[];
+  bindings: Partial<Record<Group, string>>;
+};
+export type Service = {
+  url: string;
+  keySet: boolean;
+  model: string;
+  saved: boolean;
+  local?: boolean;
+};
+export type Config = {
+  user: User | null;
+  catalog: Catalog;
+  settings: Record<Group, Service>;
+};
+let uid = "";
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly pending = false,
+  ) {
+    super(message);
+  }
+}
+export async function api<T>(
+  path: string,
+  data?: unknown,
+  method = data === undefined ? "GET" : "POST",
+): Promise<T> {
+  const response = await fetch("/api/" + path, {
+    method,
+    headers: {
+      "X-Assistant": "web",
+      ...(uid ? { "X-Account": uid } : {}),
+      ...(data ? { "Content-Type": "application/json" } : {}),
+    },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  if (response.status === 401) {
+    location.reload();
+    throw new ApiError("请重新登录");
+  }
+  if (!response.headers.get("content-type")?.includes("application/json"))
+    throw new ApiError("服务暂时不可用");
+  const json = await response.json();
+  if (!response.ok) throw new ApiError(json.error || "请求失败", json.pending);
+  return json;
+}
+export function message(e: unknown) {
+  return e instanceof ApiError ? e.message : "无法连接服务，请稍后重试";
+}
+export async function load(): Promise<Config> {
+  const me = await fetch("/api/auth/me");
+  if (me.status === 401) location.replace("/login");
+  if (!me.ok && me.status !== 404) throw new ApiError("无法读取登录状态");
+  const user: User | null = me.ok ? await me.json() : null;
+  uid = user?.uid ?? "";
+  const [catalog, settings] = await Promise.all([
+    api<Catalog>("providers"),
+    api<Config["settings"]>("settings"),
+  ]);
+  return { user, catalog, settings };
+}

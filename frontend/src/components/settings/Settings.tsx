@@ -1,0 +1,640 @@
+import { useEffect, useState } from "react";
+import { motion } from "motion/react";
+import {
+  Box,
+  Brain,
+  Check,
+  CircleUser,
+  Cloud,
+  Cpu,
+  Eye,
+  EyeOff,
+  Layers,
+  LoaderCircle,
+  LogOut,
+  Monitor,
+  Moon,
+  Network,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Sun,
+  Trash2,
+} from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import { themes, type Theme } from "@/lib/theme";
+import {
+  api,
+  message,
+  type Config,
+  type Catalog,
+  type Group,
+  type Provider,
+} from "@/lib/api";
+import {
+  binding,
+  changed,
+  labels,
+  presets,
+  selectProvider,
+  type Binding,
+} from "./data";
+import { ModelPicker } from "./ModelPicker";
+
+const sections = {
+  providers: "服务商管理",
+  ...labels,
+  worker: "记忆管理",
+  theme: "外观",
+  account: "账号",
+};
+export type Tab = keyof typeof sections;
+const icons = {
+  providers: Cloud,
+  LLM: Cpu,
+  EMBEDDING: Layers,
+  INTENT: Network,
+  worker: Brain,
+  theme: Settings2,
+  account: CircleUser,
+};
+const tabs = Object.keys(sections) as Tab[];
+type Props = {
+  config: Config;
+  update: (c: Config) => void;
+  close: () => void;
+  initial: Tab;
+  theme: Theme;
+  setTheme: (t: Theme) => void;
+};
+
+export function Settings({
+  config: c,
+  update,
+  close,
+  initial,
+  theme,
+  setTheme,
+}: Props) {
+  const [tab, go] = useState(initial);
+  const [draft, edit] = useState<Provider | null>(null);
+  const [base, setBase] = useState<Provider | null>(null);
+  const [showKey, show] = useState(false);
+  const [drafts, revise] = useState<Partial<Record<Group, Binding>>>({});
+  const [worker, enable] = useState(!!c.user?.enabled);
+  const [working, wait] = useState(false),
+    [error, fail] = useState(""),
+    [status, note] = useState("");
+  const { providers } = c.catalog;
+  const group = tab in labels ? (tab as Group) : null;
+  const model = group ? (drafts[group] ?? binding(c, group)) : null;
+  const current = providers.find((p) => p.id === model?.provider);
+  function dirty(t: Tab) {
+    if (t === "providers") return !!draft && !!base && changed(draft, base);
+    if (t === "worker") return !!c.user && worker !== c.user.enabled;
+    if (t in labels) {
+      const g = t as Group,
+        v = drafts[g],
+        b = binding(c, g);
+      return (
+        !!v && (v.model !== b.model || v.provider !== b.provider || !!v.models)
+      );
+    }
+    return false;
+  }
+  const unsaved = tabs.some(dirty);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+  function leave() {
+    return (
+      !working && (!unsaved || confirm("有未保存的更改，确定放弃全部更改吗？"))
+    );
+  }
+  function select(t: Tab) {
+    go(t);
+    fail("");
+    note("");
+    show(false);
+  }
+  function open(p: Provider | null) {
+    edit(p);
+    setBase(p);
+    show(false);
+    note("");
+    fail("");
+  }
+  function reset() {
+    if (tab === "providers") open(base?.id ? base : null);
+    if (group) revise({ ...drafts, [group]: undefined });
+    if (tab === "worker") enable(!!c.user?.enabled);
+    note("");
+    fail("");
+  }
+  async function run(task: () => Promise<void>) {
+    wait(true);
+    fail("");
+    note("");
+    try {
+      await task();
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      wait(false);
+    }
+  }
+  async function refresh(catalog: Catalog) {
+    const settings = await api<Config["settings"]>("settings");
+    update({ ...c, catalog, settings });
+  }
+  function save(clear = false) {
+    return run(async () => {
+      if (tab === "providers" && draft) {
+        const path = "providers" + (draft.id ? "/" + draft.id : "");
+        const catalog = await api<Catalog>(
+          path,
+          clear ? undefined : draft,
+          clear ? "DELETE" : draft.id ? "PUT" : "POST",
+        );
+        update({ ...c, catalog });
+        open(null);
+        try {
+          await refresh(catalog);
+        } catch {
+          fail("服务商已更新，请刷新页面同步配置");
+        }
+      } else if (group && model) {
+        const data = clear
+          ? { reset: true }
+          : model.provider === "ollama"
+            ? { local: true, model: model.model }
+            : model;
+        const settings = await api<Config["settings"]>(
+          "settings/" + group,
+          data,
+        );
+        const bindings = { ...c.catalog.bindings };
+        if (clear || model.provider === "ollama") delete bindings[group];
+        else bindings[group] = model.provider;
+        const rows = providers.map((p) =>
+          model.models && !clear && p.id === model.provider
+            ? { ...p, models: model.models }
+            : p,
+        );
+        update({ ...c, settings, catalog: { providers: rows, bindings } });
+        revise({ ...drafts, [group]: undefined });
+      } else if (tab === "worker" && c.user) {
+        await api("settings/worker", { enabled: worker });
+        update({ ...c, user: { ...c.user, enabled: worker } });
+      }
+      note(clear ? "已清除" : "已保存");
+    });
+  }
+  function detect(p: Provider) {
+    return run(async () => {
+      const { models } = await api<{ models: string[] }>("providers/detect", p);
+      if (tab === "providers") edit({ ...p, models });
+      else if (group && model)
+        revise({ ...drafts, [group]: { ...model, models } });
+      note("发现 " + models.length + " 个模型");
+    });
+  }
+  function remove() {
+    if (
+      confirm(
+        tab === "providers"
+          ? "将删除此服务商、密钥及模型列表。确定删除吗？"
+          : c.user
+            ? "将清除当前模型绑定，保留服务商。继续吗？"
+            : "将清除绑定并恢复本机默认设置。继续吗？",
+      )
+    )
+      void save(true);
+  }
+  function field(
+    k: "name" | "url" | "chatPath" | "apiPath" | "modelsPath",
+    title: string,
+    placeholder = "",
+  ) {
+    return (
+      draft && (
+        <label className="field">
+          {title}
+          <Input
+            value={draft[k]}
+            placeholder={placeholder}
+            onChange={(e) => {
+              edit({
+                ...draft,
+                [k]: e.target.value,
+                ...(k === "name" ? {} : { models: [], key: "" }),
+              });
+              note("");
+            }}
+          />
+        </label>
+      )
+    );
+  }
+  function detectButton(p: Provider) {
+    return (
+      <Button variant="outline" onClick={() => detect(p)}>
+        <RefreshCw />
+        检测模型列表
+      </Button>
+    );
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(v) => {
+        if (!v && leave()) close();
+      }}
+    >
+      <DialogContent
+        aria-describedby={undefined}
+        className="flex flex-col sm:flex-row gap-0 p-0 w-full max-w-full sm:max-w-[810px] sm:w-[94vw] h-dvh sm:h-[min(620px,90dvh)] rounded-none sm:rounded-3xl overflow-hidden"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
+        <aside className="bg-muted shrink-0 sm:w-48 p-3 sm:p-4 border-b sm:border-r sm:border-b-0">
+          <DialogTitle className="text-lg p-2 mb-2 sm:mb-6">设置</DialogTitle>
+          <nav className="flex sm:flex-col gap-1 overflow-x-auto">
+            {tabs
+              .filter((t) => c.user || !["account", "worker"].includes(t))
+              .map((t) => {
+                const Icon = icons[t];
+                return (
+                  <button
+                    key={t}
+                    disabled={working}
+                    aria-current={tab === t ? "page" : undefined}
+                    onClick={(e) => {
+                      select(t);
+                      e.currentTarget.scrollIntoView({
+                        inline: "nearest",
+                        block: "nearest",
+                      });
+                    }}
+                    className={cn(
+                      "relative flex items-center gap-2.5 px-3 py-2.5 rounded-xl shrink-0 text-muted-foreground hover:bg-accent",
+                      tab === t && "text-foreground font-medium",
+                    )}
+                  >
+                    {tab === t && (
+                      <motion.span
+                        layoutId="settings-active"
+                        className="absolute inset-0 bg-background rounded-xl shadow-sm"
+                      />
+                    )}
+                    <Icon className="relative size-4" />
+                    <span className="relative">{sections[t]}</span>
+                    {dirty(t) && (
+                      <span
+                        className="relative size-1.5 rounded-full bg-amber-500"
+                        aria-label="有未保存的更改"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+          </nav>
+        </aside>
+        <section className="flex flex-col flex-1 min-h-0 min-w-0">
+          <div className="flex items-center gap-3 px-6 sm:px-8 py-5 sm:pt-7">
+            <h2 className="font-semibold text-lg">{sections[tab]}</h2>
+            {group && (
+              <span className="text-xs text-muted-foreground">
+                {c.settings[group].keySet || c.settings[group].local
+                  ? "已配置"
+                  : "未配置"}
+              </span>
+            )}
+          </div>
+          <motion.div
+            key={tab}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="overflow-auto flex-1 px-6 sm:px-8 pb-4"
+          >
+            <fieldset disabled={working} className="grid gap-5 min-w-0">
+              {tab === "providers" &&
+                (!draft ? (
+                  <>
+                    {providers.map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() => open(p)}
+                        className="border rounded-xl flex gap-3 items-center p-4 text-left hover:bg-muted min-w-0"
+                      >
+                        <Box className="size-5 shrink-0" />
+                        <div className="flex-1 truncate">
+                          <b>{p.name}</b>
+                          <div className="truncate text-xs mt-1 text-muted-foreground">
+                            {p.url}
+                          </div>
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {p.models.length || "已配置"}
+                          {p.models.length ? " 个模型" : ""}
+                        </span>
+                      </button>
+                    ))}
+                    <div className="grid gap-3">
+                      <h3 className="text-muted-foreground text-xs">
+                        添加服务商
+                      </h3>
+                      <div className="flex flex-wrap gap-2">
+                        {presets.map((p) => (
+                          <Button
+                            variant="outline"
+                            key={p.name}
+                            onClick={() => open(p)}
+                          >
+                            <Plus />
+                            {p.name || "自定义"}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex justify-between">
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          if (!dirty(tab) || confirm("放弃本次编辑？"))
+                            open(null);
+                        }}
+                      >
+                        ‹ 服务商列表
+                      </Button>
+                      {draft.id && (
+                        <Button
+                          variant="ghost"
+                          className="text-destructive"
+                          onClick={remove}
+                        >
+                          <Trash2 />
+                          删除
+                        </Button>
+                      )}
+                    </div>
+                    {field("name", "服务商名称")}
+                    {field("url", "API 地址", "https://api.example.com")}
+                    <div className="field">
+                      <label htmlFor="api-key">API Key</label>
+                      <div className="relative">
+                        <Input
+                          id="api-key"
+                          className="pr-10"
+                          autoComplete="new-password"
+                          placeholder={
+                            draft.id &&
+                            base &&
+                            ["url", "modelsPath", "apiPath", "chatPath"].every(
+                              (k) =>
+                                draft[k as keyof Provider] ===
+                                base[k as keyof Provider],
+                            )
+                              ? "已配置，留空保留"
+                              : "输入密钥"
+                          }
+                          value={draft.key ?? ""}
+                          type={showKey ? "text" : "password"}
+                          onChange={(e) => {
+                            edit({ ...draft, key: e.target.value, models: [] });
+                            note("");
+                          }}
+                        />
+                        <button
+                          aria-label={showKey ? "隐藏密钥" : "显示密钥"}
+                          onClick={() => show(!showKey)}
+                          className="absolute right-3 top-2.5"
+                        >
+                          {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+                    <details>
+                      <summary className="text-sm text-muted-foreground cursor-pointer">
+                        接口路径
+                      </summary>
+                      <div className="grid gap-3 mt-3">
+                        {field(
+                          "chatPath",
+                          "Anthropic 基础路径",
+                          "留空使用根地址",
+                        )}
+                        {field("apiPath", "OpenAI 兼容基础路径")}
+                        {field("modelsPath", "模型列表路径")}
+                      </div>
+                    </details>
+                    <div className="flex items-center gap-3">
+                      {detectButton(draft)}
+                      <span className="text-muted-foreground text-xs">
+                        {draft.models.length > 0
+                          ? draft.models.length + " 个模型"
+                          : ""}
+                      </span>
+                    </div>
+                  </>
+                ))}
+              {group && model && (
+                <>
+                  <label className="field">
+                    服务商
+                    <select
+                      className="border h-10 px-3 rounded-lg bg-background"
+                      value={model.provider}
+                      onChange={(e) => {
+                        revise({
+                          ...drafts,
+                          [group]: selectProvider(c, group, e.target.value),
+                        });
+                        note("");
+                        fail("");
+                      }}
+                    >
+                      <option value="" disabled>
+                        {c.settings[group].keySet
+                          ? "当前使用本机配置"
+                          : "选择服务商"}
+                      </option>
+                      {!c.user && group === "EMBEDDING" && (
+                        <option value="ollama">本机 Ollama</option>
+                      )}
+                      {providers.map((p) => (
+                        <option value={p.id} key={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!current && model.provider !== "ollama" && (
+                    <Button
+                      variant="outline"
+                      onClick={() => select("providers")}
+                    >
+                      <Plus />
+                      管理服务商
+                    </Button>
+                  )}
+                  {model.provider === "ollama" ? (
+                    <label className="field">
+                      模型 ID
+                      <Input
+                        value={model.model}
+                        onChange={(e) =>
+                          revise({
+                            ...drafts,
+                            [group]: { ...model, model: e.target.value },
+                          })
+                        }
+                      />
+                    </label>
+                  ) : (
+                    <div className="field">
+                      模型
+                      {current ? (
+                        <ModelPicker
+                          value={model.model}
+                          models={model.models ?? current.models}
+                          onChange={(v) => {
+                            revise({
+                              ...drafts,
+                              [group]: { ...model, model: v },
+                            });
+                            note("");
+                          }}
+                        />
+                      ) : (
+                        <span className="text-muted-foreground">
+                          {model.model || "未选择"}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {current && detectButton(current)}
+                    {c.settings[group].saved && (
+                      <Button variant="ghost" onClick={remove}>
+                        {c.user ? "解除绑定" : "恢复默认"}
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+              {tab === "worker" && (
+                <div className="flex items-center justify-between">
+                  <label htmlFor="worker">
+                    后台整理记忆
+                    <div className="text-xs text-muted-foreground mt-2">
+                      开启后会额外调用你的模型并产生费用。
+                    </div>
+                  </label>
+                  <Switch
+                    id="worker"
+                    checked={worker}
+                    onCheckedChange={(v) => {
+                      enable(v);
+                      note("");
+                    }}
+                  />
+                </div>
+              )}
+              {tab === "theme" && (
+                <div className="flex flex-wrap gap-2">
+                  {[Sun, Moon, Monitor].map((Icon, i) => {
+                    const t = (Object.keys(themes) as Theme[])[i];
+                    return (
+                      <Button
+                        key={t}
+                        aria-pressed={theme === t}
+                        variant={theme === t ? "default" : "outline"}
+                        onClick={() => setTheme(t)}
+                      >
+                        <Icon />
+                        {themes[t]}
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
+              {tab === "account" && (
+                <>
+                  <div className="break-all">{c.user?.email}</div>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (leave())
+                        void run(async () => {
+                          await api("auth/logout", {});
+                          location.replace("/login");
+                        });
+                    }}
+                  >
+                    <LogOut />
+                    退出登录
+                  </Button>
+                </>
+              )}
+            </fieldset>
+          </motion.div>
+          <footer className="flex flex-wrap items-center gap-2 border-t px-6 py-4 min-h-16">
+            {error && (
+              <span className="text-destructive w-full text-sm" role="alert">
+                {error}
+              </span>
+            )}
+            {working ? (
+              <LoaderCircle className="animate-spin size-4" />
+            ) : (
+              status && (
+                <motion.span
+                  role="status"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  className="flex items-center gap-1 text-xs text-muted-foreground"
+                >
+                  <Check size={14} />
+                  {status}
+                </motion.span>
+              )
+            )}
+            {unsaved && (
+              <span className="text-amber-700 dark:text-amber-400 text-xs">
+                有未保存的更改
+              </span>
+            )}
+            {dirty(tab) && (
+              <>
+                <Button
+                  disabled={working}
+                  className="ml-auto"
+                  variant="outline"
+                  onClick={reset}
+                >
+                  放弃更改
+                </Button>
+                <Button disabled={working} onClick={() => save()}>
+                  保存
+                </Button>
+              </>
+            )}
+          </footer>
+        </section>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -69,3 +69,15 @@
     transition-duration: 0.01ms !important;
   }
 }
+.field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+.field input {
+  height: 40px;
+}
+.field > * {
+  min-width: 0;
+}
