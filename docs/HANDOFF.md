@@ -1,5 +1,9 @@
 # 私人助理交接说明
 
+## 夸夸阶段 6 · 镜像与 CI
+
+Node 24.22.1 + pnpm 12.6.0 在镜像内按锁构建，Python 运行时只带 web/dist 静态产物。CI 将前端产物交给接口与浏览器检查。
+
 ## 夸夸阶段 5 · 登录和静态入口
 
 先构建 frontend，再用 uv run --locked python -m tests.preview 访问 http://127.0.0.1:8766/login。使用测试邮箱和页面显示的验证码，退出预览后丢弃临时数据。

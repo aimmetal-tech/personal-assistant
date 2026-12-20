@@ -2,6 +2,7 @@
 
 ```text
 digital-assistant/
+|-- frontend/e2e/, playwright.config.ts  独立预览端口的 Chromium 端到端检查
 |-- frontend/src/components/auth/  邮箱验证、Turnstile 和六位验证码
 |-- tests/preview.py              回环预览，模拟发信与服务端人机验证，不打包
 |-- frontend/src/components/chat/  日期导航与动态高度虚拟时间线

@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Build Linux image
+      - name: Build Linux image with locked Vite frontend
         run: docker build --platform linux/amd64 --provenance=false -t kuakua:check .
       - run: bash deploy/scripts/smoke.sh kuakua:check
       - run: docker save kuakua:check | gzip -1 > "${RUNNER_TEMP}/image.tar.gz"
