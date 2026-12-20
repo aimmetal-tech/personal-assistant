@@ -1,5 +1,9 @@
 # 私人助理交接说明
 
+## 部署阶段 1 · CI
+
+PR 与 main 在 Ubuntu 24.04 上执行锁定安装、Ruff、格式和 pytest。远端运行结果待推送后核验。
+
 优先查看[新量化与验收](ALWAYS_ON_EVALUATION.md)、[开发清单](CHECKLIST.md)和[技术设计](DESIGN.md)。[两阶段计划](ALWAYS_ON_PLAN.md)已交付，[首版计划](PLAN.md)保留历史目标。
 
 ## 意图识别模型对比

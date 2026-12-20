@@ -2,6 +2,7 @@
 
 ```text
 digital-assistant/
+|-- .github/workflows/ci.yml      PR、main 和发布复用的离线检查
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存
