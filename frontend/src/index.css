@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@custom-variant dark (&:where(.dark,.dark *));
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-muted-foreground: var(--dim);
+  --color-popover: var(--bg);
+  --color-popover-foreground: var(--fg);
+  --color-card: var(--bg);
+  --color-primary: var(--brand);
+  --color-primary-foreground: white;
+  --color-destructive: #d24c59;
+  --color-secondary: var(--soft);
+  --color-secondary-foreground: var(--fg);
+  --color-muted: var(--soft);
+  --color-accent: var(--hover);
+  --color-accent-foreground: var(--fg);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--brand);
+  --font-sans:
+    "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui,
+    sans-serif;
+}
+:root {
+  --bg: #fff;
+  --fg: #1d2339;
+  --dim: #667085;
+  --brand: #505de0;
+  --soft: #f6f7fb;
+  --line: #e2e5ee;
+  --hover: #ebedfa;
+  color-scheme: light;
+}
+.dark {
+  --bg: #171922;
+  --fg: #edf0ff;
+  --dim: #a6aec4;
+  --brand: #535ecd;
+  --soft: #1e212d;
+  --line: #34394a;
+  --hover: #2b3044;
+  color-scheme: dark;
+}
+@layer base {
+  * {
+    @apply border-border;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+  body {
+    @apply bg-background text-foreground text-sm antialiased;
+  }
+  button:not(:disabled),
+  [role="option"] {
+    cursor: pointer;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

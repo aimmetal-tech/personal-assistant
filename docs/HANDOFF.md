@@ -1,5 +1,9 @@
 # 私人助理交接说明
 
+## 夸夸阶段 1 · 前端基础
+
+在 frontend 执行 pnpm install --frozen-lockfile、pnpm lint、pnpm run format:check、pnpm test、pnpm build。独立构建，尚未替换旧入口。
+
 ## 部署阶段 7 · 交付边界
 
 Windows 全量 237 项通过。Linux 容器离线演练覆盖停服、启动、网关检查失败恢复，保留 5 版并复核 9 份 SQLite 副本。华为云每日 03:20 备份定时器已启用。

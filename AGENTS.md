@@ -2,6 +2,10 @@
 
 ```text
 digital-assistant/
+|-- frontend/                     React 19 + Vite + TypeScript，pnpm 管理
+|   |-- src/components/ui/        shadcn/ui 组件
+|   `-- src/lib/                  主题与共享逻辑
+|-- web/dist/                     pnpm build 产物，不入库
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
 |-- deploy/scripts/rehearse.sh    断网容器内模拟切换、恢复并检查真实 SQLite 副本
 |-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚
