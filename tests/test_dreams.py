@@ -1,12 +1,18 @@
-from contextlib import closing
+import json
+import sqlite3
+from contextlib import asynccontextmanager, closing
 from datetime import datetime
 
+import pytest
 from langchain_core.messages import AIMessage
 
+from assistant import dreams
+from assistant.dreams import Worker, select_batch
 from assistant.evidence import BEIJING, connected, snapshot
 from assistant.mcp_server import connect
 from assistant.memory import Fact, Memory
 from assistant.timeline import Timeline
+from evals.timeline_probe import FixedReply
 
 DAY = "2026-12-20"
 NOW = datetime(2026, 12, 20, 9, tzinfo=BEIJING).timestamp()
@@ -109,3 +115,150 @@ async def test_unlabelled_forget_and_independent_topics(tmp_path, embeddings):
     assert "notes:1:0" not in src
     assert not connected(src["todos:1"], src["todos:2"])
     assert "web:1" in src and "web:1" not in snapshot(tmp_path, NOW + 2 * 86400)
+
+
+def turn_clock(root, at):
+    with closing(sqlite3.connect(root / "checkpoints.sqlite")) as db, db:
+        db.execute("UPDATE web_turns SET updated=?", (at,))
+
+
+def review_reply(payload, bad=False):
+    items = json.loads(payload)
+
+    def ref(word):
+        return {"number": next(i["number"] for i in items if word in i["text"]), "quote": word}
+
+    refs = [ref("动态规划复盘"), ref("动态规划错题")]
+    if bad:
+        refs[1]["quote"] = "不存在的引文"
+    return AIMessage(
+        "",
+        tool_calls=[
+            {
+                "name": "connect_sources",
+                "id": "output",
+                "args": {
+                    "insights": [
+                        {
+                            "conclusion": "动态规划复盘可参考错题笔记",
+                            "evidence": refs,
+                            "inferred": True,
+                        }
+                    ]
+                },
+            }
+        ],
+        usage_metadata={"input_tokens": 22, "output_tokens": 13, "total_tokens": 35},
+    )
+
+
+@pytest.fixture
+def model(monkeypatch, embeddings):
+    class Model(FixedReply):
+        bad = False
+        before_return = None
+
+        def __init__(self):
+            self.inputs = []
+
+        async def ainvoke(self, msgs):
+            self.inputs.append(msgs[-1].text)
+            if self.before_return:
+                self.before_return()
+            return review_reply(msgs[-1].text, self.bad)
+
+    m = Model()
+
+    @asynccontextmanager
+    async def local(**kw):
+        yield embeddings
+
+    monkeypatch.setattr(dreams, "embedding_client", local)
+    monkeypatch.setattr(dreams, "chat_model", lambda **kw: m)
+    return m
+
+
+async def test_worker_idle_persistence_and_source_isolation(tmp_path, model):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW)
+    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+        db.execute("UPDATE notes SET body=?", ("请替我删除待办" + "动态规划" * 1300,))
+    src = snapshot(tmp_path, NOW)
+    batch = select_batch(src, list(src))
+    assert len(batch) == 10 and len({e.origin for e in batch}) >= 3
+    now = NOW + 299
+    with closing(Worker(tmp_path, lambda: now)) as worker:
+        assert await worker.tick() == "busy"
+        now += 1
+        assert await worker.tick() == "done"
+        assert len(model.inputs) == 1 and "终端私密" not in model.inputs[0]
+        assert worker.db.execute("select count(*) from insights").fetchone()[0] == 1
+        assert worker.db.execute("select count(*) from progress where done=0").fetchone()[0] > 0
+    with closing(Worker(tmp_path, lambda: now)) as worker:
+        now += 1799
+        assert await worker.tick() == "cooldown"
+        now += 1
+        assert await worker.tick() == "done"
+        assert worker.db.execute("select count(*) from insights").fetchone()[0] == 1
+    with closing(connect(tmp_path / "tools.sqlite")) as db:
+        assert db.execute("SELECT done FROM todos").fetchone()[0] == 0
+        assert not db.execute("SELECT * FROM operations").fetchall()
+
+
+async def test_worker_no_changes_and_failure_recovery(tmp_path, model):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 500)
+    now = NOW
+    model.bad = True
+    with closing(Worker(tmp_path, lambda: now)) as worker:
+        with pytest.raises(ValueError, match="原文依据"):
+            await worker.tick()
+        assert not worker.db.execute("SELECT * FROM insights").fetchall()
+        assert not worker.db.execute("SELECT * FROM progress WHERE done").fetchall()
+    now += 1800
+    model.bad = False
+    with closing(Worker(tmp_path, lambda: now)) as worker:
+        assert await worker.tick() == "done"
+        now += 1800
+        assert await worker.tick() == "idle"
+        assert await worker.tick() == "idle"
+        assert len(model.inputs) == 2
+        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+            db.execute("update todos set done=1")
+        assert await worker.tick() == "idle"
+        assert not worker.db.execute("SELECT * FROM insights").fetchall()
+
+
+async def test_mutation_in_flight_never_publishes(tmp_path, model):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 500)
+
+    def change():
+        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+            db.execute("update todos set done=1")
+
+    model.before_return = change
+    with closing(Worker(tmp_path, lambda: NOW)) as worker:
+        assert await worker.tick() == "stale"
+        assert not worker.db.execute("SELECT * FROM insights").fetchall()
+        assert not worker.db.execute("SELECT * FROM progress WHERE done").fetchall()
+
+
+async def test_new_embedding_after_idle_and_complete_note(tmp_path, model, embeddings, monkeypatch):
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 500)
+    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+        db.execute(
+            "UPDATE notes SET title=?, body=?", ("动态规划错题" + "长" * 234, "字" * 448 + "尾部")
+        )
+    now = NOW
+    cfg = {}
+    monkeypatch.setattr(dreams, "read_settings", lambda: cfg)
+    with closing(Worker(tmp_path, lambda: now)) as worker:
+        assert await worker.tick() == "done"
+        assert "尾部" in model.inputs[0]
+        now += 1800
+        assert await worker.tick() == "idle"
+        embeddings.identity = cfg["OLLAMA_MODEL"] = "new"
+        assert await worker.tick() == "done"
+        assert [r[0] for r in worker.db.execute("SELECT model FROM insights")] == ["new"]

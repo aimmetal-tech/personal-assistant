@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 web = "web.server:main"
+memory-worker = "assistant.dreams:main"
 
 [build-system]
 requires = ["uv_build>=0.9,<1"]

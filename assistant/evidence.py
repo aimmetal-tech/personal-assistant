@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
 from assistant.memory import task_only, topic_keys
@@ -125,7 +125,12 @@ def snapshot(root, now):
 
     def put(e):
         if e.until is None or now < e.until:
-            result[e.key] = e
+            if len(e.text) <= 700:
+                result[e.key] = e
+            else:
+                for offset in range(0, len(e.text), 700):
+                    part = replace(e, key=f"{e.key}/{offset}", text=e.text[offset : offset + 700])
+                    result[part.key] = part
 
     path = root / "memory.sqlite"
     if path.exists():
