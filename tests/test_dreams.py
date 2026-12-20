@@ -431,3 +431,72 @@ async def test_paired_suggestion(tmp_path, model, embeddings, query, completed, 
             assert db.execute("select done from todos").fetchone()[0] == int(completed)
             assert db.execute("select count(*) from operations").fetchone()[0] == 0
     assert outcomes == [False, expect]
+
+
+async def test_named_project_keeps_its_own_advice(tmp_path, embeddings, monkeypatch):
+    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+        db.executemany("INSERT INTO todos(title) VALUES(?)", [("晨雾摄影布置",), ("晨雾绘画布置",)])
+        db.executemany(
+            "INSERT INTO notes(title,body) VALUES(?,?)",
+            [
+                ("晨雾摄影说明", "晨雾摄影使用蓝色展架"),
+                ("晨雾绘画展架颜色", "晨雾绘画使用白色展架"),
+            ],
+        )
+
+    class ExhibitModel(FixedReply):
+        async def ainvoke(self, messages):
+            payload = json.loads(messages[-1].text)
+            insights = []
+            for topic in ("晨雾摄影", "晨雾绘画"):
+                evidence = [
+                    {"number": item["number"], "quote": item["text"]}
+                    for item in payload
+                    if topic in item["text"]
+                ]
+                insights.append(
+                    {
+                        "conclusion": topic + "的布置需要核对展架",
+                        "evidence": evidence,
+                        "inferred": True,
+                    }
+                )
+            mixed = [
+                {"number": item["number"], "quote": item["text"]}
+                for item in payload
+                if "晨雾摄影布置" in item["text"] or "晨雾绘画展架颜色" in item["text"]
+            ]
+            insights.append(
+                {"conclusion": "晨雾摄影使用白色展架", "evidence": mixed, "inferred": True}
+            )
+            return AIMessage(
+                "",
+                tool_calls=[
+                    {"name": "connect_sources", "id": "exhibit", "args": {"insights": insights}}
+                ],
+                usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+            )
+
+    @asynccontextmanager
+    async def embed(**kwargs):
+        yield embeddings
+
+    monkeypatch.setattr(dreams, "chat_model", lambda **kwargs: ExhibitModel())
+    monkeypatch.setattr(dreams, "embedding_client", embed)
+    with closing(Worker(tmp_path, lambda: NOW)) as worker:
+        assert await worker.tick() == "done"
+    vector = (await embeddings.embed(["晨雾摄影"]))[0]
+    with closing(Timeline(tmp_path)) as tl:
+        for query in ("晨雾摄影布置完成了吗？笔记约定的展架颜色是什么？", "摄影用什么展架？"):
+            selected = select(tl, query, vector, embeddings.identity, {}, now=NOW)
+            assert len(selected) == 1 and selected[0].conclusion.startswith("晨雾摄影")
+        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+            db.execute("UPDATE todos SET done=1 WHERE id=1")
+        assert not select(
+            tl, "晨雾摄影布置完成了吗？请确认展架颜色。", vector, embeddings.identity, {}, now=NOW
+        )
+        selected = select(tl, "晨雾绘画用什么展架？", vector, embeddings.identity, {}, now=NOW)
+        assert len(selected) == 1 and "晨雾绘画" in selected[0].conclusion
+        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
+            db.execute("DELETE FROM notes WHERE id=1")
+        assert not select(tl, "晨雾摄影布置完成了吗？", vector, embeddings.identity, {}, now=NOW)

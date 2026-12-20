@@ -39,7 +39,7 @@ digital-assistant/
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
 |   |-- evidence.py               只读来源快照、独立性和有效时间
 |   |-- dreams.py                 独立记忆进程、证据校验、整理进度与向量
-|   |-- insights.py               Web 建议检索、现场复核、解释与降级
+|   |-- insights.py               Web 建议检索、业务对象消歧与现场复核
 |   |-- mcp_server.py             本地日程、待办和笔记，事务写入 SQLite
 |   `-- tools.py                  stdio 客户端和工具发现
 |-- evals/

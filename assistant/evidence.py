@@ -118,7 +118,7 @@ def available(db, table):
     )
 
 
-def snapshot(root, now):
+def snapshot(root, now, *, titles=None):
     result = {}
     excluded = set()
     origins = set()
@@ -194,6 +194,8 @@ def snapshot(root, now):
         if not available(db, "events"):
             return result
         for r in db.execute("SELECT * FROM events ORDER BY id"):
+            if titles is not None:
+                titles[f"events:{r['id']}"] = r["title"]
             if excluded & topic_keys(r["title"]):
                 continue
             key = f"events:{r['id']}"
@@ -210,8 +212,12 @@ def snapshot(root, now):
                     r["id"],
                 )
             )
-        for r in db.execute("SELECT * FROM todos WHERE done=0 ORDER BY id"):
-            if excluded & topic_keys(r["title"]):
+        for r in db.execute(
+            "SELECT * FROM todos WHERE done=0 OR ? ORDER BY id", (titles is not None,)
+        ):
+            if titles is not None:
+                titles[f"todos:{r['id']}"] = r["title"]
+            if r["done"] or excluded & topic_keys(r["title"]):
                 continue
             key = f"todos:{r['id']}"
             label = f"待办「{r['title']}」"
@@ -221,6 +227,8 @@ def snapshot(root, now):
                 )
             )
         for r in db.execute("SELECT * FROM notes ORDER BY id"):
+            if titles is not None:
+                titles[f"notes:{r['id']}"] = r["title"]
             if excluded & topic_keys(r["title"] + " " + r["body"]):
                 continue
             origin = f"notes:{r['id']}"

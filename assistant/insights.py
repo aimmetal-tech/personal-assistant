@@ -4,8 +4,10 @@ import json
 import re
 import sqlite3
 import time
+from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 import numpy as np
 
@@ -42,6 +44,51 @@ class Support:
         }
 
 
+def business_matches(query, titles):
+    """Resolve names using source titles, including completed records."""
+    spans = defaultdict(lambda: defaultdict(set))
+    query = query.casefold()
+    for origin, title in titles.items():
+        kind = origin.split(":", 1)[0]
+        for _, start, length in SequenceMatcher(
+            None, title.casefold(), query, autojunk=False
+        ).get_matching_blocks():
+            end = start + length
+            if length >= 2 and keywords(query[start:end]):
+                spans[kind][start, end].add(origin)
+
+    resolved = defaultdict(set)
+    matching_kinds = set(spans)
+    for mentions in spans.values():
+        for (start, end), origins in mentions.items():
+            # A contained span can match a shared prefix or a generic task name.
+            if len(origins) == 1 and not any(
+                left <= start and end <= right and (left, right) != (start, end)
+                for left, right in mentions
+            ):
+                resolved[start, end].update(origins)
+
+    strengths = {
+        (start, end): (end - start, len({origin.split(":", 1)[0] for origin in origins}))
+        for (start, end), origins in resolved.items()
+    }
+    strongest = max(strengths.values(), default=(0, 0))
+    targets = [span for span, strength in strengths.items() if strength == strongest]
+    anchors = set().union(*(resolved[span] for span in targets))
+    # Shorter titles can still refer to the same object if they match its name
+    # in the question. A disjoint match may be the requested field, not a name.
+    preferred = {
+        origin
+        for (start, end), origins in resolved.items()
+        if any(start < right and left < end for left, right in targets)
+        for origin in origins
+    }
+    competing = {
+        origin for origin in titles if origin.split(":", 1)[0] in matching_kinds
+    } - preferred
+    return anchors, competing
+
+
 def select(timeline, query, vector, model, trace, *, now=None):
     """Only the optional derived store can fail independently of normal chat."""
     path = timeline.root / "dreams.sqlite"
@@ -71,7 +118,9 @@ def select(timeline, query, vector, model, trace, *, now=None):
     selected = []
     if not rows:
         return []
-    sources = snapshot(timeline.root, now)
+    titles = {}
+    sources = snapshot(timeline.root, now, titles=titles)
+    anchors, competing = business_matches(query, titles) if not previous else (set(), set())
     words = keywords(query)
     for row in rows:
         signature = row["signature"]
@@ -92,6 +141,9 @@ def select(timeline, query, vector, model, trace, *, now=None):
             quotes = [q for _, q in refs.values()]
         except (ValueError, TypeError, AttributeError):
             trace["dreams"] = "invalid"
+            continue
+        origins = {item.origin for item in items}
+        if (anchors or competing) and (not origins & anchors or origins & competing):
             continue
         matches = words.intersection(keywords(row["conclusion"]).union(*(s.words() for s in items)))
         semantic = float(vector @ values)
