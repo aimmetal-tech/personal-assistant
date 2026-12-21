@@ -1,5 +1,12 @@
 # Always-on 私人助理开发与验收清单
 
+## 邮箱注册与密码登录
+
+- [x] 注册与旧账号首次设密验证邮箱，普通登录只用邮箱和密码。
+- [x] Chromium 验证注册后退出、输错密码、用正确密码重新登录，并确认普通登录未调用验证码服务。
+- [x] Python 252 项、Vitest 3 项和 Playwright 3 项通过。Ruff、ESLint、Prettier、前端构建、独立代码审核复查及临时证书下的 `nginx -t` 均通过。
+- [ ] 发版后验证真实邮箱收信与生产站点登录。
+
 ## 夸夸阶段 7 · 整体验收
 
 已移除旧 HTML/JS 页面。Python 250 项、Vitest 3 项、Playwright 3 项通过，Ruff、ESLint、Prettier、TypeScript、actionlint 和 ShellCheck 均通过。本机 Compose 双服务健康，10 个静态资源可读取。Chromium 在独立临时库验证注册登录、草稿与模型选择、1,000 轮历史双向滚动、窄屏和深色切换。未推送、未上线，未使用真实邮件和模型服务。
@@ -10,7 +17,7 @@ Node 24.22.1 + pnpm 12.6.0 在镜像内按锁构建，Python 运行时只带 web
 
 ## 夸夸阶段 5 · 登录和静态入口
 
-先构建 frontend，再用 uv run --locked python -m tests.preview 访问 http://127.0.0.1:8766/login。使用测试邮箱和页面显示的验证码，退出预览后丢弃临时数据。
+先构建 frontend，再用 uv run --locked python -m tests.preview 访问 http://127.0.0.1:8766/login。选择「注册或设置密码」，用测试邮箱和页面显示的验证码设密。结束预览进程时丢弃临时数据。
 
 ## 夸夸阶段 4 · 对话
 

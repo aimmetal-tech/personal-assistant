@@ -40,7 +40,7 @@ pnpm -C frontend build
 uv run --locked python -m tests.preview
 ```
 
-[隔离登录预览](http://127.0.0.1:8766/login) 仅监听回环地址，用测试邮箱登录。验证码在页面显示，不发邮件。预览资料保存在临时目录，模型检测与对话仍会调用自行配置的服务。设置环境变量 `PREVIEW_FIXTURES=1` 后启动预览，用 `history@example.com` 查看 1,000 轮合成历史。
+[隔离登录预览](http://127.0.0.1:8766/login) 仅监听回环地址。点击「注册或设置密码」，用测试邮箱和页面显示的验证码设置密码。同一次预览内可退出后用邮箱和密码登录。预览资料保存在临时目录，模型检测与对话仍会调用自行配置的服务。设置环境变量 `PREVIEW_FIXTURES=1` 后启动预览，用 `history@example.com` 设密并查看 1,000 轮合成历史。
 
 在 frontend 下执行 `pnpm lint`、`pnpm run format:check`、`pnpm test` 和 `pnpm build`。在项目根目录执行 `uv run --locked python -m pytest -q`。首次运行浏览器验收前安装 `pnpm -C frontend exec playwright install --only-shell chromium`，然后执行 `pnpm -C frontend e2e`，测试独占本机 18766 端口。
 
