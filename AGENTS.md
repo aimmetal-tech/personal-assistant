@@ -11,7 +11,7 @@ digital-assistant/
 |       |-- lib/                           API、主题与合并样式
 |       `-- components/
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
-|           |-- auth/                      邮箱验证和 Turnstile
+|           |-- auth/                      密码登录、邮箱注册和旧账号首次设密
 |           |-- chat/                      日期导航及虚拟滚动
 |           `-- settings/                  模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览与千轮合成资料
@@ -23,13 +23,13 @@ digital-assistant/
 |-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚
 |-- deploy/scripts/backup.sh, deploy.sh, remote.sh  备份、版本切换与受限 SSH 调度
 |-- docs/DEPLOYMENT.md            双云配置、凭据和发布流程
-|-- deploy/gateway/               宝塔 Nginx 站点及 SSH 转发单元
+|-- deploy/gateway/               宝塔 Nginx 站点、认证入口限流及 SSH 转发单元
 |-- deploy/scripts/bootstrap.sh   华为云目录、Compose 和应用主密钥
 |-- Dockerfile, .dockerignore, .gitattributes  非 root 生产镜像和 Linux 换行
 |-- deploy/compose.yaml, scripts/smoke.sh  双容器与隔离检查
 |-- web/accounts.py               生产账号配置加密、独立资料目录、单进程轮询整理
-|-- web/auth.py  生产登录、会话及认证边界
-|-- tests/test_auth.py            离线验证码和会话验证
+|-- web/auth.py                   邮箱验证、首次设密、密码登录限流和会话
+|-- tests/test_auth.py            离线注册、旧库迁移、密码登录和会话验证
 |-- .github/workflows/ci.yml      PR、main 和发布复用的离线检查
 |-- AGENTS.md
 |-- README.md

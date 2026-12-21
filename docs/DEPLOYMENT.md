@@ -10,6 +10,12 @@
 - 服务器 .env 保留首次生成的 APP_ENCRYPTION_KEY 和 PUBLIC_ORIGIN。填入 TURNSTILE_SITE_KEY、TURNSTILE_SECRET_KEY、RESEND_API_KEY 和 RESEND_FROM，权限 0600。站点名需匹配 Turnstile，发信域名需通过 Resend 验证。主密钥单独离线备份，替换后旧模型配置无法解密。
 - 用 SWR 只读凭据通过 docker --config /opt/digital-assistant/registry login 和 --password-stdin 登录。发布前校验 Compose 模板 SHA-256，不一致时直接终止。更新宿主模板和脚本时重新执行 bootstrap.sh，已保存的发行版本继续使用各自的 Compose 快照。
 
+## 账号升级
+
+首次启动会给现有账号库增加密码哈希字段和登录限流表。旧用户在登录页选择「注册或设置密码」，验证邮箱并设密后继续使用原账号和资料。新用户注册时走同一验证流程。日常登录使用邮箱和密码，只有注册及首次设密需要 Turnstile 和 Resend。回滚到旧版镜像会恢复邮箱验证码登录。
+
+发版前在宝塔站点同步 `deploy/gateway/nginx.conf` 的认证路由限流规则，运行 `nginx -t` 后平滑重载。镜像发布流程与网关更新独立。网关规则同时覆盖旧版验证码确认接口，支持回滚。
+
 ## GitHub Actions
 
 启用前在仓库 Settings → Environments 创建 production。只允许 main 分支和 v* 标签。用 Rulesets 限制版本标签的创建、更新和删除权限给发布维护者，保护 main。PR 和 CI 无生产凭据。

@@ -30,6 +30,8 @@ declare global {
 }
 export default function Login() {
   const { setTheme } = useTheme();
+  const [register, setRegister] = useState(false);
+  const [password, setPassword] = useState("");
   const [email, mail] = useState(""),
     [code, write] = useState(""),
     [error, fail] = useState("");
@@ -41,6 +43,7 @@ export default function Login() {
   const challenge = useRef<HTMLDivElement>(null),
     widget = useRef("");
   useEffect(() => {
+    if (!register) return;
     let active = true;
     const script = document.createElement("script");
     async function start() {
@@ -72,9 +75,10 @@ export default function Login() {
     return () => {
       active = false;
       if (widget.current) window.turnstile?.remove(widget.current);
+      widget.current = "";
       script.remove();
     };
-  }, []);
+  }, [register]);
   useEffect(() => {
     if (!remaining) return;
     const t = setTimeout(() => count(remaining - 1), 1000);
@@ -86,14 +90,24 @@ export default function Login() {
     fail("");
     next(false);
     sample("");
-    window.turnstile?.reset(widget.current);
+    setPassword("");
+    if (widget.current) window.turnstile?.reset(widget.current);
   }
+  const passwordLength = [...password].length;
+  const canSubmit = register
+    ? verify
+      ? code.length === 6 && passwordLength >= 15 && passwordLength <= 128
+      : !!token && !!email.trim()
+    : !!email.trim() && !!password;
   async function submit() {
     fail("");
     wait(true);
     try {
-      if (verify) {
-        await api("auth/verify", { email, code });
+      if (!register) {
+        await api("auth/login", { email, password });
+        location.replace("/");
+      } else if (verify) {
+        await api("auth/register", { email, code, password });
         location.replace("/");
       } else {
         const r = await api<{ preview?: string }>("auth/send-code", {
@@ -105,7 +119,7 @@ export default function Login() {
         next(true);
       }
     } catch (e) {
-      if (!verify) reset();
+      if (register && !verify) reset();
       fail(message(e));
     } finally {
       wait(false);
@@ -141,7 +155,7 @@ export default function Login() {
           className="p-6 sm:p-10 bg-background shadow-[0_20px_80px_-32px_#38409b40] rounded-[28px] border"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!busy && (verify ? code.length === 6 : token)) void submit();
+            if (!busy && canSubmit) void submit();
           }}
         >
           <div className="relative flex justify-center h-[92px]">
@@ -175,19 +189,27 @@ export default function Login() {
           </div>
           <AnimatePresence mode="wait">
             <motion.div
-              key={String(verify)}
+              key={register ? String(verify) : "login"}
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
             >
-              <h1 className="text-center font-semibold text-[26px] mt-4 mb-2">
-                {verify ? "输入验证码" : "登录夸夸"}
+              <h1 className="text-center font-semibold text-[26px] mt-4 mb-6">
+                {verify
+                  ? "验证邮箱并设置密码"
+                  : register
+                    ? "注册或设置密码"
+                    : "登录夸夸"}
               </h1>
-              <p className="text-center text-muted-foreground mb-7 break-all">
-                {verify ? email : "首次验证邮箱后自动注册"}
-              </p>
               {verify ? (
                 <div className="grid justify-items-center gap-4">
+                  <p className="text-muted-foreground break-all">{email}</p>
+                  <input
+                    type="hidden"
+                    name="email"
+                    autoComplete="username"
+                    value={email}
+                  />
                   <InputOTP
                     aria-label="邮箱验证码"
                     maxLength={6}
@@ -229,7 +251,8 @@ export default function Login() {
                       className="pl-10 rounded-xl"
                       required
                       type="email"
-                      autoComplete="email"
+                      name="email"
+                      autoComplete="username"
                       placeholder="name@example.com"
                       value={email}
                       disabled={busy}
@@ -238,9 +261,41 @@ export default function Login() {
                   </div>
                 </label>
               )}
+              {(!register || verify) && (
+                <div className="mt-4">
+                  <label className="field">
+                    {register ? "新密码" : "密码"}
+                    <Input
+                      className="rounded-xl"
+                      required
+                      type="password"
+                      name="password"
+                      autoComplete={
+                        register ? "new-password" : "current-password"
+                      }
+                      aria-describedby={
+                        register ? "new-password-hint" : undefined
+                      }
+                      value={password}
+                      disabled={busy}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                  </label>
+                  {register && (
+                    <p
+                      id="new-password-hint"
+                      className="mt-1 text-xs text-muted-foreground"
+                    >
+                      15 至 128 个字符
+                    </p>
+                  )}
+                </div>
+              )}
             </motion.div>
           </AnimatePresence>
-          <div ref={challenge} hidden={verify} className="mt-4 min-h-16" />
+          {register && (
+            <div ref={challenge} hidden={verify} className="mt-4 min-h-16" />
+          )}
           {error && (
             <div role="alert" className="text-destructive mt-3">
               {error}
@@ -249,12 +304,10 @@ export default function Login() {
           <Button
             type="submit"
             className="mt-5 w-full h-11 rounded-xl"
-            disabled={
-              busy || (verify ? code.length !== 6 : !token || !email.trim())
-            }
+            disabled={busy || !canSubmit}
           >
             {busy ? <LoaderCircle className="animate-spin" /> : null}
-            {verify ? "登录" : "发送验证码"}
+            {!register ? "登录" : verify ? "设置密码并登录" : "发送验证码"}
             <ArrowRight />
           </Button>
           {verify && (
@@ -277,6 +330,25 @@ export default function Login() {
               </Button>
             </div>
           )}
+          <Button
+            className="mt-2 w-full"
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              if (register) {
+                issue("");
+                write("");
+                next(false);
+                sample("");
+              }
+              setPassword("");
+              fail("");
+              setRegister(!register);
+            }}
+          >
+            {register ? "返回登录" : "注册或设置密码"}
+          </Button>
         </motion.form>
       </div>
     </main>

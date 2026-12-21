@@ -1,6 +1,7 @@
 import json
 import re
-from contextlib import asynccontextmanager
+import sqlite3
+from contextlib import asynccontextmanager, closing
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from starlette.applications import Starlette
 from web.auth import portal
 
 ORIGIN = "https://assistant.example.org"
+PASSWORD = "local test passphrase"
 
 
 @asynccontextmanager
@@ -46,17 +48,19 @@ async def session(tmp_path, monkeypatch, application=None):
         yield client, sent, app.state.db
 
 
-async def login(client, sent, email):
+async def register(client, sent, email):
     assert (
         await client.post("/api/auth/send-code", json={"email": email, "token": "ok"})
     ).status_code == 200
-    result = await client.post("/api/auth/verify", json={"email": email, "code": sent[email]})
+    result = await client.post(
+        "/api/auth/register", json={"email": email, "code": sent[email], "password": PASSWORD}
+    )
     assert result.status_code == 200
     return result
 
 
 @pytest.mark.asyncio
-async def test_login(tmp_path, monkeypatch):
+async def test_registration_and_password_login(tmp_path, monkeypatch):
     async with session(tmp_path, monkeypatch) as (client, sent, db):
         assert (await client.get("/api/history")).status_code == 401
         assert (await client.get("/readyz")).status_code == 200
@@ -69,12 +73,15 @@ async def test_login(tmp_path, monkeypatch):
             await client.post("/api/auth/send-code", json={"email": email, "token": "no"})
         ).status_code == 400
         assert not sent
-        result = await login(client, sent, email)
+        result = await register(client, sent, email)
         assert "HttpOnly" in result.headers["set-cookie"]
         assert (await client.get("/api/auth/me")).json()["email"] == email
         assert (await client.get("/api/auth/me")).json()["enabled"] is True
         assert (
-            await client.post("/api/auth/verify", json={"email": email, "code": sent[email]})
+            await client.post(
+                "/api/auth/register",
+                json={"email": email, "code": sent[email], "password": PASSWORD},
+            )
         ).status_code == 400
         assert (
             await client.post("/api/auth/send-code", json={"email": email, "token": "ok"})
@@ -83,6 +90,81 @@ async def test_login(tmp_path, monkeypatch):
         assert (await client.post("/api/auth/logout")).status_code == 200
         assert (await client.get("/api/auth/me")).status_code == 401
         assert not db.execute("select * from sessions").fetchall()
+        assert PASSWORD.encode() not in db.execute("SELECT password_hash FROM users").fetchone()[0]
+        sent.clear()
+        for address in (email, "missing@example.org"):
+            wrong = await client.post(
+                "/api/auth/login", json={"email": address, "password": "wrong test passphrase"}
+            )
+            assert wrong.status_code == 400 and wrong.json() == {"error": "邮箱或密码错误"}
+        assert (await client.get("/api/auth/me")).status_code == 401
+        assert (
+            await client.post(
+                "/api/auth/login", json={"email": email.upper(), "password": PASSWORD}
+            )
+        ).status_code == 200
+        assert (await client.get("/api/auth/me")).json()["uid"] == client.headers["X-Account"]
+        assert not sent
+
+
+async def test_legacy_account_sets_password_once(tmp_path, monkeypatch):
+    with closing(sqlite3.connect(tmp_path / "accounts.sqlite")) as old, old:
+        old.execute("""CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL,
+                       settings BLOB, enabled INTEGER NOT NULL DEFAULT 1)""")
+        old.execute("INSERT INTO users VALUES('legacy','old@example.org',?,0)", (b"settings",))
+    email = "old@example.org"
+    async with session(tmp_path, monkeypatch) as (client, sent, db):
+        login = {"email": email, "password": PASSWORD}
+        assert (await client.post("/api/auth/login", json=login)).status_code == 400
+        await register(client, sent, email)
+        assert (await client.get("/api/auth/me")).json() == {
+            "uid": "legacy",
+            "email": email,
+            "enabled": False,
+        }
+        settings, stored = db.execute("SELECT settings,password_hash FROM users").fetchone()
+        assert settings == b"settings"
+        with db:
+            db.execute("DELETE FROM sends")
+        assert (
+            await client.post("/api/auth/send-code", json={"email": email, "token": "ok"})
+        ).status_code == 200
+        assert (
+            await client.post(
+                "/api/auth/register",
+                json={"email": email, "code": sent[email], "password": "another test passphrase"},
+            )
+        ).status_code == 409
+        assert db.execute("SELECT password_hash FROM users").fetchone()[0] == stored
+        client.cookies.clear()
+        assert (await client.post("/api/auth/login", json=login)).status_code == 200
+
+
+async def test_password_login_rate_limit(tmp_path, monkeypatch):
+    async with session(tmp_path, monkeypatch) as (client, sent, db):
+        email = "a@example.org"
+        await register(client, sent, email)
+        client.cookies.clear()
+        login = {"email": email, "password": PASSWORD}
+        for _ in range(10):
+            assert (
+                await client.post(
+                    "/api/auth/login", json={**login, "password": "wrong test passphrase"}
+                )
+            ).status_code == 400
+        assert (
+            await client.post("/api/auth/login", json=login, headers={"X-Real-IP": "192.0.2.2"})
+        ).status_code == 429
+        with db:
+            db.execute("UPDATE login_attempts SET created=0")
+            db.executemany(
+                "INSERT INTO login_attempts VALUES(?, '192.0.2.3', unixepoch())",
+                [(f"other{i}@example.org",) for i in range(50)],
+            )
+        assert (
+            await client.post("/api/auth/login", json=login, headers={"X-Real-IP": "192.0.2.3"})
+        ).status_code == 429
+        assert (await client.post("/api/auth/login", json=login)).status_code == 200
 
 
 async def test_attempts_and_expiry(tmp_path, monkeypatch):
@@ -96,15 +178,21 @@ async def test_attempts_and_expiry(tmp_path, monkeypatch):
                 wrong = "111111" if sent[email] == "000000" else "000000"
                 for _ in range(5):
                     assert (
-                        await client.post("/api/auth/verify", json={"email": email, "code": wrong})
+                        await client.post(
+                            "/api/auth/register",
+                            json={"email": email, "code": wrong, "password": PASSWORD},
+                        )
                     ).status_code == 400
             assert (
-                await client.post("/api/auth/verify", json={"email": email, "code": sent[email]})
+                await client.post(
+                    "/api/auth/register",
+                    json={"email": email, "code": sent[email], "password": PASSWORD},
+                )
             ).status_code == 400
+        assert not db.execute("SELECT id FROM users").fetchall()
 
 
 async def test_account_isolation(tmp_path, monkeypatch):
-    from contextlib import closing
     from uuid import uuid4
 
     from assistant.timeline import Timeline
@@ -118,7 +206,7 @@ async def test_account_isolation(tmp_path, monkeypatch):
         sent,
         db,
     ):
-        await login(client, sent, "one@example.org")
+        await register(client, sent, "one@example.org")
         uid = (await client.get("/api/auth/me")).json()["uid"]
         client.headers["X-Account"] = uid
         url = "/api/settings/LLM"
@@ -139,7 +227,7 @@ async def test_account_isolation(tmp_path, monkeypatch):
                 "insert into web_turns(source,day,request,status,updated) values ('a','today','private-text','running',0)"
             )
         assert "private-text" in (await client.get("/api/history")).text
-        await login(client, sent, "two@example.org")
+        await register(client, sent, "two@example.org")
         assert (await client.post("/api/auth/logout")).status_code == 401
         assert (await client.get("/api/history")).status_code == 401
         client.headers["X-Account"] = (await client.get("/api/auth/me")).json()["uid"]
@@ -177,7 +265,7 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
         uids = []
         for email in ("a@a.com", "b@b.com"):
             client.cookies.clear()
-            await login(client, sent, email)
+            await register(client, sent, email)
             uid = (await client.get("/api/auth/me")).json()["uid"]
             uids.append(uid)
             requests.append(

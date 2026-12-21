@@ -1,6 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 
-async function login(
+const password = "local e2e passphrase";
+
+async function register(
   page: Page,
   email = "test-" + Date.now() + "@example.com",
 ) {
@@ -11,18 +13,21 @@ async function login(
     }),
   );
   await page.goto("/login");
+  await page.getByRole("button", { name: "注册或设置密码" }).click();
   await page.getByPlaceholder("name@example.com").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
   const otp = await page.getByRole("status").innerText();
   await page.getByLabel("邮箱验证码").fill(otp.match(/[0-9]{6}/)![0]);
-  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await page.getByLabel("新密码").fill(password);
+  await page.getByRole("button", { name: "设置密码并登录" }).click();
   await expect(page).toHaveURL("/");
 }
 
 test("register, edit independent drafts, bind a model and revoke session", async ({
   page,
 }) => {
-  await login(page);
+  const email = "settings-" + Date.now() + "@example.com";
+  await register(page, email);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const panel = page.getByRole("dialog");
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
@@ -59,12 +64,32 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await panel.getByRole("button", { name: "账号" }).click();
   await panel.getByRole("button", { name: "退出登录" }).click();
   await expect(page).toHaveURL("/login");
+  const verificationRequests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.hostname === "challenges.cloudflare.com" ||
+      ["/api/auth/config", "/api/auth/send-code"].includes(url.pathname)
+    ) {
+      verificationRequests.push(request.url());
+    }
+  });
+  await page.reload();
+  await page.getByLabel("邮箱地址").fill(email);
+  await page.getByLabel("密码", { exact: true }).fill("wrong e2e passphrase");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("邮箱或密码错误");
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByText("test-model")).toBeVisible();
+  expect(verificationRequests).toEqual([]);
 });
 
 test("navigate a thousand real turns without mounting the full timeline", async ({
   page,
 }) => {
-  await login(page, "history@example.com");
+  await register(page, "history@example.com");
   const log = page.getByRole("log");
   await expect(log.locator('[data-seq="1000"]')).toBeInViewport();
   expect(await log.locator("article").count()).toBeLessThan(35);
@@ -105,7 +130,7 @@ test("navigate a thousand real turns without mounting the full timeline", async 
 
 test("mobile navigation, themes and draft warning", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 760 });
-  await login(page);
+  await register(page);
   await page.getByLabel("切换主题").click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.getByLabel("打开侧栏").click();
