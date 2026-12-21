@@ -19,7 +19,15 @@ async function register(
   const otp = await page.getByRole("status").innerText();
   await page.getByLabel("邮箱验证码").fill(otp.match(/[0-9]{6}/)![0]);
   await page.getByLabel("新密码").fill(password);
-  await page.getByRole("button", { name: "设置密码并登录" }).click();
+  const submit = page.getByRole("button", { name: "设置密码并登录" });
+  const confirmation = page.getByLabel("确认密码");
+  await expect(submit).toBeDisabled();
+  await confirmation.fill("different e2e passphrase");
+  await expect(page.getByText("两次输入的密码不一致")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await confirmation.fill(password);
+  await expect(page.getByText("两次输入的密码不一致")).toHaveCount(0);
+  await submit.click();
   await expect(page).toHaveURL("/");
 }
 
@@ -76,6 +84,7 @@ test("register, edit independent drafts, bind a model and revoke session", async
   });
   await page.reload();
   await page.getByLabel("邮箱地址").fill(email);
+  await expect(page.getByLabel("确认密码")).toHaveCount(0);
   await page.getByLabel("密码", { exact: true }).fill("wrong e2e passphrase");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("邮箱或密码错误");
