@@ -32,6 +32,7 @@ export default function Login() {
   const { setTheme } = useTheme();
   const [register, setRegister] = useState(false);
   const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const [email, mail] = useState(""),
     [code, write] = useState(""),
     [error, fail] = useState("");
@@ -91,12 +92,17 @@ export default function Login() {
     next(false);
     sample("");
     setPassword("");
+    setConfirmation("");
     if (widget.current) window.turnstile?.reset(widget.current);
   }
+  const passwordsMismatch = confirmation !== "" && password !== confirmation;
   const passwordLength = [...password].length;
   const canSubmit = register
     ? verify
-      ? code.length === 6 && passwordLength >= 15 && passwordLength <= 128
+      ? code.length === 6 &&
+        passwordLength >= 15 &&
+        passwordLength <= 128 &&
+        password === confirmation
       : !!token && !!email.trim()
     : !!email.trim() && !!password;
   async function submit() {
@@ -291,6 +297,38 @@ export default function Login() {
                   )}
                 </div>
               )}
+              {verify && (
+                <div className="mt-4">
+                  <label className="field">
+                    确认密码
+                    <Input
+                      className="rounded-xl"
+                      required
+                      type="password"
+                      name="password-confirmation"
+                      autoComplete="new-password"
+                      aria-invalid={passwordsMismatch}
+                      aria-describedby={
+                        passwordsMismatch
+                          ? "password-confirmation-error"
+                          : undefined
+                      }
+                      value={confirmation}
+                      disabled={busy}
+                      onChange={(e) => setConfirmation(e.target.value)}
+                    />
+                  </label>
+                  {passwordsMismatch && (
+                    <p
+                      id="password-confirmation-error"
+                      role="status"
+                      className="mt-1 text-sm text-destructive"
+                    >
+                      两次输入的密码不一致
+                    </p>
+                  )}
+                </div>
+              )}
             </motion.div>
           </AnimatePresence>
           {register && (
@@ -343,6 +381,7 @@ export default function Login() {
                 sample("");
               }
               setPassword("");
+              setConfirmation("");
               fail("");
               setRegister(!register);
             }}

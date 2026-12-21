@@ -11,7 +11,7 @@ digital-assistant/
 |       |-- lib/                           API、主题与合并样式
 |       `-- components/
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
-|           |-- auth/                      密码登录、邮箱注册和旧账号首次设密
+|           |-- auth/                      密码登录、邮箱验证和新密码二次确认
 |           |-- chat/                      日期导航及虚拟滚动
 |           `-- settings/                  模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览与千轮合成资料
