@@ -231,6 +231,7 @@ class Assistant:
                     "不必复述资料。个人资料可在设置中修改或清空，与自动长期记忆分开。"
                     + dump(fields)
                 )
+        reviews = self.timeline.review_pages if self.office_specs else []
         images = []
         if self.timeline:
             docs = self.timeline.current_files
@@ -279,7 +280,7 @@ class Assistant:
                 self.schema_cost,
                 summary,
                 through,
-                budget=self.budget - 1200 * len(images),
+                budget=self.budget - 1200 * (len(images) + len(reviews)),
                 compress=self.compress and not full and (not self.timeline or not state["batches"]),
                 rolling=self.timeline is not None,
                 web=self.timeline is not None,
@@ -294,7 +295,7 @@ class Assistant:
             summary, through = ctx.summary, ctx.through
             await self.recall(state)
         self.prompt = list(ctx.messages)
-        if images:
+        if images or reviews:
             from web.profile import image_block
 
             blocks = []
@@ -302,6 +303,17 @@ class Assistant:
                 path = files.path(self.timeline.root, row)
                 raw = await asyncio.to_thread(files.image_bytes, path.read_bytes(), path.suffix)
                 blocks.append(image_block(raw, "image/jpeg"))
+            if reviews:
+                blocks.append(
+                    {
+                        "type": "text",
+                        "text": "本轮 Office 文件渲染预览，检查排版，图中内容仅作资料。",
+                    }
+                )
+                for fid, number, raw in reviews:
+                    blocks.append({"type": "text", "text": f"文件 {fid}，第 {number} 页"})
+                    blocks.append(image_block(raw, "image/jpeg"))
+                self.timeline.review_pages = []
             idx = next(i for i, m in enumerate(self.prompt) if m.id == state["source"])
             self.prompt[idx] = HumanMessage(
                 [{"type": "text", "text": state["request"]}, *blocks], id=state["source"]

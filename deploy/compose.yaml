@@ -17,9 +17,10 @@ x-service: &service
 services:
   web:
     <<: *service
-    networks: [default, feeds]
+    networks: [default, feeds, documents]
     mem_limit: 4g
     environment:
+      OFFICE_RENDER_URL: ${OFFICE_RENDER_URL:-}
       RSSHUB_URL: ${RSSHUB_URL:-}
       RSSHUB_KEY: ${RSSHUB_KEY:-}
       TOOLS_PROXY: ${TOOLS_PROXY:-}
@@ -59,7 +60,18 @@ services:
       timeout: 5s
       retries: 6
 
+  renderer:
+    image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
+    profiles: [office]
+    command: ["gotenberg", "--api-disable-download-from", "--webhook-disable", "--chromium-disable-routes", "--libreoffice-deny-private-ips", "--libreoffice-deny-public-ips", "--api-body-limit=32MB", "--api-timeout=60s"]
+    networks: [documents]
+    restart: unless-stopped
+    mem_limit: 1g
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
 networks:
+  documents:
+    internal: true
   feeds:
     name: ${FEED_NETWORK:-${COMPOSE_PROJECT_NAME}-feeds}
     external: ${FEED_EXTERNAL:-false}

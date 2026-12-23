@@ -45,12 +45,13 @@ digital-assistant/
 |-- frontend/src/components/settings/Subscriptions.tsx  订阅与推送时间
 |-- assistant/search.py            Tavily 密钥、查询与正文提取
 |-- assistant/files.py             图片与 Office 校验、版本索引和文件存储
-|-- frontend/src/components/chat/FileCard.tsx  附件下载与预览
+|-- frontend/src/components/chat/FileCard.tsx  版本下载、分页预览、幻灯片和工作表切换
 |-- assistant/office/              受限 Office 工具、版本写入与结构检查
 |-- assistant/skills/word/SKILL.md  Word 内容与格式操作规范
 |-- tests/test_office.py           Office 技能调用与文档往返验证
 |-- assistant/skills/powerpoint/SKILL.md  幻灯片内容、母版与布局规范
 |-- assistant/skills/excel/SKILL.md  工作簿、公式、分析与图表规范
+|-- assistant/office/preview.py    LibreOffice 转换、PDF 分页、只读表格与版面检查
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存
@@ -146,7 +147,7 @@ digital-assistant/
 - `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - `uv run web` 自动打开本机网页。与终端共用 .local/profile。网页保存的配置和密钥位于 ~/.personal_assistant/config.json，未保存的服务沿用环境变量或本机 Ollama。终端按服务优先读取环境变量。
-- 设置 → 个人资料 → 重置夸夸需要二次确认。仅清除当前用户的助理配置与四个业务库（包括记忆和归纳），保留登录账号。重置后重新引导。仅在隔离资料上测试重置。
+- 设置 → 个人资料 → 重置夸夸需要二次确认。仅清除当前用户的助理配置、订阅、文件与业务库（包括记忆和归纳），保留登录账号。重置后重新引导。仅在隔离资料上测试重置。
 - Web 用户首次进入需完成引导。添加或更换 Web 对话模型时发送两张合成图片验证，旧账号补测，产生模型用量。个人资料按账号保存，每轮 Web 对话携带，可在设置清空。完成引导进入聊天后由模型询问助理名字，选定名字后模型生成确认回复，两次均产生模型用量。tests.preview 离线测试替代连接、问候和命名回复。
 - 日常聊天配置大模型和嵌入模型。Web 建议检索单独配置意图识别模型，按网页、进程环境、根目录 `.env` 的顺序整组读取。默认使用 `tongyi-intent-detect-v3`，只发送本轮问句和上轮建议标记。分类失败跳过归纳。Judge 仅用于评测，三个模型共用一个独立端点，旧批次按各自清单复算。禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - `uv run memory-worker` 单独启动后台整理，每分钟检查，网页空闲 5 分钟、自动尝试间隔至少 30 分钟。只读原始资料，独立写入 .local/profile/dreams.sqlite。真实整理会调用日常模型，测试使用隔离资料。

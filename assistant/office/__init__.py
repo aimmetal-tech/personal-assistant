@@ -3,13 +3,14 @@
 import asyncio
 import io
 import json
+import os
 from pathlib import Path
 from zipfile import BadZipFile
 
 from lxml.etree import XMLSyntaxError
 
 from assistant import AssistantError, files
-from assistant.office import excel, powerpoint, word
+from assistant.office import excel, powerpoint, preview, word
 
 SKILLS = {"word": word, "powerpoint": powerpoint, "excel": excel}
 ROOT = Path(__file__).parents[1] / "skills"
@@ -17,6 +18,8 @@ ROOT = Path(__file__).parents[1] / "skills"
 
 def install(register, timeline):
     timeline.skills = set()
+    timeline.review_pages = []
+    timeline.review_rounds = 0
 
     @register
     async def load_skill(skill: str):
@@ -90,4 +93,28 @@ def execute(timeline, module, action, file_id, name, params):
     row = files.store(
         root, cid, title, data.getvalue(), timeline.source, parent if action != "template" else None
     )
+    if os.getenv("OFFICE_RENDER_URL"):
+        try:
+            report = preview.render(root, row)
+            validation["layout"] = report
+            if timeline.review_rounds < 2 and (
+                report["blank"]
+                or report["errors"]
+                or validation.get("warnings")
+                or validation.get("wide_tables")
+                or report["pages"] > 1
+            ):
+                pages = report["blank"] or report["errors"] or [1, report["pages"]]
+                timeline.review_pages.extend(
+                    [
+                        (row["id"], i, preview.render(root, row, i - 1))
+                        for i in dict.fromkeys(pages[:2])
+                    ]
+                )
+                timeline.review_rounds += 1
+                validation["review"] = (
+                    "请检查附带的渲染图。只有存在排版问题才另存修正，最多修正两次。"
+                )
+        except AssistantError as exc:
+            validation["layout_error"] = str(exc)
     return {"file_id": row["id"], "name": title, "version": row["version"], "check": validation}

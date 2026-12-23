@@ -47,3 +47,9 @@ docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /s
 在已运行 Mihomo（127.0.0.1:7890）的 Ubuntu 主机执行 `sudo bash deploy/rsshub/install.sh`。需要 Docker Compose、systemd、Python 3、openssl 和空闲的 172.30.87.0/24。三份镜像按摘要固定，镜像仓库不可直连时先经代理预拉。凭据位于 /opt/rsshub/.env，不提交。转发仅绑定 br-kuakua-rss 的 17890 端口。使用 `cd /opt/rsshub && docker compose ps` 查看状态。升级保留 .env 和原 Compose 文件，回滚使用旧文件与对应摘要重新 up。只停止独立订阅服务可在该目录执行 `docker compose down`。
 
 将 /opt/rsshub/.env 中的 RSSHUB_KEY 通过受限配置写入应用 .env，设置 RSSHUB_URL=http://rsshub:1200、FEED_EXTERNAL=true、FEED_NETWORK=kuakua-feeds、TOOLS_PROXY=http://172.30.87.1:17890。浏览器令牌仅供订阅服务使用。生产应用仍按发布流程更新 Compose 模板。
+
+## Office 预览
+
+部署前在生产机预拉 Compose 中 renderer 的固定摘要镜像，在应用环境设置 `COMPOSE_PROFILES=office` 与 `OFFICE_RENDER_URL=http://renderer:3000`。渲染服务只连接 internal 网络，不发布端口。单并发，限制 1 GiB，关闭远程下载、浏览器和 Webhook，并限制 LibreOffice 外链。镜像含 Noto CJK。通过 `docker compose --profile office config -q` 核对。上线文件上传前同时更新 HTTPS 网关的 /api/files 限制和备份脚本。恢复需将 files.sqlite 与同份备份的 files 目录一起恢复，预览可重新生成。
+
+本机可单独运行 `docker run -d --name kuakua-render -p 127.0.0.1:13000:3000 --memory 1g gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996 gotenberg --api-disable-download-from --webhook-disable --chromium-disable-routes --libreoffice-deny-private-ips --libreoffice-deny-public-ips --api-body-limit=32MB --api-timeout=60s`，配置 OFFICE_RENDER_URL=http://127.0.0.1:13000 后启动 Web。指定该环境变量运行 `uv run --locked python -m pytest tests/test_office.py` 才会执行真实渲染用例。未配置时仍可下载文件。

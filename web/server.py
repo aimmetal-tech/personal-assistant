@@ -28,7 +28,7 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -38,6 +38,7 @@ from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.graph import assistant
 from assistant.intent import endpoint as intent_endpoint
 from assistant.model import chat_model
+from assistant.office import preview
 from assistant.settings import GROUPS, read_settings, service, write_settings
 from assistant.timeline import Conflict, Timeline, exclusive, reader
 from web import digests, profile, providers
@@ -533,7 +534,30 @@ def create_app(host, *, root=None):
                     return JSONResponse(files.versions(directory, row))
                 if path.endswith(("/download", "/preview")):
                     if path.endswith("/preview") and row["kind"] != "image":
-                        raise AssistantError("该类型暂未开启预览")
+                        params = request.query_params
+                        if row["kind"] == "xlsx" and "sheet" in params:
+                            return JSONResponse(
+                                await asyncio.to_thread(
+                                    preview.grid,
+                                    directory,
+                                    row,
+                                    int(params["sheet"]),
+                                    int(params.get("start", "0")),
+                                    int(params.get("col", "0")),
+                                )
+                            )
+                        if "page" in params:
+                            return Response(
+                                await asyncio.to_thread(
+                                    preview.render,
+                                    directory,
+                                    row,
+                                    int(params["page"]),
+                                    params.get("thumb") == "1",
+                                ),
+                                media_type="image/jpeg",
+                            )
+                        return JSONResponse(await asyncio.to_thread(preview.render, directory, row))
                     return FileResponse(
                         files.path(directory, row),
                         filename=row["name"],

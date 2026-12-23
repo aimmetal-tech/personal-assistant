@@ -115,3 +115,49 @@ async def test_excel(office):
     for spec in [{"name": "统计", "new": True}, {"name": "统计", "rows": [[]]}]:
         with pytest.raises(ToolException):
             await office("excel_edit", file_id=edited["file_id"], params={"sheets": [spec]})
+
+
+async def test_renderer(office, tmp_path):
+    import os
+
+    from assistant.office import preview
+
+    if not os.getenv("OFFICE_RENDER_URL"):
+        pytest.skip("isolated renderer not configured")
+    for skill, tool, params in [
+        ("word", "word_create", {"blocks": [{"type": "heading", "text": "测试报告"}]}),
+        ("powerpoint", "ppt_create", {"slides": [{"title": "Overview", "body": "中文内容"}]}),
+        (
+            "excel",
+            "excel_create",
+            {
+                "sheets": [
+                    {"name": "表一", "rows": [["数字"], [3]], "cells": {"A3": {"formula": "=A2*2"}}}
+                ]
+            },
+        ),
+    ]:
+        await office("load_skill", skill=skill)
+        data = await office(tool, params=params)
+        assert data["check"]["layout"]["pages"] == 1, data
+        row = files.get(tmp_path, "main", data["file_id"])
+        assert preview.render(tmp_path, row, 0).startswith(bytes.fromhex("ffd8"))
+        if skill == "excel":
+            assert preview.grid(tmp_path, row, 0, 0, 0)["rows"][1] == ["3"]
+
+
+async def test_bad_preview_not_cached(office, tmp_path, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("OFFICE_RENDER_URL", "http://example.invalid")
+    monkeypatch.setattr(
+        httpx.Client,
+        "post",
+        lambda *a, **kw: httpx.Response(
+            200, content=b"%PDF-bad", request=httpx.Request("POST", "https://example.org")
+        ),
+    )
+    await office("load_skill", skill="word")
+    doc = await office("word_create", params={"blocks": [{"type": "paragraph", "text": "ok"}]})
+    assert doc["check"]["layout_error"]
+    assert not list((tmp_path / "files" / "previews").glob("*.pdf"))
