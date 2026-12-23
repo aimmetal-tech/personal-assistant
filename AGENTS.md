@@ -50,6 +50,7 @@ digital-assistant/
 |-- assistant/skills/word/SKILL.md  Word 内容与格式操作规范
 |-- tests/test_office.py           Office 技能调用与文档往返验证
 |-- assistant/skills/powerpoint/SKILL.md  幻灯片内容、母版与布局规范
+|-- assistant/skills/excel/SKILL.md  工作簿、公式、分析与图表规范
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存

@@ -85,3 +85,33 @@ async def test_deck(office):
         [0, "替换"],
         [1, "第一周"],
     ]
+
+
+async def test_excel(office):
+    await office("load_skill", skill="excel")
+    sheet = {
+        "name": "统计",
+        "rows": [["地区", "值"], ["甲", 5], ["甲", 7]],
+        "cells": {"B4": {"formula": "=SUM(B2:B3)"}},
+    }
+    result = await office("excel_create", params={"sheets": [sheet, {"name": "表二"}]})
+    assert result["check"]["formulas"] == 1
+    stats = await office(
+        "excel_analyze", file_id=result["file_id"], params={"range": "A2:B3", "group": 0}
+    )
+    assert stats["甲"]["mean"] == 6
+    chart = await office(
+        "excel_chart", file_id=result["file_id"], params={"range": "A1:B3", "title": "数据"}
+    )
+    assert chart["check"]["charts"] == 1
+    edited = await office(
+        "excel_edit",
+        file_id=chart["file_id"],
+        params={"sheets": [{"name": "统计", "cells": {"B2": {"value": 10}}}]},
+    )
+    data = await office("excel_read", file_id=edited["file_id"], params={"range": "B2:B4"})
+    assert data["rows"] == [[10], [7], ["=SUM(B2:B3)"]]
+
+    for spec in [{"name": "统计", "new": True}, {"name": "统计", "rows": [[]]}]:
+        with pytest.raises(ToolException):
+            await office("excel_edit", file_id=edited["file_id"], params={"sheets": [spec]})

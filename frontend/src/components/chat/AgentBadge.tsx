@@ -47,6 +47,7 @@ const work = {
   time: [Hourglass, "查看时间"],
   digest: [MessagesSquare, "生成日报"],
   load: [Glasses, "加载技能"],
+  excel: [FileText, "处理表格"],
   ppt: [FileText, "制作幻灯片"],
   word: [FileText, "处理文档"],
   web: [Glasses, "联网检索"],
