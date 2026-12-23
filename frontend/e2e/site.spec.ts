@@ -40,12 +40,18 @@ test("register, edit independent drafts, bind a model and revoke session", async
   const panel = page.getByRole("dialog");
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
   await panel.getByRole("button", { name: "DeepSeek" }).click();
+  await panel.getByLabel("API Key").fill("other-service");
   await panel.getByLabel("API 地址").fill("https://198.18.1.149");
+  await expect(panel.getByLabel("API Key")).toHaveValue("");
   await panel.getByLabel("API Key").fill("test-only");
+  await panel.getByText("接口路径", { exact: true }).click();
+  await panel.getByLabel("模型列表路径").fill("/v1/models");
+  await panel.getByLabel("API 地址").fill("https://198.18.1.149/");
+  await expect(panel.getByLabel("API Key")).toHaveValue("test-only");
   await page.route("**/api/providers/detect", (r) =>
     r.fulfill({ json: { models: ["abc", "test-model"] } }),
   );
-  await panel.getByText("检测模型列表").click();
+  await panel.getByRole("button", { name: "检测模型列表" }).click();
   await expect(panel.getByRole("status")).toContainText("2 个模型");
   await panel.getByRole("button", { name: "记忆管理" }).click();
   await panel.getByRole("switch").click();
@@ -55,6 +61,13 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await expect(panel.getByLabel("API Key")).toHaveValue("test-only");
   await panel.getByRole("button", { name: "保存", exact: true }).click();
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
+  await panel.getByRole("button", { name: /DeepSeek.*198/ }).click();
+  await panel.getByText("接口路径", { exact: true }).click();
+  await panel.getByLabel("Anthropic 基础路径").fill("/chat");
+  await expect(panel.getByLabel("API Key")).toHaveValue("");
+  await expect(panel.getByPlaceholder("已配置，留空保留")).toBeVisible();
+  await panel.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(panel.getByText("添加服务商")).toBeVisible();
   await panel.getByRole("button", { name: "大模型" }).click();
   await panel.locator("select").selectOption({ label: "DeepSeek" });
   await panel.getByRole("combobox", { name: "选择模型" }).click();
@@ -62,7 +75,7 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await page.getByRole("option", { name: "test-model" }).click();
   await panel.getByRole("button", { name: "保存", exact: true }).click();
   await expect(panel.getByText("已配置")).toBeVisible();
-  await panel.getByText("检测模型列表").click();
+  await panel.getByRole("button", { name: "检测模型列表" }).click();
   await expect(panel.getByRole("status")).toContainText("2 个模型");
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
   await page.keyboard.press("Escape");

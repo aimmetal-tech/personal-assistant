@@ -72,6 +72,10 @@ type Props = {
   setTheme: (t: Theme) => void;
 };
 
+function serviceAddress(url: string) {
+  return url.trim().replace(/\/+$/, "");
+}
+
 export function Settings({
   config: c,
   update,
@@ -241,10 +245,14 @@ export function Settings({
             value={draft[k]}
             placeholder={placeholder}
             onChange={(e) => {
+              const addressChanged =
+                k === "url" &&
+                serviceAddress(e.target.value) !== serviceAddress(draft.url);
               edit({
                 ...draft,
                 [k]: e.target.value,
-                ...(k === "name" ? {} : { models: [], key: "" }),
+                ...(addressChanged && { key: "" }),
+                ...((addressChanged || k === "modelsPath") && { models: [] }),
               });
               note("");
             }}
@@ -407,13 +415,7 @@ export function Settings({
                           className="pr-10"
                           autoComplete="new-password"
                           placeholder={
-                            draft.id &&
-                            base &&
-                            ["url", "modelsPath", "apiPath", "chatPath"].every(
-                              (k) =>
-                                draft[k as keyof Provider] ===
-                                base[k as keyof Provider],
-                            )
+                            draft.id && serviceAddress(draft.url) === base?.url
                               ? "已配置，留空保留"
                               : "输入密钥"
                           }

@@ -120,16 +120,12 @@ async def validate(data, previous, production):
         raise AssistantError("请输入模型列表路径")
     item.apiPath = item.apiPath.rstrip("/")
     item.chatPath = item.chatPath.rstrip("/")
-    if (
-        not item.key
-        and previous
-        and all(
-            previous[k] == getattr(item, k) for k in ("url", "chatPath", "apiPath", "modelsPath")
-        )
-    ):
+    if not item.key and previous:
+        if previous["url"] != item.url:
+            raise AssistantError("请为新的服务地址填写 API 密钥")
         item.key = previous["key"]
     if not item.key or not item.key.isascii() or not item.key.isprintable() or " " in item.key:
-        raise AssistantError("请填写有效的 API 密钥，更改地址或路径后需重新输入")
+        raise AssistantError("请填写有效的 API 密钥")
     item.models = list(dict.fromkeys(m.strip() for m in item.models if m.strip()))
     return item.model_dump()
 

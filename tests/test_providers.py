@@ -37,6 +37,18 @@ async def test_catalog(tmp_path, monkeypatch):
         assert (
             await c.put(path, json={**provider, "url": "https://other.example"})
         ).status_code == 400
+        changed = {
+            **provider,
+            "url": provider["url"] + "/",
+            "chatPath": "/chat",
+            "apiPath": "/api",
+            "modelsPath": "/api/models",
+        }
+        result = await c.put(path, json=changed)
+        assert result.is_success and "test-only" not in result.text
+        saved = settings.read_settings()
+        assert saved["LLM_API_KEY"] == saved["DASHSCOPE_API_KEY"] == "test-only"
+        assert saved["LLM_BASE_URL"] == provider["url"] + "/chat"
         assert (await c.put(path, json={**provider, "key": "changed"})).status_code == 200
         saved = settings.read_settings()
         assert saved["LLM_API_KEY"] == saved["DASHSCOPE_API_KEY"] == "changed"
@@ -56,7 +68,9 @@ async def test_detect(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "send", request)
     item = await providers.validate(DEEP, None, False)
-    assert await providers.detect(item, False) == {"models": ["m", "n"]}
+    draft = {**item, "key": "", "chatPath": "/other"}
+    validated = await providers.validate(draft, item, False)
+    assert await providers.detect(validated, False) == {"models": ["m", "n"]}
     legacy = {
         "LLM_BASE_URL": "https://api.deepseek.com/anthropic",
         "LLM_MODEL": "m",
