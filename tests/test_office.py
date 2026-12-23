@@ -58,3 +58,30 @@ async def test_word(office, tmp_path):
             file_id=fid,
             params={"blocks": [{"type": "cell", "table": 0, "row": 0, "col": 2, "text": "wrong"}]},
         )
+
+
+async def test_deck(office):
+    await office("load_skill", skill="powerpoint")
+    doc = await office(
+        "ppt_create", params={"slides": [{"title": "计划", "body": "第一周"}, {"title": "目标"}]}
+    )
+    assert doc["check"]["pages"] == 2
+    edit = await office(
+        "ppt_edit",
+        file_id=doc["file_id"],
+        params={"slides": [{"index": 0, "elements": [{"shape": 0, "text": "完成", "left": -1}]}]},
+    )
+    assert edit["check"]["warnings"][0][-1] == "越界"
+    data = await office("ppt_read", file_id=edit["file_id"])
+    assert data["slides"][0][1][0][1] == "完成"
+    copy = await office(
+        "ppt_template", file_id=doc["file_id"], params={"slides": [{"title": "总结"}]}
+    )
+    assert copy["version"] == 1 and copy["check"]["pages"] == 3
+    changed = await office(
+        "ppt_edit", file_id=doc["file_id"], params={"slides": [{"index": 0, "title": "替换"}]}
+    )
+    assert (await office("ppt_read", file_id=changed["file_id"]))["slides"][0][1] == [
+        [0, "替换"],
+        [1, "第一周"],
+    ]

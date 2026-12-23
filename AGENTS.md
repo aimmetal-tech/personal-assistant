@@ -49,6 +49,7 @@ digital-assistant/
 |-- assistant/office/              受限 Office 工具、版本写入与结构检查
 |-- assistant/skills/word/SKILL.md  Word 内容与格式操作规范
 |-- tests/test_office.py           Office 技能调用与文档往返验证
+|-- assistant/skills/powerpoint/SKILL.md  幻灯片内容、母版与布局规范
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存
