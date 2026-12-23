@@ -248,6 +248,7 @@ class Assistant:
                 budget=self.budget,
                 compress=self.compress and not full and (not self.timeline or not state["batches"]),
                 rolling=self.timeline is not None,
+                web=self.timeline is not None,
                 supports=supports,
                 memory_enabled=self.memory.client is not None,
                 full=full,

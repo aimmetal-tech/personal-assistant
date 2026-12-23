@@ -340,3 +340,21 @@ async def test_recall_after_side_update_during_compression(tmp_path, embeddings)
         main.clear()
         await app.recall(state)
         assert app.memories[0]["value"] == "绿茶"
+
+
+@pytest.mark.parametrize("side", [False, True])
+async def test_web_discussion_policy(tmp_path, side):
+    with (
+        closing(Timeline(tmp_path)) as main,
+        closing(Memory(tmp_path / "memory.sqlite", None)) as memory,
+    ):
+        cid = main.create_side() if side else "main"
+        with closing(Timeline(tmp_path, cid)) as timeline:
+            model = CalendarModel(["done", "done"])
+            app = Assistant(model, memory, {}, None, variant="A", timeline=timeline)
+            for i, text in enumerate(["怎么安排复习？比较两种方案", "简单确认一下"]):
+                await app.turn(text, "web:" + cid, DAY, source=str(i))
+                prompt = model.prompts[-1][0].text
+                assert "比较取舍并推荐" in prompt and "操作确认直接简答" in prompt
+                assert "建议不代表授权" in prompt and "最终回复用简短自然语言" not in prompt
+                assert not app.trace["tools"]
