@@ -14,10 +14,10 @@ digital-assistant/
 |           |-- Guide.tsx, ProfileFields.tsx  八步引导与可编辑个人资料
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
-|           |-- chat/                      日期导航、虚拟滚动、开场问候、三点等待气泡和待处理消息
+|           |-- chat/                      主对话与旁聊导航、右栏历史、清空确认、虚拟滚动、开场问候、三点等待气泡和待处理消息
 |           |   `-- NameChoices.tsx        对话内点选名字与自定义命名
 |           `-- settings/                  个人资料、模型选择、服务商与独立草稿
-|-- tests/preview.py              独立回环登录预览与模拟对话连接测试（跳过公网 IP 判定）与千轮合成资料
+|-- tests/preview.py              独立回环登录预览与模拟对话、标题与连接测试（跳过公网 IP 判定）与千轮合成资料
 |-- assistant/outbound.py         公网地址校验及连接固定，Messages 使用 httpx2，其他服务使用 httpx
 |-- web/profile.py                个人资料、引导进度、连接测试、旁聊自动标题、开场与命名回复生成、命名识别
 |-- web/providers.py              服务商库与模型列表

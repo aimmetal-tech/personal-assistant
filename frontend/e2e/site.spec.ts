@@ -235,6 +235,7 @@ test("navigate a thousand real turns without mounting the full timeline", async 
   const log = page.getByRole("log");
   await expect(log.locator('[data-seq="1000"]')).toBeInViewport();
   expect(await log.locator("article").count()).toBeLessThan(35);
+  await page.getByLabel("对话详情").click();
   const archive = page.getByLabel("历史记录");
   await archive.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
@@ -322,4 +323,59 @@ test("mobile navigation, themes and draft warning", async ({ page }) => {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);
+});
+
+test("independent side conversations and confirmed clear", async ({ page }) => {
+  await register(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.fill("主对话草稿");
+  await click("新建旁聊");
+  await expect(input).toHaveValue("");
+  await input.fill("旁聊原文");
+  await click("发送");
+  await click("主对话");
+  await expect(input).toHaveValue("主对话草稿");
+  await expect(page.getByRole("log")).not.toContainText("旁聊原文");
+  await click("模拟主题");
+  await expect(page.getByRole("log")).toContainText("收到：旁聊原文");
+  const ids: string[] = [];
+  await page.route(
+    "**/api/chat",
+    (route) => {
+      ids.push(route.request().postDataJSON().request_id);
+      return route.abort();
+    },
+    { times: 2 },
+  );
+  await input.fill("待办");
+  await click("发送");
+  await expect(input).toHaveValue("待办");
+  await click("主对话");
+  await click("模拟主题");
+  await expect(input).toHaveValue("待办");
+  await click("发送");
+  await expect.poll(() => ids.length).toBe(2);
+  expect(ids[0]).toBe(ids[1]);
+  await click("管理模拟主题");
+  await click("重命名");
+  await page.getByLabel("旁聊标题").fill("旅行");
+  await click("保存");
+  await click("主对话");
+  await click("对话详情");
+  await click("清空聊天记录");
+  await click("取消");
+  await expect(page.getByRole("log")).toContainText("起个什么名字");
+  await click("清空聊天记录");
+  await click("清空记录");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("log").locator("article")).toHaveCount(0);
+  await click("旅行");
+  await expect(page.getByRole("log")).toContainText("收到：旁聊原文");
+  await click("管理旅行");
+  await click("删除旁聊");
+  await click("确认删除");
+  await expect(page.getByRole("button", { name: "旅行" })).toHaveCount(0);
 });

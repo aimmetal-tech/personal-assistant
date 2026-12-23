@@ -15,6 +15,12 @@ import {
   ClipboardList,
   FileText,
   History,
+  Plus,
+  Ellipsis,
+  Trash2,
+  LoaderCircle,
+  MessagesSquare,
+  MessageSquare,
   Menu,
   PanelLeft,
   Settings as Gear,
@@ -23,6 +29,14 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "../ui/dialog";
+import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
 import { NameChoices } from "./NameChoices";
 import portrait from "../../kuakua.jpg";
 import { Button } from "../ui/button";
@@ -156,28 +170,360 @@ function Archive({
     </div>
   );
 }
-export function Chat({
-  config,
-  setProfile,
-  open,
-  setTheme,
-}: {
+type Props = {
   config: Config;
   setProfile: (p: Config["profile"]) => void;
   open: (tab: Tab) => void;
   setTheme: (t: Theme) => void;
-}) {
+};
+type Conversation = {
+  id: string;
+  title: string;
+  pending: boolean;
+  titling: boolean;
+};
+type Retry = { text: string; request_id: string };
+type Saved = {
+  retry?: Retry | null;
+  draft: string;
+  anchor?: number;
+  offset: number;
+};
+const main = { id: "main", title: "主对话", pending: false, titling: false };
+type Action = { kind: "rename" | "delete" | "clear"; row: Conversation };
+export function Chat(props: Props) {
+  const [rows, setRows] = useState([main]);
+  const [current, select] = useState("main");
+  const [running, setRunning] = useState<string[]>([]);
+  const [version, reset] = useState(0);
   const [sidebar, toggle] = useState(() => innerWidth >= 768);
+  const [saved, setSaved] = useState<Record<string, Saved>>({});
+  const discarded = useRef(new Set<string>());
+  const [error, fail] = useState("");
+  const seq = useRef(0);
+  const refresh = useCallback(async () => {
+    const n = ++seq.current;
+    try {
+      const result = await api<Conversation[]>("conversations");
+      if (n === seq.current) {
+        setRows(result);
+        select((id) => (result.some((r) => r.id === id) ? id : "main"));
+      }
+    } catch (e) {
+      fail(message(e));
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [refresh]);
+  const polling =
+    running.length > 0 || rows.some((r) => r.pending || r.titling);
+  useEffect(() => {
+    if (polling) {
+      const timer = setInterval(refresh, 1500);
+      return () => clearInterval(timer);
+    }
+  }, [polling, refresh]);
+  const [action, setAction] = useState<Action | null>(null);
+  const [menu, showMenu] = useState("");
+  const [title, setTitle] = useState("");
+  const [working, work] = useState(false);
+  function change(id: string) {
+    select(id);
+    if (innerWidth < 768) toggle(false);
+  }
+  async function create() {
+    work(true);
+    try {
+      const { id } = await api<{ id: string }>("conversations", {});
+      ++seq.current;
+      setRows((old) => [
+        main,
+        { ...main, id, title: "新旁聊" },
+        ...old.slice(1),
+      ]);
+      change(id);
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      work(false);
+    }
+  }
+  async function confirm() {
+    if (!action) return;
+    work(true);
+    const { kind, row } = action;
+    try {
+      const path = "conversations/" + row.id;
+      if (kind === "rename") await api(path, { title }, "PATCH");
+      else {
+        await api(
+          path + (kind === "clear" ? "/history" : ""),
+          undefined,
+          "DELETE",
+        );
+        if (current === row.id) discarded.current.add(row.id);
+        setSaved((old) => {
+          const copy = { ...old };
+          delete copy[row.id];
+          return copy;
+        });
+        if (kind === "clear") reset((v) => v + 1);
+        else if (current === row.id) change("main");
+      }
+      setAction(null);
+      await refresh();
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      work(false);
+    }
+  }
+  function item(row: Conversation) {
+    const primary = row.id === "main";
+    const busy = row.pending || running.includes(row.id);
+    return (
+      <div
+        key={row.id}
+        className={cn(
+          "flex items-center rounded-xl hover:bg-accent",
+          current === row.id && "bg-accent",
+        )}
+      >
+        <button
+          aria-current={current === row.id ? "page" : undefined}
+          className="flex flex-1 min-w-0 gap-2.5 items-center px-3 py-3 text-sm"
+          onClick={() => change(row.id)}
+        >
+          {primary ? (
+            <MessagesSquare size={17} />
+          ) : (
+            <MessageSquare size={16} className="shrink-0" />
+          )}
+          <span className="truncate">{row.title}</span>
+          {busy && (
+            <LoaderCircle
+              aria-label="生成中"
+              className="ml-auto size-4 animate-spin shrink-0"
+            />
+          )}
+        </button>
+        {!primary && (
+          <Popover
+            open={menu === row.id}
+            onOpenChange={(v) => showMenu(v ? row.id : "")}
+          >
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={"管理" + row.title}
+              >
+                <Ellipsis />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-36 p-1">
+              <Button
+                variant="ghost"
+                className="w-full"
+                onClick={() => {
+                  showMenu("");
+                  setTitle(row.title);
+                  setAction({ kind: "rename", row });
+                }}
+              >
+                重命名
+              </Button>
+              <Button
+                disabled={busy}
+                variant="ghost"
+                className="w-full text-destructive"
+                onClick={() => {
+                  showMenu("");
+                  setAction({ kind: "delete", row });
+                }}
+              >
+                删除旁聊
+              </Button>
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
+    );
+  }
+  const navigation = (
+    <nav className="px-3 flex flex-col flex-1 min-h-0" aria-label="对话导航">
+      {item(rows[0])}
+      <div className="flex justify-between items-center mt-5 mb-1 pl-3 text-sm text-muted-foreground">
+        旁聊
+        <Button
+          disabled={working || props.config.profile.greeting}
+          variant="ghost"
+          size="icon"
+          aria-label="新建旁聊"
+          onClick={create}
+        >
+          <Plus />
+        </Button>
+      </div>
+      <div className="overflow-y-auto">{rows.slice(1).map(item)}</div>
+    </nav>
+  );
+  return (
+    <>
+      {rows
+        .filter((r) => r.id === current || running.includes(r.id))
+        .map((row) => (
+          <div
+            key={row.id + (row.id === "main" ? version : "")}
+            hidden={row.id !== current}
+          >
+            <Pane
+              {...props}
+              row={row}
+              activePane={row.id === current}
+              sidebar={sidebar}
+              toggle={toggle}
+              navigation={navigation}
+              saved={saved[row.id]}
+              save={(v) => {
+                if (!discarded.current.delete(row.id))
+                  setSaved((prev) => ({ ...prev, [row.id]: v }));
+              }}
+              onClear={() => setAction({ kind: "clear", row })}
+              onSend={(start) => {
+                setRunning((prev) =>
+                  start
+                    ? [...prev, row.id]
+                    : prev.filter((id) => id !== row.id),
+                );
+                if (!start) void refresh();
+              }}
+            />
+          </div>
+        ))}
+      {error && !action && (
+        <button
+          className="fixed z-50 top-3 left-1/2 bg-background p-3 text-destructive"
+          role="alert"
+          onClick={() => fail("")}
+        >
+          {error} ×
+        </button>
+      )}
+      <Dialog
+        open={!!action}
+        onOpenChange={(v) => {
+          if (!v && !working) {
+            setAction(null);
+            fail("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogTitle>
+            {action?.kind === "rename"
+              ? "重命名旁聊"
+              : action?.kind === "clear"
+                ? "清空主对话的聊天记录？"
+                : "删除旁聊？"}
+          </DialogTitle>
+          {action?.kind === "rename" ? (
+            <>
+              <DialogDescription className="sr-only">
+                修改旁聊标题
+              </DialogDescription>
+              <input
+                className="border rounded-xl px-3 py-2"
+                aria-label="旁聊标题"
+                value={title}
+                maxLength={64}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </>
+          ) : (
+            <DialogDescription className="break-words">
+              {action?.kind === "clear"
+                ? "所有主对话消息将被永久删除，且无法恢复。旁聊、个人记忆、个人资料、日程、待办和笔记将保留。"
+                : "「" +
+                  action?.row.title +
+                  "」的聊天记录将永久删除，无法恢复。已形成的记忆将保留。"}
+            </DialogDescription>
+          )}
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={working}
+              onClick={() => {
+                setAction(null);
+                fail("");
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              variant={action?.kind === "rename" ? "default" : "destructive"}
+              disabled={working || (action?.kind === "rename" && !title.trim())}
+              onClick={confirm}
+            >
+              {action?.kind === "rename"
+                ? "保存"
+                : action?.kind === "clear"
+                  ? "清空记录"
+                  : "确认删除"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+function Pane({
+  config,
+  setProfile,
+  open,
+  setTheme,
+  row,
+  activePane,
+  sidebar,
+  toggle,
+  navigation,
+  saved,
+  save,
+  onClear,
+  onSend,
+}: Props & {
+  row: Conversation;
+  activePane: boolean;
+  sidebar: boolean;
+  toggle: (v: boolean) => void;
+  navigation: React.ReactNode;
+  saved?: Saved;
+  save: (v: Saved) => void;
+  onClear: () => void;
+  onSend: (start: boolean) => void;
+}) {
+  const [details, show] = useState(false);
+  const cid = row.id;
+  const query = cid === "main" ? "" : "?conversation_id=" + cid;
+  const initial = useRef(saved);
   const [page, setPage] = useState<Page>({ turns: [] });
   const [dates, setDates] = useState<Dates>({ days: [], next_before: null });
-  const [text, type] = useState(""),
+  const [text, type] = useState(saved?.draft ?? ""),
     [sending, send] = useState(false),
     [ready, init] = useState(false);
   const [notice, notify] = useState(""),
     [away, detach] = useState(false);
   const [greetError, failedGreeting] = useState("");
   const [skipGreeting, setSkipGreeting] = useState(false);
-  const greeting = config.profile.greeting;
+  const greeting = cid === "main" && config.profile.greeting;
   useEffect(() => {
     if (!greeting || greetError) return;
     let active = true;
@@ -195,7 +541,7 @@ export function Chat({
   const [pending, echo] = useState("");
   const input = useRef<HTMLTextAreaElement>(null),
     scroller = useRef<HTMLDivElement>(null);
-  const retry = useRef<{ text: string; request_id: string } | null>(null);
+  const retry = useRef<Retry | null>(saved?.retry ?? null);
   const ticket = useRef(0),
     loading = useRef(false),
     dateTicket = useRef(0),
@@ -213,7 +559,7 @@ export function Chat({
   const relative = useRef(0);
   const latest = useCallback(
     async (anchor?: number, preserve = false) => {
-      let offset = 0;
+      let offset = !ready ? (initial.current?.offset ?? 0) : 0;
       if (preserve) {
         const position = list.scrollOffset ?? 0;
         const row = list.getVirtualItems().find((v) => v.end > position);
@@ -230,7 +576,9 @@ export function Chat({
       loading.current = true;
       try {
         const result = await api<Page>(
-          "history" + (anchor ? "?anchor=" + anchor : ""),
+          "history" +
+            query +
+            (anchor ? (query ? "&" : "?") + "anchor=" + anchor : ""),
         );
         if (ticket.current !== id) return;
         relative.current = offset;
@@ -252,27 +600,34 @@ export function Chat({
         if (ticket.current === id) loading.current = false;
       }
     },
-    [list, page.next_after, ready, page.pending, setProfile],
+    [query, list, page.next_after, ready, page.pending, setProfile],
   );
-  const archive = useCallback(async (before?: string | null) => {
-    if (before && dateBusy.current) return;
-    const id = ++dateTicket.current;
-    dateBusy.current = true;
-    try {
-      const r = await api<Dates>(
-        "history/dates" + (before ? "?before=" + before : ""),
-      );
-      if (id === dateTicket.current)
-        setDates((d) => (before ? { ...r, days: [...d.days, ...r.days] } : r));
-    } catch (e) {
-      notify(message(e));
-    } finally {
-      if (id === dateTicket.current) dateBusy.current = false;
-    }
-  }, []);
+  const archive = useCallback(
+    async (before?: string | null) => {
+      if (before && dateBusy.current) return;
+      const id = ++dateTicket.current;
+      dateBusy.current = true;
+      try {
+        const r = await api<Dates>(
+          "history/dates" +
+            query +
+            (before ? (query ? "&" : "?") + "before=" + before : ""),
+        );
+        if (id === dateTicket.current)
+          setDates((d) =>
+            before ? { ...r, days: [...d.days, ...r.days] } : r,
+          );
+      } catch (e) {
+        notify(message(e));
+      } finally {
+        if (id === dateTicket.current) dateBusy.current = false;
+      }
+    },
+    [query],
+  );
   useEffect(() => {
     if (!ready && !greeting) {
-      void latest();
+      void latest(initial.current?.anchor);
       void archive();
     }
   }, [latest, archive, ready, greeting]);
@@ -318,7 +673,11 @@ export function Chat({
     loading.current = true;
     try {
       const r = await api<Page>(
-        "history?" + (back ? "before" : "after") + "=" + cursor,
+        "history" +
+          (query ? query + "&" : "?") +
+          (back ? "before" : "after") +
+          "=" +
+          cursor,
       );
       if (ticket.current === id)
         setPage((prev) =>
@@ -351,6 +710,7 @@ export function Chat({
       open(config.catalog.providers.length ? "LLM" : "providers");
       return;
     }
+    onSend(true);
     send(true);
     notify("");
     if (!choice) type("");
@@ -365,7 +725,11 @@ export function Chat({
       const answer = await api<{
         forgotten?: boolean;
         profile?: Config["profile"];
-      }>("chat", choice ? { ...data, naming: invitation?.seq } : data);
+      }>("chat", {
+        ...data,
+        conversation_id: cid,
+        ...(choice ? { naming: invitation?.seq } : {}),
+      });
       if (answer.profile) setProfile(answer.profile);
       if (answer.forgotten) {
         setPage({ turns: [] });
@@ -383,6 +747,7 @@ export function Chat({
       await latest(undefined, true);
       echo("");
       send(false);
+      onSend(false);
       void archive();
       input.current?.focus();
     }
@@ -393,6 +758,19 @@ export function Chat({
   const items = list.getVirtualItems();
   const active =
     turns[items.find((i) => i.end > (list.scrollOffset ?? 0))?.index ?? 0]?.day;
+  const snapshot = useRef<Saved>({ draft: "", offset: 0 });
+  useLayoutEffect(() => {
+    const pos = list.scrollOffset ?? 0;
+    const first = list.getVirtualItems().find((i) => i.end > pos);
+    snapshot.current = {
+      retry: retry.current,
+      draft: text,
+      anchor: away && first ? turns[first.index]?.seq : undefined,
+      offset: away && first ? pos - first.start : 0,
+    };
+  });
+  const persist = useRef(save);
+  useLayoutEffect(() => () => persist.current(snapshot.current), []);
   const empty = !turns.length && !pending;
   const llm = config.settings.LLM;
   const name = config.profile.fields.assistantName;
@@ -430,21 +808,7 @@ export function Chat({
                   <PanelLeft />
                 </Button>
               </div>
-              <div className="flex items-center gap-2 px-6 mt-3 mb-2 text-muted-foreground text-xs">
-                <History size={15} />
-                历史记录
-              </div>
-              <Archive
-                active={active}
-                dates={dates}
-                more={() => dates.next_before && archive(dates.next_before)}
-                jump={(n) => {
-                  if (!sending) {
-                    mobileClose();
-                    void latest(n);
-                  }
-                }}
-              />
+              {activePane && navigation}
               <div className="border-t p-3 space-y-1">
                 <Button
                   variant="ghost"
@@ -488,7 +852,7 @@ export function Chat({
               <Menu />
             </Button>
           )}
-          <span className="font-semibold text-base truncate">{name}</span>
+          <span className="font-semibold text-base truncate">{row.title}</span>
           <Button
             className="ml-auto"
             variant="ghost"
@@ -504,6 +868,15 @@ export function Chat({
           >
             <Sun className="dark:hidden" />
             <Moon className="hidden dark:block" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="对话详情"
+            aria-expanded={details}
+            onClick={() => show(!details)}
+          >
+            <History />
           </Button>
         </header>
         <div
@@ -717,6 +1090,52 @@ export function Chat({
           )}
         </div>
       </main>
+      {details && activePane && (
+        <>
+          <button
+            className="fixed inset-0 bg-black/30 z-30 md:hidden"
+            aria-label="关闭详情"
+            onClick={() => show(false)}
+          />
+          <aside className="absolute right-0 md:relative z-30 flex flex-col shrink-0 bg-background border-l h-full w-[270px]">
+            <div className="flex justify-between items-center p-4 font-semibold">
+              历史记录
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="收起详情"
+                onClick={() => show(false)}
+              >
+                <X />
+              </Button>
+            </div>
+            <Archive
+              active={active}
+              dates={dates}
+              more={() => dates.next_before && archive(dates.next_before)}
+              jump={(n) => {
+                if (!sending) {
+                  if (innerWidth < 768) show(false);
+                  void latest(n);
+                }
+              }}
+            />
+            {cid === "main" && (
+              <div className="p-3 border-t">
+                <Button
+                  disabled={sending || page.pending || greeting || empty}
+                  className="text-destructive hover:text-destructive w-full justify-start"
+                  variant="ghost"
+                  onClick={onClear}
+                >
+                  <Trash2 />
+                  清空聊天记录
+                </Button>
+              </div>
+            )}
+          </aside>
+        </>
+      )}
     </div>
   );
 }

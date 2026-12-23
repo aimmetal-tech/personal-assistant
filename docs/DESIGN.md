@@ -1,5 +1,11 @@
 # Always-on 私人助理技术设计
 
+## Web 对话
+
+账号内主对话为 main，旁聊使用独立 ID。POST /api/conversations 创建旁聊，GET 获取标题和运行状态，PATCH 或 DELETE /api/conversations/{id} 管理旁聊。DELETE /api/conversations/main/history 仅清空主对话。聊天请求体与历史查询通过 conversation_id 选择对话，省略时使用 main。
+
+每个对话独立持有历史、游标、摘要和工具指代。账号共用个人资料、记忆与业务库。不同对话并行执行，压缩后重新检索记忆。标题任务只读取首条消息，手动改名优先。旧库首次打开时迁入主对话，保留全局消息序号。
+
 本文按仓库当前实现说明一次请求如何处理、数据如何存放，以及如何复核模型行为。启动和配置见 [README](../README.md)，目录与模块职责见 [AGENTS.md](../AGENTS.md)，量化结果见[持续对话与后台记忆验收](ALWAYS_ON_EVALUATION.md)，运行状态见[交接说明](HANDOFF.md)。[原计划](PLAN.md)和[开发前的技术设计](https://github.com/aimmetal-tech/personal-assistant/blob/99f03bd/docs/DESIGN.md)保留供对照。
 
 ## 两个独立进程
@@ -39,7 +45,7 @@
 
 ## 网页持续对话的存储
 
-[时间线](../assistant/timeline.py)在 `checkpoints.sqlite` 维护 `web_turns`、`web_state` 和 `web_sources`，分别保存每轮记录、最新工作状态和来源。网页写进程使用资料目录内的独立 SQLite 锁，图的节点快照仅用于本轮执行。每次写操作发送前先记录操作 ID，进程中断后用业务库回执还原已确认对象。`processed` 只证明记忆提取完成，网页仅对完整有效的回复重放。终端保留原检查点。
+[时间线](../assistant/timeline.py)在 `checkpoints.sqlite` 维护 `web_turns`、`conversations` 和 `web_sources`，分别保存每轮记录、最新工作状态和来源。网页写进程使用资料目录内的独立 SQLite 锁，图的节点快照仅用于本轮执行。每次写操作发送前先记录操作 ID，进程中断后用业务库回执还原已确认对象。`processed` 只证明记忆提取完成，网页仅对完整有效的回复重放。终端保留原检查点。
 
 ## 状态与数据归属
 
@@ -47,7 +53,7 @@
 
 | 位置 | 关键字段 | 实际约束 |
 | --- | --- | --- |
-| `checkpoints.sqlite` 的 `web_turns`、`web_state`、`web_sources`、`web_objects`、`web_stale`、`web_advice` | 请求、序号、状态、回执、摘要进度、有效来源和归纳依赖 | 只保存一份最新工作状态，历史按序号分页。数据变更后旧状态退出推理，撤销另影响展示和重放。 |
+| `checkpoints.sqlite` 的 `web_turns`、`conversations`、`web_sources`、`web_objects`、`web_stale`、`web_advice` | 请求、序号、状态、回执、摘要进度、有效来源和归纳依赖 | 每个对话保存一份最新工作状态，历史按序号分页。数据变更后旧状态退出推理，撤销另影响展示和重放。 |
 | `checkpoints.sqlite` 的终端检查点 | 图状态中的 `messages`、`request`、`source`、`day`、`active`、`summary`、`through`、`dependencies`、`batches` | 由 AsyncSqliteSaver 保存。`active` 记录各类最近成功写入的对象，`dependencies` 追踪消息依赖的记忆来源。 |
 | `memory.sqlite` 的 `facts` | `id`、`key`、`scope`、`value`、`source`、`fingerprint`、`labels`、`embedding`、`model` | 每个属性和范围选取 ID 最大的版本。FTS5 表 `lexical` 用相同的行 ID 保存词项。 |
 | `memory.sqlite` 的 `processed`、`repetitions` | 来源 ID、消息摘要、撤销标志、重述与事实 ID 的映射 | 校验消息重放，遗忘时找到原始来源和重复来源。 |

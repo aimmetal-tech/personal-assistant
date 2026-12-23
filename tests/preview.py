@@ -1,5 +1,6 @@
 """Disposable loopback test harness. Never packaged in the production image."""
 
+import asyncio
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from unittest.mock import patch
 import httpx
 import uvicorn
 from cryptography.fernet import Fernet
+from langchain_core.messages import AIMessage
 from starlette.responses import JSONResponse
 
 from assistant.timeline import Timeline
@@ -57,6 +59,14 @@ async def preview_reply(saved, *, opening=None, name=None):
     if name is None:
         return "你好呀，很高兴认识你！你想给我起个什么名字？"
     return f"我喜欢{name}这个名字！"
+
+
+async def preview_chat(timeline, source, text, settings, account):
+    state = timeline.begin(source, text, date.today().isoformat())
+    await asyncio.sleep(0.6)
+    reply = "收到：" + text
+    timeline.finish({**state, "source": source, "messages": [AIMessage(reply)], "dependencies": {}})
+    return JSONResponse({"reply": reply})
 
 
 def serve(root):
@@ -113,6 +123,9 @@ def serve(root):
     with (
         patch("assistant.outbound.public_ip", lambda address: True),
         patch("web.profile.test_connection"),
+        patch("web.profile.chosen_name", return_value=None),
+        patch("web.server.chat", preview_chat),
+        patch("web.profile.conversation_title", return_value=("模拟主题", {})),
         patch("web.profile.onboarding_reply", preview_reply),
     ):
         uvicorn.run(wrapper, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
