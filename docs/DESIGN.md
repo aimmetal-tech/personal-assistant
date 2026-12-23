@@ -2,6 +2,10 @@
 
 ## Web 对话
 
+聊天页按账号订阅 `GET /api/events`，沿用 X-Assistant、X-Account 和 X-Kuakua-Instance。服务端以 text/event-stream 推送单行 JSON。sync 携带对话列表和需要刷新历史的对话 ID，首次连接及重连同步全部状态。phase 只有对话 ID 和阶段，reset 通知旧页面重新加载。空闲连接每 15 秒发送注释保活，不查询聊天状态。
+
+Web 对话决策通过 Messages SSE 接收分块。首块前等待，thinking、tool_use 和 text 分别触发思考、准备工具、输出动画。工具执行时按实际业务切换状态。浏览器不接收推理内容和工具参数。完整回复校验后写入时间线，按 Markdown 展示。断流或工具参数不完整时不执行本次调用。
+
 账号内主对话为 main，旁聊使用独立 ID。POST /api/conversations 创建旁聊，GET 获取标题和运行状态，PATCH 或 DELETE /api/conversations/{id} 管理旁聊。聊天请求体与历史查询通过 conversation_id 选择对话，省略时使用 main。
 
 POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料获取 instance，后续请求携带 X-Kuakua-Instance，重置后旧页面不能写回数据。重置时排除并发请求、标题任务、后台整理和本机终端。先持久化重置标记，再删除当前账号的四个 SQLite 数据库及日志，最后清除标记。中途失败后仅允许原账号或原本机资料目录继续完成重置。

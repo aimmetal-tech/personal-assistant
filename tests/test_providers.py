@@ -189,3 +189,98 @@ async def test_account_messages_sdk_pins_peer_and_parses_usage(monkeypatch):
         assert reply.text == "OK"
         assert usage.calls[0]["output"] == 5
         assert usage.calls[0]["cache_read"] == 3328
+
+
+@pytest.mark.parametrize("mode", ["ok", "interrupted", "partial", "wrong_stop"])
+async def test_messages_stream_phases(monkeypatch, mode):
+    config = settings.UserSettings(
+        {"LLM_BASE_URL": "https://provider.test", "LLM_API_KEY": "test", "LLM_MODEL": "test"}
+    )
+
+    async def dns(*args, **kwargs):
+        return [(0, 0, 0, "", ("1.1.1.1", 443))]
+
+    async def send(self, request):
+        assert json.loads(await request.aread())["stream"]
+        events = [
+            {
+                "type": "message_start",
+                "message": {
+                    "type": "message",
+                    "id": "msg",
+                    "role": "assistant",
+                    "model": "test",
+                    "content": [],
+                    "usage": {"input_tokens": 17, "output_tokens": 1},
+                },
+            }
+        ]
+        for i, (block, delta) in enumerate(
+            [
+                (
+                    {"type": "thinking", "thinking": "", "signature": ""},
+                    {"type": "thinking_delta", "thinking": "private"},
+                ),
+                ({"type": "text", "text": ""}, {"type": "text_delta", "text": "好"}),
+                (
+                    {"type": "tool_use", "id": "abc", "name": "note_search", "input": {}},
+                    {"type": "input_json_delta", "partial_json": '{"query":"test"}'},
+                ),
+            ]
+        ):
+            events.extend(
+                [
+                    {"type": "content_block_start", "index": i, "content_block": block},
+                    {"type": "content_block_delta", "index": i, "delta": delta},
+                    {"type": "content_block_stop", "index": i},
+                ]
+            )
+        if mode == "partial":
+            events[-2]["delta"]["partial_json"] = '{"query":"test'
+        if mode != "interrupted":
+            events.extend(
+                [
+                    {
+                        "type": "message_delta",
+                        "delta": {
+                            "stop_reason": "end_turn" if mode == "wrong_stop" else "tool_use",
+                            "stop_sequence": None,
+                        },
+                        "usage": {"input_tokens": 17, "output_tokens": 9},
+                    },
+                    {"type": "message_stop"},
+                ]
+            )
+        return httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content="".join(
+                f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events
+            ).encode(),
+        )
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", dns)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", send)
+    async with chat_http(config) as client:
+        usage = Usage(chat_model(settings=config, http=client))
+        phases = []
+        call = usage.ask(
+            "decision",
+            [HumanMessage("查笔记")],
+            [
+                {
+                    "name": "note_search",
+                    "description": "查找",
+                    "input_schema": {"type": "object", "properties": {}},
+                }
+            ],
+            on_phase=phases.append,
+        )
+        if mode != "ok":
+            with pytest.raises(AssistantError, match="中断|未执行"):
+                await call
+            return
+        reply = await call
+        assert reply.text == "好" and reply.tool_calls[0]["args"] == {"query": "test"}
+        assert list(dict.fromkeys(phases)) == ["waiting", "thinking", "reply", "tool_input"]
+        assert usage.calls[0]["input"] == 17 and usage.calls[0]["output"] == 9

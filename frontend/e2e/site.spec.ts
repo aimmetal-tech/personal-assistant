@@ -192,37 +192,9 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await expect(
     page.getByRole("log").getByText("我喜欢夸夸这个名字！"),
   ).toBeVisible();
-  let running = false;
-  let starting = true;
-  await page.route("**/api/history", (route) => {
-    if (starting) return route.fulfill({ json: { turns: [], pending: true } });
-    return route.fulfill({
-      json: {
-        turns: [
-          {
-            seq: 1,
-            day: "2026-12-23",
-            request: "你好",
-            status: running ? "running" : "done",
-            reply: running ? null : "你好呀",
-          },
-        ],
-      },
-    });
-  });
-  await page.route("**/api/chat", (route) => {
-    running = true;
-    return route.fulfill({ json: { seq: 1 } });
-  });
   await page.getByPlaceholder("给夸夸发消息…").fill("你好");
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect.poll(() => running).toBe(true);
-  await page.reload();
-  await expect(page.getByRole("status", { name: "正在输入" })).toBeVisible();
-  starting = false;
-  await expect(page.getByText("你好", { exact: true })).toBeVisible();
-  running = false;
-  await expect(page.getByText("你好呀")).toBeVisible();
+  await expect(page.getByRole("log")).toContainText("收到：你好");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await panel.getByRole("button", { name: "账号" }).click();
   await panel.getByRole("button", { name: "退出登录" }).click();
@@ -311,8 +283,19 @@ test("mobile navigation, themes and draft warning", async ({ page }) => {
     },
     { times: 1 },
   );
+  // Drop the first stream before the snapshot. Reconnection must reconcile the stale history.
+  await page.route(
+    "**/api/events",
+    (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body: ": heartbeat\n\n",
+      }),
+    { times: 1 },
+  );
   await page.reload();
   await expect(page.getByRole("status", { name: "正在输入" })).toBeVisible();
+  await expect(page.getByText("重新连接中")).toBeVisible();
   await expect(page.getByPlaceholder("给小橘发消息…")).toBeVisible();
   await expect(page.getByRole("group", { name: "给助理取名" })).toHaveCount(0);
   await expect(page.getByRole("log")).toHaveCSS("color", "rgb(56, 64, 82)");
@@ -538,4 +521,43 @@ test("agent badge cycles at rest and opens a personal introduction", async ({
   await expect(badge).toContainText("思考中");
   await expect(page.getByRole("log")).toContainText("收到：一起聊聊");
   await expect(badge).toContainText("发会儿呆");
+});
+
+test("SSE delivers model phases without polling and restores an active chat", async ({
+  page,
+}) => {
+  await register(page);
+  const badge = page.getByRole("button", { name: "查看夸夸的简介" });
+  await expect(badge).toContainText("等你开口");
+  const calls: string[] = [];
+  page.on("request", (req) => {
+    if (
+      req.method() === "GET" &&
+      /api\/(history|conversations)/.test(req.url())
+    )
+      calls.push(req.url());
+  });
+  await page.getByRole("textbox", { name: "消息" }).fill("SSE测试");
+  await page.getByLabel("发送", { exact: true }).click();
+  for (const state of [
+    "等待模型",
+    "思考中",
+    "准备工具",
+    "处理笔记",
+    "正在回复",
+  ])
+    await expect(badge).toContainText(state);
+  expect(calls).toHaveLength(0);
+  await expect(page.getByRole("log")).toContainText("收到：SSE测试");
+  const response = page.waitForResponse((r) => r.url().endsWith("/api/events"));
+  await page.getByRole("textbox", { name: "消息" }).fill("SSE测试");
+  await page.getByLabel("发送", { exact: true }).click();
+  await expect(badge).toContainText("等待模型");
+  await page.reload();
+  expect((await response).headers()["content-type"]).toContain(
+    "text/event-stream",
+  );
+  await expect(badge).toContainText("处理笔记");
+  await expect(page.getByText("收到：SSE测试", { exact: true })).toHaveCount(2);
+  await expect(badge).toContainText("等你开口");
 });

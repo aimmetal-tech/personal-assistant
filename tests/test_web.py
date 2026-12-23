@@ -58,6 +58,16 @@ async def test_web_onboarding(browser, monkeypatch):
         def bind_tools(self, *args, **kwargs):
             return self
 
+        async def astream(self, messages):
+            from langchain_core.messages import AIMessageChunk
+
+            reply = await self.ainvoke(messages)
+            yield AIMessageChunk(
+                content=reply.content,
+                usage_metadata=reply.usage_metadata,
+                response_metadata={"stop_reason": "end_turn"},
+            )
+
         async def ainvoke(self, messages):
             prompts.append(messages[0].content)
             return AIMessage(
@@ -347,6 +357,16 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
         def bind_tools(self, *args, **kwargs):
             return self
 
+        async def astream(self, messages):
+            from langchain_core.messages import AIMessageChunk
+
+            reply = await self.ainvoke(messages)
+            yield AIMessageChunk(
+                content=reply.content,
+                usage_metadata=reply.usage_metadata,
+                response_metadata={"stop_reason": "end_turn"},
+            )
+
         async def ainvoke(self, messages):
             return AIMessage(
                 "暂无待办",
@@ -543,7 +563,7 @@ async def test_parallel_conversations(browser, monkeypatch):
 
     async def chat(timeline, source, text, *args):
         timeline.begin(source, text, server.today())
-        timeline.activity = "calendar" if timeline.cid == "main" else "note"
+        timeline.set_activity("calendar" if timeline.cid == "main" else "note")
         entered.add(timeline.cid)
         if len(entered) == 2:
             both.set()

@@ -17,6 +17,9 @@ import {
   Sparkles,
   Sun,
   Wind,
+  Wrench,
+  WifiOff,
+  Ellipsis,
 } from "lucide-react";
 import { Avatar } from "../Avatar";
 import {
@@ -37,11 +40,14 @@ const work = {
   preparing: [Glasses, "读消息中"],
   memory: [Brain, "回忆中"],
   context: [MessagesSquare, "梳理对话"],
+  offline: [WifiOff, "重新连接中"],
+  waiting: [Ellipsis, "等待模型"],
+  tool_input: [Wrench, "准备工具"],
   thinking: [Orbit, "思考中"],
   calendar: [CalendarDays, "处理日程"],
   todo: [ClipboardList, "处理待办"],
   note: [FileText, "处理笔记"],
-  reply: [PenLine, "整理回复"],
+  reply: [PenLine, "正在回复"],
   title: [Feather, "起标题中"],
   done: [CheckCheck, "回复好了"],
 } as const;
@@ -79,6 +85,19 @@ export function AgentBadge({
     }, 20000);
     return () => clearInterval(timer);
   }, [activity, reduced, open]);
+  const movement =
+    activity === "thinking"
+      ? { rotate: [0, -9, 6, 0], y: [0, -3, 0] }
+      : activity === "reply"
+        ? { rotate: [0, 5, 0], y: [0, 2, 0] }
+        : activity === "tool_input" ||
+            activity === "calendar" ||
+            activity === "todo" ||
+            activity === "note"
+          ? { rotate: [-5, 5, -5], y: 0 }
+          : activity === "waiting"
+            ? { scale: [1, 0.95, 1], rotate: 0, y: 0 }
+            : null;
   const [Icon, label] = activity ? work[activity] : rest[idle];
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -90,10 +109,31 @@ export function AgentBadge({
         >
           <motion.div
             className="rounded-full bg-gradient-to-b from-indigo-100/70 to-muted dark:from-indigo-400/15 ring-2 ring-background"
-            animate={{
-              rotate: reduced ? 0 : activity ? 4 : [0, -7, 6, -4][idle],
-            }}
-            transition={{ duration: reduced ? 0 : 0.5 }}
+            animate={
+              !reduced && movement
+                ? { scale: 1, ...movement }
+                : {
+                    scale: 1,
+                    y: 0,
+                    rotate: reduced || activity ? 0 : [0, -7, 6, -4][idle],
+                  }
+            }
+            transition={
+              reduced
+                ? { duration: 0 }
+                : movement
+                  ? {
+                      duration:
+                        activity === "thinking"
+                          ? 1.8
+                          : activity === "waiting"
+                            ? 1.5
+                            : 0.8,
+                      repeat: Infinity,
+                      ease: "easeInOut",
+                    }
+                  : { duration: 0.4 }
+            }
           >
             <Avatar
               alt={name}

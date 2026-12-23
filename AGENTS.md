@@ -9,14 +9,14 @@ digital-assistant/
 |   `-- src/
 |       |-- main.tsx, App.tsx, index.css   页面入口和主题
 |       |-- kuakua.webp, kuakua-idle.webp   夸夸静态和动态头像
-|       |-- lib/                           API、主题与合并样式
+|       |-- lib/                           API、SSE 订阅与重连、主题与合并样式
 |       `-- components/
 |           |-- Avatar.tsx                 头像与减少动态效果偏好
 |           |-- Guide.tsx, ProfileFields.tsx  八步引导与可编辑个人资料
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
 |           |-- chat/                      主对话与旁聊导航、左栏联动过渡、历史分页、虚拟滚动、开场问候、三点等待气泡和待处理消息
-|           |   |-- AgentBadge.tsx         头像、助理简介、当前对话状态和空闲轮换
+|           |   |-- AgentBadge.tsx         头像、助理简介、模型流式阶段动画和空闲轮换
 |           |   |-- Reply.tsx              Agent Markdown 渲染与新回复渐入
 |           |   `-- NameChoices.tsx        对话内点选名字与自定义命名
 |           `-- settings/                  个人资料、重置夸夸、模型选择、服务商与独立草稿
@@ -24,7 +24,7 @@ digital-assistant/
 |-- assistant/outbound.py         公网地址校验及连接固定，Messages 使用 httpx2，其他服务使用 httpx
 |-- web/profile.py                个人资料、引导进度、连接测试、旁聊自动标题、开场与命名回复生成、命名识别
 |-- web/providers.py              服务商库与模型列表
-|-- tests/test_providers.py       密钥、绑定、双客户端出站验证与 Messages SDK 回归
+|-- tests/test_providers.py       密钥、绑定、双客户端出站验证与 Messages SDK 流式回归
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
 |-- deploy/scripts/rehearse.sh    断网容器内模拟切换、恢复并检查真实 SQLite 副本
 |-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚
@@ -62,7 +62,7 @@ digital-assistant/
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
-|   |-- __init__.py, server.py    账号隔离重置、对话管理与活动状态、标题任务、并发调度、请求去重、待处理状态和独立的模型配置锁
+|   |-- __init__.py, server.py    账号隔离重置、对话管理与 SSE 活动推送、标题任务、并发调度、请求去重、待处理状态和独立的模型配置锁
 |   `-- dist/                     哈希静态资源和 React 入口，测试前执行前端构建
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
@@ -71,7 +71,7 @@ digital-assistant/
 |   |-- graph.py                  LangGraph 节点、工具循环、Web 活动状态与资料注入和压缩后重新检索共享记忆
 |   |-- timeline.py               多对话迁移、独立时间线、上轮建议向量、来源依赖、业务版本与中断恢复
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
-|   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量
+|   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages 流式阶段、完整工具参数和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
 |   |-- context.py                Web 回复策略、预算、滑动窗口和增量摘要
 |   |-- memory.py                 提取、临时指令及时长范围、用户事实、显式遗忘

@@ -63,7 +63,12 @@ async def preview_reply(saved, *, opening=None, name=None):
 
 async def preview_chat(timeline, source, text, settings, account):
     state = timeline.begin(source, text, date.today().isoformat())
-    await asyncio.sleep(0.6)
+    stages = ["thinking", "reply"]
+    if text == "SSE测试":
+        stages = ["waiting", "thinking", "tool_input", "note", "reply"]
+    for phase in stages:
+        timeline.set_activity(phase)
+        await asyncio.sleep(0.8 if text == "SSE测试" else 0.4)
     reply = "收到：" + text
     timeline.finish({**state, "source": source, "messages": [AIMessage(reply)], "dependencies": {}})
     return JSONResponse({"reply": reply})

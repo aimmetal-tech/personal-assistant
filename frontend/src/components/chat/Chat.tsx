@@ -39,7 +39,7 @@ import { Reply } from "./Reply";
 import { NameChoices } from "./NameChoices";
 import { AgentBadge, type Activity } from "./AgentBadge";
 import { Button } from "../ui/button";
-import { api, message, ApiError, type Config } from "@/lib/api";
+import { api, message, ApiError, subscribe, type Config } from "@/lib/api";
 import type { Tab } from "../settings/Settings";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -126,7 +126,12 @@ type Conversation = {
   pending: boolean;
   titling: boolean;
   activity?: Activity | null;
+  revision?: number;
 };
+type ChatEvent =
+  | { type: "sync"; rows: Conversation[]; history?: string }
+  | { type: "phase"; id: string; activity: Activity }
+  | { type: "reset" };
 type Retry = { text: string; request_id: string };
 type Saved = {
   retry?: Retry | null;
@@ -137,39 +142,45 @@ type Saved = {
 const main = { id: "main", title: "主对话", pending: false, titling: false };
 type Action = { kind: "rename" | "delete"; row: Conversation };
 export function Chat(props: Props) {
-  const [rows, setRows] = useState([main]);
+  const [rows, setRows] = useState<Conversation[]>([main]);
   const [current, select] = useState("main");
   const [running, setRunning] = useState<string[]>([]);
   const [sidebar, toggle] = useState(() => innerWidth >= 768);
   const [saved, setSaved] = useState<Record<string, Saved>>({});
   const discarded = useRef(new Set<string>());
   const [error, fail] = useState("");
-  const seq = useRef(0);
-  const refresh = useCallback(async () => {
-    const n = ++seq.current;
-    try {
-      const result = await api<Conversation[]>("conversations");
-      if (n === seq.current) {
-        setRows(result);
-        select((id) => (result.some((r) => r.id === id) ? id : "main"));
-      }
-    } catch (e) {
-      fail(message(e));
-    }
-  }, []);
-  useEffect(() => {
-    void refresh();
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [refresh]);
-  const polling =
-    running.length > 0 || rows.some((r) => r.pending || r.titling);
-  useEffect(() => {
-    if (polling) {
-      const timer = setInterval(refresh, 1500);
-      return () => clearInterval(timer);
-    }
-  }, [polling, refresh]);
+  const [online, connected] = useState(true);
+
+  useEffect(
+    () =>
+      subscribe<ChatEvent>((event) => {
+        if (event.type === "reset") {
+          location.reload();
+          return;
+        }
+        if (event.type === "phase") {
+          setRows((old) =>
+            old.map((r) =>
+              r.id === event.id
+                ? { ...r, pending: true, activity: event.activity }
+                : r,
+            ),
+          );
+          return;
+        }
+        setRows((old) => {
+          const revisions = new Map(old.map((r) => [r.id, r.revision ?? 0]));
+          return event.rows.map((r) => ({
+            ...r,
+            revision:
+              (revisions.get(r.id) ?? 0) +
+              Number(event.history === "*" || event.history === r.id),
+          }));
+        });
+        select((id) => (event.rows.some((r) => r.id === id) ? id : "main"));
+      }, connected),
+    [],
+  );
   const [action, setAction] = useState<Action | null>(null);
   const [menu, showMenu] = useState("");
   const [title, setTitle] = useState("");
@@ -182,12 +193,12 @@ export function Chat(props: Props) {
     work(true);
     try {
       const { id } = await api<{ id: string }>("conversations", {});
-      ++seq.current;
-      setRows((old) => [
-        main,
-        { ...main, id, title: "新旁聊" },
-        ...old.slice(1),
-      ]);
+
+      setRows((old) =>
+        old.some((r) => r.id === id)
+          ? old
+          : [old[0], { ...main, id, title: "新旁聊" }, ...old.slice(1)],
+      );
       change(id);
     } catch (e) {
       fail(message(e));
@@ -213,7 +224,6 @@ export function Chat(props: Props) {
         if (current === row.id) change("main");
       }
       setAction(null);
-      await refresh();
     } catch (e) {
       fail(message(e));
     } finally {
@@ -319,6 +329,7 @@ export function Chat(props: Props) {
             <Pane
               {...props}
               row={row}
+              online={online}
               activePane={row.id === current}
               sidebar={sidebar}
               toggle={toggle}
@@ -334,7 +345,6 @@ export function Chat(props: Props) {
                     ? [...prev, row.id]
                     : prev.filter((id) => id !== row.id),
                 );
-                if (!start) void refresh();
               }}
             />
           </div>
@@ -416,6 +426,7 @@ function Pane({
   open,
   setTheme,
   row,
+  online,
   activePane,
   sidebar,
   toggle,
@@ -425,6 +436,7 @@ function Pane({
   onSend,
 }: Props & {
   row: Conversation;
+  online: boolean;
   activePane: boolean;
   sidebar: boolean;
   toggle: (v: boolean) => void;
@@ -459,6 +471,7 @@ function Pane({
       active = false;
     };
   }, [greeting, greetError, setProfile, skipGreeting]);
+  const [historyError, setHistoryError] = useState("");
   const [pending, echo] = useState("");
   const reduced = useReducedMotion();
   const slide = {
@@ -523,6 +536,7 @@ function Pane({
         }
         greeted.current = false;
         if (sent) echo("");
+        setHistoryError("");
         setPage(result);
         init(true);
         // A reload can read the old profile while the naming reply is still being generated.
@@ -535,7 +549,7 @@ function Pane({
           if (ticket.current === id) setProfile(profile);
         }
       } catch (e) {
-        notify(message(e));
+        if (ticket.current === id) setHistoryError(message(e));
       } finally {
         if (ticket.current === id) loading.current = false;
       }
@@ -556,23 +570,13 @@ function Pane({
       void latest(initial.current?.anchor);
     }
   }, [latest, ready, greeting]);
+  const revision = row.revision ?? 0;
+  const handled = useRef(revision);
   useEffect(() => {
-    if (greeting) return;
-    const refresh = () => {
-      if (!sending && !loading.current) {
-        void latest(undefined, true);
-      }
-    };
-    const timer =
-      (page.pending || turns.some((t) => t.status === "running")) && !sending
-        ? setInterval(refresh, 1500)
-        : undefined;
-    window.addEventListener("focus", refresh);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [page.pending, turns, sending, away, latest, greeting]);
+    if (handled.current === revision || !ready) return;
+    handled.current = revision;
+    if (!greeting && !sending) void latest(undefined, true);
+  }, [revision, ready, greeting, sending, latest]);
   useLayoutEffect(() => {
     if (pending || target.current === -1) {
       list.scrollToEnd();
@@ -700,13 +704,14 @@ function Pane({
   const empty = !turns.length && !pending;
   const llm = config.settings.LLM;
   const name = config.profile.fields.assistantName;
-  const activity: Activity | null =
-    greeting && !greetError
+  const activity: Activity | null = !online
+    ? "offline"
+    : greeting && !greetError
       ? "greeting"
-      : reveal !== undefined
-        ? "done"
-        : sending || page.pending || row.pending || last?.status === "running"
-          ? (row.activity ?? "thinking")
+      : sending || page.pending || row.pending || last?.status === "running"
+        ? (row.activity ?? "preparing")
+        : reveal !== undefined
+          ? "done"
           : row.titling
             ? "title"
             : null;
@@ -944,6 +949,18 @@ function Pane({
               <ArrowDown />
               回到最新
             </Button>
+          )}
+          {historyError && (
+            <div role="alert" className="mb-2 text-sm text-muted-foreground">
+              {historyError}{" "}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void latest(undefined, true)}
+              >
+                重新加载对话
+              </Button>
+            </div>
           )}
           {notice && (
             <div

@@ -49,6 +49,69 @@ export class ApiError extends Error {
     super(message);
   }
 }
+function headers() {
+  return {
+    "X-Assistant": "web",
+    ...(instance ? { "X-Kuakua-Instance": instance } : {}),
+    ...(uid ? { "X-Account": uid } : {}),
+  };
+}
+
+export function subscribe<T>(
+  receive: (event: T) => void,
+  connection: (online: boolean) => void,
+) {
+  const controller = new AbortController();
+  let retry: number | undefined;
+  async function connect() {
+    try {
+      const response = await fetch("/api/events", {
+        headers: { ...headers(), Accept: "text/event-stream" },
+        signal: controller.signal,
+      });
+      if (response.status === 401 || response.status === 409) {
+        location.reload();
+        return;
+      }
+      if (
+        !response.ok ||
+        !response.body ||
+        !response.headers.get("content-type")?.startsWith("text/event-stream")
+      )
+        throw new TypeError("SSE unavailable");
+      const reader = response.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = "";
+      while (!controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop()!;
+        // Each server event is a single JSON data line. Comments are keepalives.
+        for (const line of lines)
+          if (line.startsWith("data:")) {
+            receive(JSON.parse(line.slice(5)));
+            connection(true);
+          }
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && !(error instanceof TypeError))
+        throw error;
+    }
+    if (!controller.signal.aborted) {
+      connection(false);
+      retry = window.setTimeout(connect, 2000);
+    }
+  }
+  void connect();
+  return () => {
+    controller.abort();
+    clearTimeout(retry);
+  };
+}
+
 export async function api<T>(
   path: string,
   data?: unknown,
@@ -57,9 +120,7 @@ export async function api<T>(
   const response = await fetch("/api/" + path, {
     method,
     headers: {
-      "X-Assistant": "web",
-      ...(instance ? { "X-Kuakua-Instance": instance } : {}),
-      ...(uid ? { "X-Account": uid } : {}),
+      ...headers(),
       ...(data ? { "Content-Type": "application/json" } : {}),
     },
     body: data ? JSON.stringify(data) : undefined,

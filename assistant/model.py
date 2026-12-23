@@ -1,10 +1,12 @@
 """Messages API settings and per-request usage accounting."""
 
+import json
 import os
 import time
 
 import httpx
 from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import message_chunk_to_message
 
 from assistant import AssistantError
 from assistant.settings import service
@@ -55,11 +57,43 @@ class Usage:
         self.model = model
         self.calls = []
 
-    async def ask(self, stage, messages, tools=None, choice=None):
+    async def ask(self, stage, messages, tools=None, choice=None, *, on_phase=None):
         runnable = self.model.bind_tools(tools, tool_choice=choice) if tools else self.model
         start = time.perf_counter()
         try:
-            result = await runnable.ainvoke(messages)
+            if on_phase is None:
+                result = await runnable.ainvoke(messages)
+            else:
+                on_phase("waiting")
+                combined = None
+                async for chunk in runnable.astream(messages):
+                    if chunk.tool_call_chunks:
+                        on_phase("tool_input")
+                    elif chunk.text:
+                        on_phase("reply")
+                    elif isinstance(chunk.content, list) and any(
+                        isinstance(b, dict)
+                        and b["type"] in ("thinking", "redacted_thinking", "reasoning")
+                        for b in chunk.content
+                    ):
+                        on_phase("thinking")
+                    combined = chunk if combined is None else combined + chunk
+                if combined is None or not combined.response_metadata.get("stop_reason"):
+                    raise AssistantError("模型回复流中断，请核对对话后重试")
+                result = message_chunk_to_message(combined)
+                # LangChain tolerates partial JSON while streaming. Only complete arguments may reach tools.
+                if result.invalid_tool_calls or (
+                    result.tool_calls and combined.response_metadata["stop_reason"] != "tool_use"
+                ):
+                    raise AssistantError("工具调用未正常结束，未执行本次调用")
+                for call in combined.tool_call_chunks:
+                    if call["args"]:
+                        try:
+                            args = json.loads(call["args"])
+                        except json.JSONDecodeError as error:
+                            raise AssistantError("工具参数不完整，未执行本次调用") from error
+                        if not isinstance(args, dict):
+                            raise AssistantError("工具参数必须是对象，未执行本次调用")
             usage = result.usage_metadata
         except (AttributeError, TypeError, KeyError, IndexError) as error:
             if isinstance(error, TypeError) and str(error).replace("`", "").startswith(

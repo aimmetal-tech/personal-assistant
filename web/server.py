@@ -27,7 +27,7 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -223,6 +223,68 @@ def create_app(host, *, root=None):
     titles = {}
     title_slots = asyncio.Semaphore(4)
 
+    listeners = {}
+
+    def publish(directory, event):
+        for queue in listeners.get(directory, ()):
+            if queue.full():
+                # A slow tab can resynchronize from the current snapshot.
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait({"type": "sync", "history": "*"})
+            queue.put_nowait(event)
+
+    def conversations(uid, directory, t):
+        activities = {}
+        for (owner, _), (conversation, running) in pending.items():
+            if owner == uid:
+                if running is None:
+                    activities.setdefault(conversation, "queued")
+                else:
+                    activities[conversation] = running.activity
+        return [
+            {
+                **dict(row),
+                "pending": row["id"] in activities,
+                "activity": activities.get(row["id"]),
+                "titling": (directory, row["id"]) in titles,
+            }
+            for row in t.db.execute(
+                "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
+            )
+        ]
+
+    async def events(request, uid, directory):
+        queue = asyncio.Queue(maxsize=64)
+        group = listeners.setdefault(directory, set())
+        group.add(queue)
+        queue.put_nowait({"type": "sync", "history": "*"})
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), 15)
+                except TimeoutError:
+                    yield ": heartbeat\n\n"
+                    continue
+                if (
+                    root is not None
+                    and not request.state.accounts.execute(
+                        "SELECT 1 FROM sessions WHERE digest=? AND user=? AND expires>unixepoch()",
+                        (request.state.session, uid),
+                    ).fetchone()
+                ):
+                    return
+                if event["type"] == "sync":
+                    with closing(Timeline(directory)) as timeline:
+                        event = {**event, "rows": conversations(uid, directory, timeline)}
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                if event["type"] == "reset":
+                    return
+        finally:
+            group.remove(queue)
+            if not group:
+                del listeners[directory]
+
     async def generate(directory, cid, settings, text):
         try:
             async with title_slots:
@@ -244,7 +306,13 @@ def create_app(host, *, root=None):
         key = (directory, cid)
         task = asyncio.create_task(generate(directory, cid, settings, text))
         titles[key] = task
-        task.add_done_callback(lambda _: titles.pop(key))
+
+        def done(_):
+            titles.pop(key)
+            publish(directory, {"type": "sync"})
+
+        task.add_done_callback(done)
+        publish(directory, {"type": "sync"})
 
     writers = {}
 
@@ -338,9 +406,16 @@ def create_app(host, *, root=None):
                 if active[uid] > 1 or any(folder == directory for folder, _ in titles):
                     raise Conflict("夸夸正在处理请求，请稍后重试")
                 reset_assistant(directory, account, uuid4().hex)
+                publish(directory, {"type": "reset"})
                 return JSONResponse({})
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
+            if path == "/api/events":
+                return StreamingResponse(
+                    events(request, uid, directory),
+                    media_type="text/event-stream",
+                    headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
+                )
             if path.startswith("/api/conversations"):
                 cid = request.path_params.get("cid", "main")
                 if request.method == "PATCH":
@@ -350,28 +425,11 @@ def create_app(host, *, root=None):
                         raise AssistantError("请输入 1 到 64 个字符的标题")
                 with closing(Timeline(directory, cid)) as t:
                     if request.method == "GET":
-                        activities = {}
-                        for (owner, _), (conversation, running) in pending.items():
-                            if owner == uid:
-                                if running is None:
-                                    activities.setdefault(conversation, "queued")
-                                else:
-                                    activities[conversation] = running.activity
-                        return JSONResponse(
-                            [
-                                {
-                                    **dict(row),
-                                    "pending": row["id"] in activities,
-                                    "activity": activities.get(row["id"]),
-                                    "titling": (directory, row["id"]) in titles,
-                                }
-                                for row in t.db.execute(
-                                    "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
-                                )
-                            ]
-                        )
+                        return JSONResponse(conversations(uid, directory, t))
                     if request.method == "POST":
-                        return JSONResponse({"id": t.create_side()})
+                        new_id = t.create_side()
+                        publish(directory, {"type": "sync"})
+                        return JSONResponse({"id": new_id})
                     if cid == "main":
                         raise Conflict("主对话不能删除或重命名")
                     if request.method == "PATCH":
@@ -384,6 +442,7 @@ def create_app(host, *, root=None):
                         if busy(cid) or locks.setdefault((uid, cid), asyncio.Lock()).locked():
                             raise Conflict("对话正在处理中，请稍后再试")
                         t.delete_side()
+                    publish(directory, {"type": "sync"})
                     return JSONResponse({})
             if path == "/api/onboarding/greeting":
                 async with lock, slots, config_lock:
@@ -508,6 +567,7 @@ def create_app(host, *, root=None):
                     raise Conflict("正在切换嵌入模型，请稍后再试")
                 lock = locks.setdefault((uid, cid), asyncio.Lock())
                 pending[uid, source] = cid, None
+                publish(directory, {"type": "sync", "history": cid})
                 try:
                     async with lock, slots:
                         settings = account.load() if account else read_settings()
@@ -516,6 +576,10 @@ def create_app(host, *, root=None):
                             closing(Timeline(directory, cid)) as timeline,
                         ):
                             pending[uid, source] = cid, timeline
+                            timeline.on_activity = lambda phase: publish(
+                                directory, {"type": "phase", "id": cid, "activity": phase}
+                            )
+                            timeline.on_activity(timeline.activity)
                             timeline.recover()
                             timeline.on_first = lambda text: schedule_title(
                                 directory, cid, settings, text
@@ -539,7 +603,7 @@ def create_app(host, *, root=None):
                                         settings, opening["reply"], text.strip()
                                     )
                                 if name:
-                                    timeline.activity = "naming"
+                                    timeline.set_activity("naming")
                                     reply = await profile.onboarding_reply(
                                         settings, opening=opening["reply"], name=name
                                     )
@@ -563,6 +627,7 @@ def create_app(host, *, root=None):
                             return await chat(timeline, source, text.strip(), settings, account)
                 finally:
                     del pending[uid, source]
+                    publish(directory, {"type": "sync", "history": cid})
             group = request.path_params["group"]
             if account and group == "worker":
                 if not isinstance(data.get("enabled"), bool):
@@ -614,6 +679,7 @@ def create_app(host, *, root=None):
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/conversations", api, methods=["GET", "POST"]),
             Route("/api/conversations/{cid}", api, methods=["PATCH", "DELETE"]),
+            Route("/api/events", api),
             Route("/api/history", api),
             Route("/api/chat", api, methods=["POST"]),
         ],

@@ -74,6 +74,7 @@ class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
         self.on_first = None
+        self.on_activity = None
         self.activity = "preparing"
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
@@ -128,6 +129,12 @@ class Timeline:
         ).fetchone():
             self.close()
             raise Conflict("对话不存在，请刷新列表")
+
+    def set_activity(self, value):
+        if self.activity != value:
+            self.activity = value
+            if self.on_activity:
+                self.on_activity(value)
 
     def create_side(self):
         cid = uuid4().hex

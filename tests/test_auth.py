@@ -300,6 +300,16 @@ async def test_llm_only_switch_and_refresh_during_reply(tmp_path, monkeypatch):
         def bind_tools(self, specs, **kwargs):
             return self
 
+        async def astream(self, messages):
+            from langchain_core.messages import AIMessageChunk
+
+            reply = await self.ainvoke(messages)
+            yield AIMessageChunk(
+                content=reply.content,
+                usage_metadata=reply.usage_metadata,
+                response_metadata={"stop_reason": "end_turn"},
+            )
+
         async def ainvoke(self, messages):
             started.set()
             await release.wait()
