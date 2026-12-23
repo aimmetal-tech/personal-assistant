@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from assistant import AssistantError, feeds
 from assistant.__main__ import SERVICE_ERRORS
+from assistant.memory import Memory, topic_keys
 from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http
 from assistant.timeline import Timeline
@@ -146,6 +147,25 @@ async def report(db, timeline, usage, fields, manual=False):
             )
 
 
+def interests(root, fields, focus):
+    path = root / "memory.sqlite"
+    if not path.exists():
+        return fields
+    tags = topic_keys(
+        " ".join(
+            [fields.get("background", ""), fields.get("goals", ""), focus, "关注领域 订阅 兴趣爱好"]
+        )
+    )
+    with closing(Memory(path, None)) as memory:
+        revoked = memory.revoked_sources()
+        matches = [
+            f["value"][:180]
+            for f in memory.active().values()
+            if f["source"] not in revoked and topic_keys(f["key"] + " " + f["scope"]) & tags
+        ]
+    return {**fields, "interests": matches[:4]} if matches else fields
+
+
 async def process(root, saved, cache, manual, phase):
     profile = saved["WEB_PROFILE"]
     with closing(feeds.database(root)) as db, closing(Timeline(root)) as timeline:
@@ -154,8 +174,10 @@ async def process(root, saved, cache, manual, phase):
             return False
         async with chat_http(saved) as http:
             usage = Usage(chat_model(settings=saved, http=http))
-            if not prefs["selected"]:
-                await feeds.select_sources(db, profile["fields"], usage)
+            if not manual and not prefs["selected"]:
+                await feeds.select_sources(
+                    db, interests(root, profile["fields"], prefs["focus"]), usage
+                )
                 usage.calls.clear()
             due = db.execute(
                 "SELECT 1 FROM feeds WHERE enabled=1 AND checked<?", (time() - 1800,)
@@ -173,7 +195,10 @@ async def process(root, saved, cache, manual, phase):
                 and feeds.articles(db)
             ):
                 phase("digest")
-            return await report(db, timeline, usage, profile["fields"], manual)
+                return await report(
+                    db, timeline, usage, interests(root, profile["fields"], prefs["focus"]), manual
+                )
+            return False
 
 
 async def scheduler(accounts, run):

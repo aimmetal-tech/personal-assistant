@@ -161,3 +161,89 @@ async def test_bad_preview_not_cached(office, tmp_path, monkeypatch):
     doc = await office("word_create", params={"blocks": [{"type": "paragraph", "text": "ok"}]})
     assert doc["check"]["layout_error"]
     assert not list((tmp_path / "files" / "previews").glob("*.pdf"))
+
+
+async def test_cross_tool_graph_and_replay(tmp_path, monkeypatch):
+    from langchain_core.messages import AIMessageChunk
+
+    from assistant import search
+    from assistant.graph import Assistant
+    from assistant.memory import Memory
+
+    async def lookup(secret, endpoint, **args):
+        assert secret == "synthetic" and endpoint == "search"
+        return [{"title": "文档", "url": "https://example.org", "content": "样例"}]
+
+    monkeypatch.setattr(search, "request", lookup)
+
+    class Script:
+        def __init__(self):
+            self.steps = iter(
+                [
+                    ("time_now", {}),
+                    ("web_search", {"query": "示例"}),
+                    ("load_skill", {"skill": "word"}),
+                    ("word_create", {"params": {"blocks": [{"type": "heading", "text": "报告"}]}}),
+                    ("load_skill", {"skill": "powerpoint"}),
+                    ("ppt_create", {"params": {"slides": [{"title": "汇报"}]}}),
+                    ("load_skill", {"skill": "excel"}),
+                    (
+                        "excel_create",
+                        {"params": {"sheets": [{"name": "结果", "rows": [["来源"], ["示例"]]}]}},
+                    ),
+                    ("", {}),
+                ]
+            )
+
+        def bind_tools(self, specs, **kwargs):
+            self.names = {s["name"] for s in specs}
+            return self
+
+        async def astream(self, messages):
+            name, args = next(self.steps)
+            if name == "time_now":
+                assert "word_create" not in self.names
+            if name:
+                assert name in self.names
+            if messages[-1].type == "tool":
+                assert messages[-1].status == "success", messages[-1].content
+            yield AIMessageChunk(
+                content="" if name else "完成",
+                tool_call_chunks=[
+                    {
+                        "name": name,
+                        "args": json.dumps(args),
+                        "id": name + str(len(messages)),
+                        "index": 0,
+                    }
+                ]
+                if name
+                else [],
+                usage_metadata={"input_tokens": 5, "output_tokens": 3, "total_tokens": 8},
+                response_metadata={"stop_reason": "tool_use" if name else "end_turn"},
+            )
+
+    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
+        phases = []
+        t.on_activity = phases.append
+        app = Assistant(
+            Script(),
+            mem,
+            {},
+            None,
+            timeline=t,
+            settings={"TAVILY_API_KEY": "synthetic"},
+            variant="A",
+            budget=16384,
+        )
+        for _ in range(2):
+            assert (
+                await app.turn(
+                    "查资料并整理成三份办公文件", "web:main", "2026-12-23", source="cross"
+                )
+                == "完成"
+            )
+        assert [r["kind"] for r in t.history()["turns"][0]["outputs"]] == ["docx", "pptx", "xlsx"]
+        assert all(p in phases for p in ["time", "web", "word", "ppt", "excel"])
+        with closing(Timeline(tmp_path, t.create_side())) as side:
+            assert not side.history()["turns"]

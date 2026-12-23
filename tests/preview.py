@@ -63,6 +63,21 @@ async def preview_reply(saved, *, opening=None, name=None):
 
 async def preview_chat(timeline, source, text, settings, account):
     state = timeline.begin(source, text, date.today().isoformat())
+    if text == "办公文件验收":
+        from assistant.webtools import web_tools
+
+        tools = web_tools(timeline, settings)
+        for skill, action, params in [
+            ("word", "word_create", {"blocks": [{"type": "heading", "text": "验收"}]}),
+            ("powerpoint", "ppt_create", {"slides": [{"title": "汇报"}, {"title": "展望"}]}),
+            (
+                "excel",
+                "excel_create",
+                {"sheets": [{"name": "样表", "rows": [["月份", "数据"], ["一月", 10]]}]},
+            ),
+        ]:
+            await tools["load_skill"].ainvoke({"skill": skill})
+            await tools[action].ainvoke({"params": params})
     stages = ["thinking", "reply"]
     if text == "SSE测试":
         stages = ["waiting", "thinking", "tool_input", "note", "reply"]

@@ -591,3 +591,36 @@ test("image upload and preview", async ({ page }) => {
     )
     .toBe(288);
 });
+
+test("Office previews, sheets and editable downloads", async ({ page }) => {
+  test.skip(!process.env.OFFICE_RENDER_URL, "Requires isolated renderer");
+  test.setTimeout(90000);
+  await register(page);
+  await page.getByRole("textbox", { name: "消息" }).fill("办公文件验收");
+  await page.getByLabel("发送", { exact: true }).click();
+  const previews = page.getByRole("button", { name: "预览", exact: true });
+  await expect(previews).toHaveCount(3, { timeout: 55000 });
+  for (let n = 0; n < 3; n++) {
+    await previews.nth(n).click();
+    const panel = page.getByRole("dialog");
+    if (n === 2) {
+      await expect(panel.getByText("一月")).toBeVisible();
+      await panel.getByText("打印与图表预览").click();
+    }
+    if (n === 1) await panel.getByLabel("跳至第 2 页").click();
+    await expect
+      .poll(() =>
+        panel
+          .locator("img")
+          .last()
+          .evaluate((el) => (el as HTMLImageElement).naturalWidth),
+      )
+      .toBeGreaterThan(300);
+    const downloading = page.waitForEvent("download");
+    await panel.getByText("下载", { exact: true }).click();
+    expect((await downloading).suggestedFilename()).toMatch(
+      /\.(docx|pptx|xlsx)$/,
+    );
+    await page.keyboard.press("Escape");
+  }
+});

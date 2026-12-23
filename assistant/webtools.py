@@ -43,6 +43,8 @@ def web_tools(timeline, settings):
     @register
     async def time_schedule(enabled: bool, fixed: str = ""):
         """用户要求时设置日报开关与固定北京时间 HH:MM，空值恢复智能选时。"""
+        if not settings.get("WEB_PROFILE", {}).get("subscriptions"):
+            raise AssistantError("请先在设置的信息订阅中保存订阅设置")
         with closing(feeds.database(timeline.root)) as db:
             return feeds.schedule(
                 db, enabled, fixed, db.execute("SELECT focus FROM prefs").fetchone()[0]

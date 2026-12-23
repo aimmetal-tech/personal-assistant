@@ -139,3 +139,12 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 - [LongMemEval 检索脚本](../evals/longmemeval.py)排除 ID 以 `_abs` 结尾和证据标注为空的题目，按题型分层抽样。向量化与排序只使用问题和历史文本，答案与标准证据 ID 均不参与。评分时比对检索出的会话和标准证据会话。
 - [三模型盲评](JUDGE_EVALUATION.md)复用已核验的合成记录。裁判无法改写硬性业务失败。每张票跨进程最多请求三次，复用回执并遵守同一裁判的限流期限。逐题表与逐票表保留自动判定，分歧复核另列。
 - 原始日志、裁判证据和运行数据库只在本机保存。可用 [README 的离线命令](../README.md#汇总与复验)从脱敏表核算发布指标。
+
+
+## 外部工具、日报与文档
+
+Web 工具按账号动态合并到 LangGraph ToolNode。订阅和时间工具只读写对应目录。调用新工具不复用 MCP 本地业务对象格式，后台归纳建议的只读限制继续生效。Tavily 对固定 API 域名使用账号密钥，任意订阅 URL 需经过公网校验和地址固定。RSSHub 路由仅从内置目录选择。
+
+Web 生命周期内调度订阅，不依赖 memory-worker。主对话的 greeting、chat、digest 使用独立消息类型。日报按账号和北京时间日期占位，自动选源单独计量，失败不标已读。主对话与旁聊的用户发送时间计入统计，空消息和无法恢复原始发送时间的旧记录不计。GET/POST/PATCH/PUT /api/subscriptions 用于列表、新增、启停或取消及设置；POST /api/subscriptions/digest 请求手动摘要。
+
+POST /api/files 以请求体上传单个文件，查询参数为 conversation_id 和 name。GET /api/files/{id} 及其 download、versions、preview 路径要求同一账号和对话。消息 attachments 携带文件 ID，历史返回附件及生成文件卡片。Office 工具按需加载技能，输出不可变版本。图片在组装实际模型请求时注入，不作为 Base64 持久化到摘要。预览由隔离的 LibreOffice 转换，PDFium 按页渲染，Excel 数据区域单独读取。

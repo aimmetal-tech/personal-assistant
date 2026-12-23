@@ -142,6 +142,7 @@ digital-assistant/
 ```
 
 - 从根目录执行 `pnpm -C frontend install --frozen-lockfile` 和 `pnpm -C frontend build` 生成 web/dist，再跑 Web 测试。前端目录运行 `pnpm lint`、`pnpm run format:check`、`pnpm test` 和 `pnpm e2e`。根目录运行 `uv run --locked python -m tests.preview` 可在 8766 预览，PREVIEW_FIXTURES=1 注入隔离历史。
+- 完整 Office 验收设置 OFFICE_RENDER_URL 指向独立 Gotenberg 服务后执行后端和浏览器测试，未设置时跳过实际转换场景。预览服务启动与 RSSHub 安装见 docs/DEPLOYMENT.md。
 - 从根目录执行 `uv sync --locked`。运行 `uv run --locked python -m pytest -q`、`uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
 - `uv run --locked python -m assistant --check` 用合成输入实测两个服务，可能产生费用。`uv run --locked python -m assistant` 启动本地助理。网页时间线和终端检查点、有效记忆、业务记录保存在 .local/profile 下三个来源库，后台另写归纳库。工具循环回到上下文构建，只有新用户输入触发提取。
 - `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。

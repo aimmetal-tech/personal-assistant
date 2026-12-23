@@ -225,7 +225,7 @@ async def select_sources(db, fields, usage):
     available = catalog()
     if db.execute("SELECT selected FROM prefs").fetchone()[0]:
         return []
-    if fields.get("background") or fields.get("goals"):
+    if fields.get("background") or fields.get("goals") or fields.get("interests"):
         key = "select:" + datetime.now(TZ).date().isoformat()
         with db:
             if not db.execute(

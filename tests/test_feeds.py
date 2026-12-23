@@ -108,3 +108,26 @@ async def test_digest_is_single_and_not_a_greeting(tmp_path):
         assert not feeds.articles(db)
         main.restore("刚才那条", "2026-12-23")
         assert "新版本" in main.digest
+
+
+async def test_no_unrequested_model_selection(tmp_path, monkeypatch):
+    from langchain_core.tools import ToolException
+
+    from web import digests
+
+    class Blocked:
+        def __init__(self, model):
+            self.calls = []
+
+        async def ask(self, *args):
+            pytest.fail("unexpected model call")
+
+    monkeypatch.setattr(digests, "Usage", Blocked)
+    monkeypatch.setattr(digests, "chat_model", lambda **kw: None)
+    with closing(Timeline(tmp_path)) as main, closing(feeds.database(tmp_path)) as db:
+        feeds.schedule(db, False, "", "")
+        with pytest.raises(ToolException, match="请先"):
+            await web_tools(main, {})["time_schedule"].ainvoke({"enabled": True})
+        assert not await digests.process(
+            tmp_path, {"WEB_PROFILE": {"fields": {"goals": "test"}}}, {}, True, lambda stage: None
+        )
