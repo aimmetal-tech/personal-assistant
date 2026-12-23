@@ -237,12 +237,9 @@ def create_app(host, *, root=None):
                             data = await request.json()
                             if not isinstance(data, dict):
                                 raise AssistantError("请求格式无效")
-                            reply = (
-                                "你好呀！你想给我起个什么名字？"
-                                if data.get("local") is True
-                                else await profile.greet(saved)
-                            )
-                            timeline.add_exchange(source, today(), "", reply)
+                            if data.get("skip") is not True:
+                                reply = await profile.onboarding_reply(saved)
+                                timeline.add_exchange(source, today(), "", reply)
                     del saved["WEB_PROFILE"]["greeting"]
                     if account:
                         account.save(saved)
@@ -390,6 +387,9 @@ def create_app(host, *, root=None):
                                         settings, opening["reply"], text.strip()
                                     )
                                 if name:
+                                    reply = await profile.onboarding_reply(
+                                        settings, opening=opening["reply"], name=name
+                                    )
                                     async with config_lock:
                                         current = account.load() if account else read_settings()
                                         current["WEB_PROFILE"]["fields"]["assistantName"] = name
@@ -397,7 +397,6 @@ def create_app(host, *, root=None):
                                             account.save(current)
                                         else:
                                             write_settings(current)
-                                    reply = f"好呀，以后就叫我{name}！"
                                     seq = timeline.add_exchange(
                                         source, today(), text.strip(), reply
                                     )

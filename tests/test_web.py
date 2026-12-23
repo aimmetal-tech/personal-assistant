@@ -85,9 +85,14 @@ async def test_web_onboarding(browser, monkeypatch):
     turns = (await browser.get("/api/history")).json()["turns"]
     assert len(turns) == 1 and turns[0]["request"] == "" and turns[0]["reply"] == Model.reply
     choice = {"request_id": str(uuid4()), "text": "小满", "naming": turns[0]["seq"]}
-    assert (await browser.post("/api/chat", json=choice)).is_success
-    assert (await browser.post("/api/chat", json=choice)).is_success
-    assert len(prompts) == before + 1
+    Model.reply = ""
+    assert (await browser.post("/api/chat", json=choice)).status_code == 400
+    assert (await browser.get("/api/profile")).json()["fields"]["assistantName"] == "星星"
+    assert len((await browser.get("/api/history")).json()["turns"]) == 1
+    Model.reply = "小满，听起来真好。"
+    assert (await browser.post("/api/chat", json=choice)).json()["reply"] == Model.reply
+    assert (await browser.post("/api/chat", json=choice)).json()["reply"] == Model.reply
+    assert len(prompts) == before + 3
     assert (await browser.get("/api/profile")).json()["fields"]["assistantName"] == "小满"
     assert (
         await browser.post("/api/chat", json={**choice, "request_id": str(uuid4())})
@@ -113,9 +118,13 @@ async def test_web_onboarding(browser, monkeypatch):
     Model.reply = ""
     assert (await browser.post(greeting, json={})).status_code == 400
     assert (await browser.get("/api/profile")).json()["greeting"]
-    assert not (await browser.post(greeting, json={"local": True})).json()["greeting"]
+    Model.reply = "想叫我什么？"
+    assert not (await browser.post(greeting, json={})).json()["greeting"]
 
-    async def name_reply(self, stage, messages, tools, choice):
+    async def name_reply(self, stage, messages, tools=None, choice=None):
+        if stage == "confirmation":
+            assert "小舟" in messages[-1].content and "想叫我什么" in messages[-1].content
+            return AIMessage("小舟，收到！")
         assert stage == "naming" and choice == "choose_name"
         return AIMessage("", tool_calls=[{"name": choice, "args": {"name": "小舟"}, "id": "name"}])
 
@@ -123,6 +132,7 @@ async def test_web_onboarding(browser, monkeypatch):
     answer = await browser.post(
         "/api/chat", json={"request_id": str(uuid4()), "text": "以后就叫你小舟吧"}
     )
+    assert answer.json()["reply"] == "小舟，收到！"
     assert answer.json()["profile"]["fields"]["assistantName"] == "小舟"
 
 

@@ -74,6 +74,16 @@ async function register(
   await click("稍后开启");
   await click("稍后开启");
   await expect(page.getByText("很高兴认识你，小明")).toBeVisible();
+  await page.route(
+    "**/api/onboarding/greeting",
+    async (route) => {
+      await expect(
+        page.getByRole("status", { name: "正在输入" }),
+      ).toBeVisible();
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await click("开始聊天");
   await expect(page.getByRole("group", { name: "给助理取名" })).toBeVisible();
   await page.screenshot({
@@ -92,11 +102,21 @@ test("register, edit independent drafts, bind a model and revoke session", async
 }) => {
   const email = "settings-" + Date.now() + "@example.com";
   await register(page, email);
+  await page.route(
+    "**/api/chat",
+    async (route) => {
+      await expect(
+        page.getByRole("log").getByRole("status", { name: "正在输入" }),
+      ).toBeVisible();
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page
     .getByRole("group", { name: "给助理取名" })
     .getByRole("button", { name: "夸夸" })
     .click();
-  await expect(page.getByText("好呀，以后就叫我夸夸！")).toBeVisible();
+  await expect(page.getByText("我喜欢夸夸这个名字！")).toBeVisible();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const panel = page.getByRole("dialog");
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
@@ -168,7 +188,7 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect.poll(() => running).toBe(true);
   await page.reload();
-  await expect(page.getByText("正在处理…")).toBeVisible();
+  await expect(page.getByRole("status", { name: "正在输入" })).toBeVisible();
   starting = false;
   await expect(page.getByText("你好", { exact: true })).toBeVisible();
   running = false;
@@ -258,7 +278,29 @@ test("mobile navigation, themes and draft warning", async ({ page }) => {
   await page.getByLabel("助理名字").fill("小橘");
   await page.getByRole("button", { name: "确认名字" }).click();
   await expect(page.getByPlaceholder("给小橘发消息…")).toBeVisible();
+  await page.route(
+    "**/api/profile",
+    async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.fields.assistantName = "夸夸";
+      await route.fulfill({ response, json });
+    },
+    { times: 1 },
+  );
+  await page.route(
+    "**/api/history",
+    async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.turns.pop();
+      json.pending = true;
+      await route.fulfill({ response, json });
+    },
+    { times: 1 },
+  );
   await page.reload();
+  await expect(page.getByRole("status", { name: "正在输入" })).toBeVisible();
   await expect(page.getByPlaceholder("给小橘发消息…")).toBeVisible();
   await expect(page.getByRole("group", { name: "给助理取名" })).toHaveCount(0);
   await page.getByLabel("切换主题").click();

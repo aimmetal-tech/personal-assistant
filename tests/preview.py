@@ -53,6 +53,12 @@ def seed_history(root):
         )
 
 
+async def preview_reply(saved, *, opening=None, name=None):
+    if name is None:
+        return "你好呀，很高兴认识你！你想给我起个什么名字？"
+    return f"我喜欢{name}这个名字！"
+
+
 def serve(root):
     if os.environ.get("PREVIEW_FIXTURES") == "1":
         seed_history(root)
@@ -107,7 +113,7 @@ def serve(root):
     with (
         patch("assistant.outbound.public_ip", lambda address: True),
         patch("web.profile.test_connection"),
-        patch("web.profile.greet", return_value="你好呀，很高兴认识你！你想给我起个什么名字？"),
+        patch("web.profile.onboarding_reply", preview_reply),
     ):
         uvicorn.run(wrapper, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
 

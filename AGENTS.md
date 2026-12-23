@@ -14,12 +14,12 @@ digital-assistant/
 |           |-- Guide.tsx, ProfileFields.tsx  八步引导与可编辑个人资料
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
-|           |-- chat/                      日期导航、虚拟滚动、开场问候和待处理消息
+|           |-- chat/                      日期导航、虚拟滚动、开场问候、三点等待气泡和待处理消息
 |           |   `-- NameChoices.tsx        对话内点选名字与自定义命名
 |           `-- settings/                  个人资料、模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览与模拟对话连接测试（跳过公网 IP 判定）与千轮合成资料
 |-- assistant/outbound.py         公网地址校验及连接固定，Messages 使用 httpx2，其他服务使用 httpx
-|-- web/profile.py                个人资料、引导进度、连接测试、开场问候与命名识别
+|-- web/profile.py                个人资料、引导进度、连接测试、开场与命名回复生成、命名识别
 |-- web/providers.py              服务商库与模型列表
 |-- tests/test_providers.py       密钥、绑定、双客户端出站验证与 Messages SDK 回归
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
@@ -130,7 +130,7 @@ digital-assistant/
 - `assistant`、`evals.run` 和 `evals.context_probe` 支持 `--deepseek`，专用密钥只用于官方 `deepseek-flash`，默认聊天配置和嵌入配置保持独立。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`。每个用户和每次独立评测分配单独的数据目录。stdout 只用于 MCP 协议。
 - `uv run web` 自动打开本机网页。与终端共用 .local/profile。网页保存的配置和密钥位于 ~/.personal_assistant/config.json，未保存的服务沿用环境变量或本机 Ollama。终端按服务优先读取环境变量。
-- Web 用户首次进入需完成引导并点击测试连接，真实站点会发送固定问候并产生模型用量。个人资料按账号保存，每轮 Web 对话携带，可在设置清空。完成引导进入聊天后由模型询问助理名字，点选名字无需模型调用。tests.preview 模拟连接与问候。
+- Web 用户首次进入需完成引导并点击测试连接，真实站点会发送固定问候并产生模型用量。个人资料按账号保存，每轮 Web 对话携带，可在设置清空。完成引导进入聊天后由模型询问助理名字，选定名字后模型生成确认回复，两次均产生模型用量。tests.preview 离线测试替代连接、问候和命名回复。
 - 日常聊天配置大模型和嵌入模型。Web 建议检索单独配置意图识别模型，按网页、进程环境、根目录 `.env` 的顺序整组读取。默认使用 `tongyi-intent-detect-v3`，只发送本轮问句和上轮建议标记。分类失败跳过归纳。Judge 仅用于评测，三个模型共用一个独立端点，旧批次按各自清单复算。禁止提交密钥、对话、原始数据、模型文件和运行目录。新增路径、模块边界、命令和交付物时同步更新此树。
 - `uv run memory-worker` 单独启动后台整理，每分钟检查，网页空闲 5 分钟、自动尝试间隔至少 30 分钟。只读原始资料，独立写入 .local/profile/dreams.sqlite。真实整理会调用日常模型，测试使用隔离资料。
 - 接手时先查看 docs/HANDOFF.md 和 docs/CHECKLIST.md。每次交付同步实际完成状态与仍需验证的内容。

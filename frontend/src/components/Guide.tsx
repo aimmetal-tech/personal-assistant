@@ -256,7 +256,7 @@ export function Guide({
                 )}
               </dl>
               <p className="text-center text-muted-foreground">
-                每轮对话都会带上这些资料。进入聊天后，助理会先发一条问候，产生一次模型调用。
+                每轮对话都会带上这些资料。开场问候和取名后的回复都会调用对话模型，产生用量。
               </p>
             </>
           )}

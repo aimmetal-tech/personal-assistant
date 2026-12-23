@@ -50,6 +50,24 @@ const shortcuts = [
   { icon: ClipboardList, label: "待办事项", text: "列出我的待办事项" },
   { icon: FileText, label: "查找笔记", text: "帮我查找笔记：" },
 ];
+function TypingBubble() {
+  return (
+    <span
+      role="status"
+      aria-label="正在输入"
+      className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-2xl rounded-tl-sm bg-muted text-muted-foreground align-middle"
+    >
+      {[0, 1, 2].map((i) => (
+        <span
+          aria-hidden="true"
+          key={i}
+          className="size-1.5 rounded-full bg-current motion-safe:animate-bounce"
+          style={{ animationDelay: i * 150 + "ms" }}
+        />
+      ))}
+    </span>
+  );
+}
 function Welcome() {
   return (
     <div className="text-center mt-auto pb-7">
@@ -158,12 +176,12 @@ export function Chat({
   const [notice, notify] = useState(""),
     [away, detach] = useState(false);
   const [greetError, failedGreeting] = useState("");
-  const [localGreeting, setLocalGreeting] = useState(false);
+  const [skipGreeting, setSkipGreeting] = useState(false);
   const greeting = config.profile.greeting;
   useEffect(() => {
     if (!greeting || greetError) return;
     let active = true;
-    api<Config["profile"]>("onboarding/greeting", { local: localGreeting })
+    api<Config["profile"]>("onboarding/greeting", { skip: skipGreeting })
       .then((p) => {
         if (active) setProfile(p);
       })
@@ -173,7 +191,7 @@ export function Chat({
     return () => {
       active = false;
     };
-  }, [greeting, greetError, setProfile, localGreeting]);
+  }, [greeting, greetError, setProfile, skipGreeting]);
   const [pending, echo] = useState("");
   const input = useRef<HTMLTextAreaElement>(null),
     scroller = useRef<HTMLDivElement>(null);
@@ -219,13 +237,22 @@ export function Chat({
         target.current = anchor ?? -1;
         setPage(result);
         init(true);
+        // A reload can read the old profile while the naming reply is still being generated.
+        if (
+          (!ready || page.pending) &&
+          !result.pending &&
+          result.turns.at(-2)?.request === ""
+        ) {
+          const profile = await api<Config["profile"]>("profile");
+          if (ticket.current === id) setProfile(profile);
+        }
       } catch (e) {
         notify(message(e));
       } finally {
         if (ticket.current === id) loading.current = false;
       }
     },
-    [list, page.next_after],
+    [list, page.next_after, ready, page.pending, setProfile],
   );
   const archive = useCallback(async (before?: string | null) => {
     if (before && dateBusy.current) return;
@@ -319,7 +346,7 @@ export function Chat({
       !page.next_after && turns.at(-1)?.request === ""
         ? turns.at(-1)
         : undefined;
-    if (!value || sending || !ready) return;
+    if (!value || sending || !ready || page.pending) return;
     if (!config.settings.LLM.keySet) {
       open(config.catalog.providers.length ? "LLM" : "providers");
       return;
@@ -531,15 +558,12 @@ export function Chat({
                         />
                       </div>
                       <div className="text-[15px] leading-7 whitespace-pre-wrap break-words min-w-0">
-                        {t?.reply || (
-                          <span className="text-muted-foreground animate-pulse">
-                            正在处理…
-                          </span>
-                        )}
+                        {t?.reply || <TypingBubble />}
                         {t?.request === "" &&
                           index === turns.length - 1 &&
                           !page.next_after &&
-                          !sending && (
+                          !sending &&
+                          !page.pending && (
                             <NameChoices
                               name={name}
                               choose={(v) => void submit(v)}
@@ -578,20 +602,31 @@ export function Chat({
                   <Button
                     variant="outline"
                     onClick={() => {
-                      setLocalGreeting(true);
+                      setSkipGreeting(true);
                       failedGreeting("");
                     }}
                   >
-                    使用默认问候
+                    跳过问候
                   </Button>
                 </>
               ) : (
-                <span className="animate-pulse">正在输入…</span>
+                <TypingBubble />
               )}
             </div>
           )}
           {empty && ready && !page.pending && <Welcome />}
-          {empty && page.pending && <span>正在处理…</span>}
+          {page.pending &&
+            !sending &&
+            !turns.some((t) => t.status === "running") && (
+              <div className="flex items-center gap-3 mb-5">
+                <img
+                  src={portrait}
+                  alt=""
+                  className="size-8 rounded-full object-cover"
+                />
+                <TypingBubble />
+              </div>
+            )}
           {away && !empty && !sending && (
             <Button
               variant="outline"
@@ -654,7 +689,7 @@ export function Chat({
                 type="submit"
                 size="icon"
                 aria-label="发送"
-                disabled={!ready || sending || !text.trim()}
+                disabled={!ready || sending || page.pending || !text.trim()}
                 className="rounded-full size-10"
               >
                 <ArrowUp className="size-5" />
