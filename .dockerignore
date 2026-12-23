@@ -17,3 +17,8 @@ frontend/**
 !frontend/src/
 !frontend/src/**
 frontend/src/**/*.test.ts
+
+!assistant/office/
+!assistant/office/*.py
+!assistant/skills/
+!assistant/skills/**

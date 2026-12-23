@@ -46,6 +46,9 @@ digital-assistant/
 |-- assistant/search.py            Tavily 密钥、查询与正文提取
 |-- assistant/files.py             图片与 Office 校验、版本索引和文件存储
 |-- frontend/src/components/chat/FileCard.tsx  附件下载与预览
+|-- assistant/office/              受限 Office 工具、版本写入与结构检查
+|-- assistant/skills/word/SKILL.md  Word 内容与格式操作规范
+|-- tests/test_office.py           Office 技能调用与文档往返验证
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存

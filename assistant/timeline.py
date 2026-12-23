@@ -458,6 +458,12 @@ class Timeline:
                 if self.current_files:
                     self.links.add(r["source"])
                     break
+        if not self.current_files:
+            generated = files.outputs(self.root, self.cid)
+            for r in reversed(rows):
+                if r["seq"] in self.window and r["source"] in generated:
+                    self.current_files = generated[r["source"]][-3:]
+                    break
         self.digest = ""
         if self.cid == "main" and follow:
             latest = self.db.execute(

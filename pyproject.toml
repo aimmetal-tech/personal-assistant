@@ -20,6 +20,7 @@ dependencies = [
     "cryptography>=46",
     "defusedxml>=0.7.1",
     "pillow>=13.0.0",
+    "python-docx>=1.2.0",
 ]
 
 [project.scripts]

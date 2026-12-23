@@ -126,4 +126,8 @@ def web_tools(timeline, settings):
                 await search.request(secret, "extract", urls=[url], extract_depth="basic")
             )
 
+    if timeline is not None:
+        from assistant.office import install
+
+        install(register, timeline)
     return tools

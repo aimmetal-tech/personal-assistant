@@ -45,7 +45,7 @@ def chat_model(*, deepseek=False, settings=None, http=None):
         api_key=key,
         base_url=base,
         model=model,
-        max_tokens=1024,
+        max_tokens=4096 if settings and settings.get("WEB_PROFILE") else 1024,
         thinking={"type": "disabled"},
         timeout=70,
         max_retries=1,
