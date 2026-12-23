@@ -295,3 +295,48 @@ def test_date_anchors(tmp_path, monkeypatch):
         assert window["turns"][50]["seq"] == 502 and len(window["turns"]) == 100
         assert t.history(window["next_before"])["turns"][-1]["seq"] == 450
         assert t.history(after=window["next_after"])["turns"][0]["seq"] == 552
+
+
+async def test_recall_after_side_update_during_compression(tmp_path, embeddings):
+    with (
+        closing(Timeline(tmp_path)) as main,
+        closing(Timeline(tmp_path, main.create_side())) as side,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as memory,
+    ):
+        fact = Fact(
+            action="add",
+            key="早餐饮品",
+            scope="通用",
+            value="绿茶",
+            evidence="绿茶",
+            labels=["早餐"],
+        )
+        question = "早餐饮品"
+        for i in range(8):
+            main.add_exchange(str(i), DAY, "复习" * 60, "好")
+        state = main.begin("q", question, DAY)
+        from langchain_core.messages import HumanMessage
+
+        state["messages"].append(HumanMessage(question))
+        state.update(request=question, day=DAY, batches=0, source="q")
+
+        class Update(FixedReply):
+            async def ainvoke(self, messages):
+                if not side.history()["turns"]:
+                    side.add_exchange("pref", DAY, "早餐饮品绿茶", "好")
+                    await memory.apply("pref", "早餐饮品绿茶", [fact])
+                return await super().ainvoke(messages)
+
+        app = Assistant(Update(), memory, {}, None, timeline=main, budget=850)
+        app.trace = {"contexts": [], "memory_ops": []}
+        app.advice_vector = None
+        app.vector = (await embeddings.embed([question]))[0]
+        await app.recall(state)
+        assert not app.memories
+        await app.build(state)
+        assert app.trace["contexts"][0]["summarized"]
+        assert "绿茶" in app.prompt[0].content
+        assert "早餐饮品绿茶" not in str(app.prompt[1:])
+        main.clear()
+        await app.recall(state)
+        assert app.memories[0]["value"] == "绿茶"

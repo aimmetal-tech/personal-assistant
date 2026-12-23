@@ -65,7 +65,7 @@ digital-assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
 |   |-- settings.py               用户配置、环境变量、意图识别 .env 和三裁判名单校验
-|   |-- graph.py                  LangGraph 节点、工具循环和Web 个人资料注入与无嵌入模型的对话
+|   |-- graph.py                  LangGraph 节点、工具循环、Web 资料注入和压缩后重新检索共享记忆
 |   |-- timeline.py               多对话迁移、独立时间线、上轮建议向量、来源依赖、业务版本与中断恢复
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量

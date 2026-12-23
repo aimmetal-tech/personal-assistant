@@ -218,34 +218,46 @@ class Assistant:
                 )
         if self.trace["memory_ops"]:
             header += "本轮已执行的记忆操作：" + dump(self.trace["memory_ops"])
-        if self.memories:
-            header += "仅在本次任务需要时使用匹配的偏好，回复中不要列出其他记忆。"
-        supports = []
-        if self.advice_vector is not None:
-            supports = recommendations(
-                self.timeline,
-                state["request"],
-                self.advice_vector,
-                self.memory.client.identity,
-                self.trace,
-                previous=self.previous_advice,
+        if self.timeline and state["batches"]:
+            await self.recall(state)
+        summary, through = state["summary"], state["through"]
+        summarized = False
+        while True:
+            current_header = header
+            if self.memories:
+                current_header += "仅在本次任务需要时使用匹配的偏好，回复中不要列出其他记忆。"
+            supports = []
+            if self.advice_vector is not None:
+                supports = recommendations(
+                    self.timeline,
+                    state["request"],
+                    self.advice_vector,
+                    self.memory.client.identity,
+                    self.trace,
+                    previous=self.previous_advice,
+                )
+            full = self.variant == "B"
+            ctx = await compose(
+                self.usage,
+                state["messages"],
+                self.memories,
+                current_header,
+                self.schema_cost,
+                summary,
+                through,
+                budget=self.budget,
+                compress=self.compress and not full and (not self.timeline or not state["batches"]),
+                rolling=self.timeline is not None,
+                supports=supports,
+                memory_enabled=self.memory.client is not None,
+                full=full,
             )
-        full = self.variant == "B"
-        ctx = await compose(
-            self.usage,
-            state["messages"],
-            self.memories,
-            header,
-            self.schema_cost,
-            state["summary"],
-            state["through"],
-            budget=self.budget,
-            compress=self.compress and not full and (not self.timeline or not state["batches"]),
-            rolling=self.timeline is not None,
-            supports=supports,
-            memory_enabled=self.memory.client is not None,
-            full=full,
-        )
+            summarized |= ctx.summarized
+            if not ctx.summarized or not self.timeline or self.variant != "C":
+                break
+            # Summarization awaits the model. Other conversations can commit new facts meanwhile.
+            summary, through = ctx.summary, ctx.through
+            await self.recall(state)
         self.prompt = ctx.messages
         self.supports = ctx.supports
         for item in ctx.supports:
@@ -256,7 +268,7 @@ class Assistant:
             {
                 "selected": ctx.selected,
                 "estimated": ctx.estimated,
-                "summarized": ctx.summarized,
+                "summarized": summarized,
                 "through": ctx.through,
             }
         )
