@@ -309,7 +309,7 @@ def create_app(host, *, root=None):
         directory = account.root if account else PROFILE
 
         def busy(cid):
-            return any(owner == uid and value == cid for (owner, _), value in pending.items())
+            return any(owner == uid and value == cid for (owner, _), (value, _) in pending.items())
 
         lock = locks.setdefault((uid, "main"), asyncio.Lock())
         config_lock = config_locks.setdefault(uid, asyncio.Lock())
@@ -350,11 +350,19 @@ def create_app(host, *, root=None):
                         raise AssistantError("请输入 1 到 64 个字符的标题")
                 with closing(Timeline(directory, cid)) as t:
                     if request.method == "GET":
+                        activities = {}
+                        for (owner, _), (conversation, running) in pending.items():
+                            if owner == uid:
+                                if running is None:
+                                    activities.setdefault(conversation, "queued")
+                                else:
+                                    activities[conversation] = running.activity
                         return JSONResponse(
                             [
                                 {
                                     **dict(row),
-                                    "pending": busy(row["id"]),
+                                    "pending": row["id"] in activities,
+                                    "activity": activities.get(row["id"]),
                                     "titling": (directory, row["id"]) in titles,
                                 }
                                 for row in t.db.execute(
@@ -499,7 +507,7 @@ def create_app(host, *, root=None):
                 if uid in changing:
                     raise Conflict("正在切换嵌入模型，请稍后再试")
                 lock = locks.setdefault((uid, cid), asyncio.Lock())
-                pending[uid, source] = cid
+                pending[uid, source] = cid, None
                 try:
                     async with lock, slots:
                         settings = account.load() if account else read_settings()
@@ -507,6 +515,7 @@ def create_app(host, *, root=None):
                             writer(directory) if account else nullcontext(),
                             closing(Timeline(directory, cid)) as timeline,
                         ):
+                            pending[uid, source] = cid, timeline
                             timeline.recover()
                             timeline.on_first = lambda text: schedule_title(
                                 directory, cid, settings, text
@@ -530,6 +539,7 @@ def create_app(host, *, root=None):
                                         settings, opening["reply"], text.strip()
                                     )
                                 if name:
+                                    timeline.activity = "naming"
                                     reply = await profile.onboarding_reply(
                                         settings, opening=opening["reply"], name=name
                                     )

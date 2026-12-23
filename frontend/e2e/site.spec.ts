@@ -287,6 +287,9 @@ test("mobile navigation, themes and draft warning", async ({ page }) => {
   await page.getByLabel("助理名字").fill("小橘");
   await page.getByRole("button", { name: "确认名字" }).click();
   await expect(page.getByPlaceholder("给小橘发消息…")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "查看小橘的简介" }),
+  ).toContainText("小橘");
   await page.route(
     "**/api/profile",
     async (route) => {
@@ -505,4 +508,34 @@ test("reset clears the account assistant and repeats onboarding once", async ({
     page.getByRole("button", { name: "新旁聊", exact: true }),
   ).toHaveCount(0);
   await expect(page.getByRole("log").locator("article")).toHaveCount(1);
+});
+
+test("agent badge cycles at rest and opens a personal introduction", async ({
+  page,
+}) => {
+  await register(page);
+  const badge = page.getByRole("button", { name: "查看夸夸的简介" });
+  await expect(badge).toContainText("等你开口");
+  await badge.click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toContainText("小明的私人助理");
+  await expect(panel).toContainText("简洁直接");
+  await expect(panel).toContainText("preview-chat");
+  await page.screenshot({
+    path: test.info().outputPath("intro.png"),
+    animations: "disabled",
+  });
+  await panel.getByText("编辑名字与沟通偏好").click();
+  await expect(panel.getByLabel("助理名字")).toHaveValue("夸夸");
+  await page.keyboard.press("Escape");
+  await page.clock.install();
+  await page.reload();
+  await expect(badge).toContainText("等你开口");
+  await page.clock.fastForward(21000);
+  await expect(badge).toContainText("发会儿呆");
+  await page.getByRole("textbox", { name: "消息" }).fill("一起聊聊");
+  await page.getByLabel("发送", { exact: true }).click();
+  await expect(badge).toContainText("思考中");
+  await expect(page.getByRole("log")).toContainText("收到：一起聊聊");
+  await expect(badge).toContainText("发会儿呆");
 });

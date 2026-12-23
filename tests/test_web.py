@@ -543,6 +543,7 @@ async def test_parallel_conversations(browser, monkeypatch):
 
     async def chat(timeline, source, text, *args):
         timeline.begin(source, text, server.today())
+        timeline.activity = "calendar" if timeline.cid == "main" else "note"
         entered.add(timeline.cid)
         if len(entered) == 2:
             both.set()
@@ -561,6 +562,8 @@ async def test_parallel_conversations(browser, monkeypatch):
     ]
     try:
         await asyncio.wait_for(both.wait(), 3)
+        rows = (await browser.get(path)).json()
+        assert {r["id"]: r["activity"] for r in rows} == {"main": "calendar", cid: "note"}
         for c in entered:
             page = (await browser.get("/api/history", params={"conversation_id": c})).json()
             assert page["pending"] and [r["request"] for r in page["turns"]] == [c]
@@ -574,6 +577,7 @@ async def test_parallel_conversations(browser, monkeypatch):
         await asyncio.gather(*tasks)
     assert (await browser.patch(path + "/" + cid, json={"title": "主题"})).is_success
     assert (await browser.get(path)).json()[1]["title"] == "主题"
+    assert all(row["activity"] is None for row in (await browser.get(path)).json())
     assert (await browser.delete(path + "/main/history")).status_code == 404
     assert (await browser.delete(path + "/main")).status_code == 409
     assert (await browser.get("/api/history")).json()["turns"]

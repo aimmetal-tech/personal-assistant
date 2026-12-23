@@ -37,7 +37,7 @@ import {
 import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
 import { Reply } from "./Reply";
 import { NameChoices } from "./NameChoices";
-import { Avatar } from "../Avatar";
+import { AgentBadge, type Activity } from "./AgentBadge";
 import { Button } from "../ui/button";
 import { api, message, ApiError, type Config } from "@/lib/api";
 import type { Tab } from "../settings/Settings";
@@ -125,6 +125,7 @@ type Conversation = {
   title: string;
   pending: boolean;
   titling: boolean;
+  activity?: Activity | null;
 };
 type Retry = { text: string; request_id: string };
 type Saved = {
@@ -699,6 +700,16 @@ function Pane({
   const empty = !turns.length && !pending;
   const llm = config.settings.LLM;
   const name = config.profile.fields.assistantName;
+  const activity: Activity | null =
+    greeting && !greetError
+      ? "greeting"
+      : reveal !== undefined
+        ? "done"
+        : sending || page.pending || row.pending || last?.status === "running"
+          ? (row.activity ?? "thinking")
+          : row.titling
+            ? "title"
+            : null;
   return (
     <div className="flex h-dvh overflow-hidden">
       <motion.div
@@ -765,8 +776,8 @@ function Pane({
         </aside>
       </motion.div>
       <main className="relative flex flex-col flex-1 min-w-0">
-        <header className="relative grid grid-cols-2 items-center px-3 sm:px-7 h-20 shrink-0">
-          <div className="flex items-center min-w-0 pr-10 sm:pr-12">
+        <header className="relative grid grid-cols-2 items-center px-3 sm:px-7 h-28 sm:h-32 shrink-0">
+          <div className="flex items-center min-w-0 pr-[60px] sm:pr-16">
             <motion.div
               aria-hidden={sidebar}
               className="shrink-0 overflow-clip"
@@ -791,10 +802,13 @@ function Pane({
               {row.title}
             </span>
           </div>
-          <Avatar
-            alt={name}
-            className="absolute left-1/2 -translate-x-1/2 size-16 sm:size-[72px]"
-          />
+          {activePane && (
+            <AgentBadge
+              config={config}
+              activity={activity}
+              edit={() => open("profile")}
+            />
+          )}
           <div className="flex items-center justify-end sm:gap-2">
             <Button
               variant="ghost"

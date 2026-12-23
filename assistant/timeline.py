@@ -74,6 +74,7 @@ class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
         self.on_first = None
+        self.activity = "preparing"
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(root / "checkpoints.sqlite")

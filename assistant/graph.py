@@ -131,6 +131,8 @@ class Assistant:
         updates = []
         text = state["request"]
         if self.variant == "C":
+            if self.timeline:
+                self.timeline.activity = "memory"
             self.vector = (await self.memory.client.embed([text]))[0]
             recent = [m.text for m in history if isinstance(m, HumanMessage)][-2:]
             before = len(self.usage.calls)
@@ -205,6 +207,8 @@ class Assistant:
         return {}
 
     async def build(self, state):
+        if self.timeline:
+            self.timeline.activity = "context"
         header = f"今天是 {state['day']}。当前会话已确认的最近对象：{dump(state['active'])}。"
         if self.timeline and self.settings:
             profile = self.settings.get("WEB_PROFILE", {})
@@ -299,6 +303,8 @@ class Assistant:
                     for s in specs
                     if "operation_id" not in self.tools[s["name"]].args_schema["properties"]
                 ]
+            if self.timeline:
+                self.timeline.activity = "reply" if state["batches"] else "thinking"
             reply = await self.usage.ask("decision", self.prompt, specs)
             if (
                 self.timeline
@@ -338,6 +344,8 @@ class Assistant:
                     self.timeline.record_operation(state["source"], name, args["operation_id"])
             msg = AIMessage(content="", tool_calls=[{**call, "args": args}])
             started = time.perf_counter()
+            if self.timeline:
+                self.timeline.activity = name.split("_")[0] if name in self.tools else "thinking"
             result = await self.executor.ainvoke({"messages": [msg]}, config)
             tool = result["messages"][0]
             ok = tool.status == "success"
