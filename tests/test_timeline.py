@@ -288,9 +288,6 @@ def test_date_anchors(tmp_path, monkeypatch):
             ],
         )
         monkeypatch.setattr(t, "revoked", lambda: {"501"})
-        page = t.dates()
-        assert len(page["days"]) == 50 and page["days"][-1]["seq"] == 502
-        assert t.dates(page["next_before"])["days"][0]["seq"] == 491
         window = t.history(anchor=502)
         assert window["turns"][50]["seq"] == 502 and len(window["turns"]) == 100
         assert t.history(window["next_before"])["turns"][-1]["seq"] == 450
@@ -337,7 +334,7 @@ async def test_recall_after_side_update_during_compression(tmp_path, embeddings)
         assert app.trace["contexts"][0]["summarized"]
         assert "绿茶" in app.prompt[0].content
         assert "早餐饮品绿茶" not in str(app.prompt[1:])
-        main.clear()
+        side.delete_side()
         await app.recall(state)
         assert app.memories[0]["value"] == "绿茶"
 

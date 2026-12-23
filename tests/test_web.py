@@ -112,7 +112,18 @@ async def test_web_onboarding(browser, monkeypatch):
         assert ("准备面试" in prompts[-1]) == (goal == "准备面试")
         assert ("学游泳" in prompts[-1]) == (goal == "学游泳")
     restarted = (await browser.put("/api/profile", json={**profile, "restart": True})).json()
-    assert restarted["step"] == 2 and not restarted["completed"] and not restarted["tested"]
+    assert restarted["completed"]
+    reset = "/api/assistant/reset"
+    assert (await browser.post(reset, json={})).status_code == 400
+    assert (await browser.post(reset, json={"confirm": True})).is_success
+    fresh = (await browser.get("/api/profile")).json()
+    assert fresh["step"] == 2 and not fresh["tested"] and not fresh["completed"]
+    assert fresh["fields"]["userName"] == "" and fresh["fields"]["assistantName"] == "夸夸"
+    assert (await browser.put("/api/profile", json=profile)).status_code == 409
+    browser.headers["X-Kuakua-Instance"] = fresh["instance"]
+    assert not (await browser.get("/api/history")).json()["turns"]
+    assert (await browser.put("/api/profile", json=profile)).is_success
+    assert (await browser.post("/api/settings/LLM", json=payload)).is_success
     assert (await browser.post(check, json={})).is_success
     assert (await browser.post(finish, json={})).json()["greeting"]
     Model.reply = ""
@@ -554,14 +565,18 @@ async def test_parallel_conversations(browser, monkeypatch):
             page = (await browser.get("/api/history", params={"conversation_id": c})).json()
             assert page["pending"] and [r["request"] for r in page["turns"]] == [c]
             assert page["turns"][0]["status"] == "running"
-        assert (await browser.delete(path + "/main/history")).status_code == 409
+        assert (await browser.delete(path + "/" + cid)).status_code == 409
+        assert (
+            await browser.post("/api/assistant/reset", json={"confirm": True})
+        ).status_code == 409
     finally:
         release.set()
         await asyncio.gather(*tasks)
     assert (await browser.patch(path + "/" + cid, json={"title": "主题"})).is_success
     assert (await browser.get(path)).json()[1]["title"] == "主题"
-    assert (await browser.delete(path + "/main/history")).is_success
-    assert not (await browser.get("/api/history")).json()["turns"]
+    assert (await browser.delete(path + "/main/history")).status_code == 404
+    assert (await browser.delete(path + "/main")).status_code == 409
+    assert (await browser.get("/api/history")).json()["turns"]
     assert (await browser.get("/api/history", params={"conversation_id": cid})).json()["turns"]
     assert (await browser.delete(path + "/" + cid)).is_success
     assert (await browser.get("/api/history", params={"conversation_id": cid})).status_code == 409
@@ -578,7 +593,6 @@ def test_migrate_main(tmp_path):
     with closing(server.Timeline(tmp_path)) as t:
         assert t.restore("好", server.today())["summary"] == "旧摘要"
         assert t.history()["turns"][0]["seq"] == 8
-        t.clear()
         assert t.add_exchange("b", server.today(), "新", "答") > 8
 
 
@@ -647,3 +661,38 @@ async def test_side_title(browser, monkeypatch, action):
             rows[1]["title"]
             == {"success": "模型标题", "failure": "首条消息", "rename": "手动"}[action]
         )
+
+
+async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
+    root = server.PROFILE
+    reset = "/api/assistant/reset"
+    args = {"confirm": True}
+    for name in ("tools", "dreams", "memory"):
+        (root / f"{name}.sqlite").write_bytes(b"old")
+    (root / "other.txt").write_text("keep")
+    with server.exclusive(root, "memory-worker"):
+        assert (await browser.post(reset, json=args)).status_code == 400
+    assert (root / "memory.sqlite").exists()
+    original = type(root).unlink
+
+    def fail(path, *a, **kw):
+        if path.name == "memory.sqlite":
+            raise PermissionError
+        original(path, *a, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(root), "unlink", fail)
+        assert (await browser.post(reset, json=args)).status_code == 400
+        assert settings.read_settings()["RESETTING"] == str(root.resolve())
+    with monkeypatch.context() as m:
+        other = root.parent / "other"
+        other.mkdir()
+        (other / "memory.sqlite").write_bytes(b"keep")
+        m.setattr(server, "PROFILE", other)
+        assert (await browser.get("/api/profile")).status_code == 400
+        assert (other / "memory.sqlite").read_bytes() == b"keep"
+    assert (await browser.get("/api/profile")).is_success
+    assert set(settings.read_settings()) == {"WEB_INSTANCE"}
+    assert (root / "other.txt").read_text() == "keep"
+    for name in ("tools", "dreams", "memory", "checkpoints"):
+        assert not list(root.glob(f"{name}.sqlite*"))

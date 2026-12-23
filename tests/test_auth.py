@@ -337,3 +337,34 @@ async def test_llm_only_switch_and_refresh_during_reply(tmp_path, monkeypatch):
         assert first.json()["reply"] == "first"
         req["request_id"] = str(uuid4())
         assert (await client.post("/api/chat", json=req)).json()["reply"] == "second"
+
+
+async def test_reset_isolated_per_account(tmp_path, monkeypatch):
+    from web import server
+    from web.accounts import Account
+
+    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+        client,
+        sent,
+        db,
+    ):
+        accounts = []
+        for email in ("first@example.org", "second@example.org"):
+            client.cookies.clear()
+            await register(client, sent, email)
+            uid = (await client.get("/api/auth/me")).json()["uid"]
+            client.headers["X-Account"] = uid
+            account = Account(tmp_path, db, uid)
+            accounts.append(account)
+            account.save({"LLM_API_KEY": "private", "WEB_PROFILE": {"version": 1}})
+            assert (await client.post("/api/conversations", json={})).is_success
+            (account.root / "memory.sqlite").write_bytes(b"personal")
+        first, second = accounts
+        assert (await client.post("/api/assistant/reset", json={"confirm": True})).is_success
+        assert (await client.get("/api/auth/me")).json()["uid"] == second.uid
+        assert set(second.load()) == {"WEB_INSTANCE"}
+        assert not (second.root / "memory.sqlite").exists()
+        assert not (second.root / "checkpoints.sqlite").exists()
+        assert first.load()["LLM_API_KEY"] == "private"
+        assert (first.root / "memory.sqlite").read_bytes() == b"personal"
+        assert (first.root / "checkpoints.sqlite").exists()

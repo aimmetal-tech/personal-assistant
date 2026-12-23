@@ -29,6 +29,9 @@ async function register(
   await expect(page.getByText("两次输入的密码不一致")).toHaveCount(0);
   await submit.click();
   await expect(page).toHaveURL("/");
+  await guide(page);
+}
+async function guide(page: Page) {
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await expect(
@@ -262,29 +265,7 @@ test("navigate a thousand real turns without mounting the full timeline", async 
   const log = page.getByRole("log");
   await expect(log.locator('[data-seq="1000"]')).toBeInViewport();
   expect(await log.locator("article").count()).toBeLessThan(35);
-  await page.getByLabel("对话详情").click();
-  const archive = page.getByLabel("历史记录");
-  await archive.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-  await expect
-    .poll(() => archive.evaluate((el) => el.scrollHeight))
-    .toBeGreaterThan(6000);
-  await archive.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-  await archive.getByText("2026-01-02").click();
-  await expect(log.locator('[data-seq="11"]')).toBeInViewport();
-  await log.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-  await expect(log.locator('[data-seq="60"]')).toBeInViewport();
-  const newer = log.locator('[data-seq="61"]');
-  await expect(newer).toBeAttached();
-  await log.evaluate((el) => el.scrollBy(0, 220));
-  await expect(newer).toBeInViewport();
-  await page.getByText("回到最新").click();
-  await expect(log.locator('[data-seq="1000"]')).toBeInViewport();
+  await expect(page.getByLabel("对话详情")).toHaveCount(0);
   await log.evaluate((el) => {
     el.scrollTop = 70;
   });
@@ -352,7 +333,7 @@ test("mobile navigation, themes and draft warning", async ({ page }) => {
   ).toBeLessThanOrEqual(375);
 });
 
-test("independent side conversations and confirmed clear", async ({ page }) => {
+test("independent side conversations and retry", async ({ page }) => {
   await register(page);
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
@@ -390,15 +371,8 @@ test("independent side conversations and confirmed clear", async ({ page }) => {
   await page.getByLabel("旁聊标题").fill("旅行");
   await click("保存");
   await click("主对话");
-  await click("对话详情");
-  await click("清空聊天记录");
-  await click("取消");
-  await expect(page.getByRole("log")).toContainText("起个什么名字");
-  await click("清空聊天记录");
-  await click("清空记录");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("log").locator("article")).toHaveCount(0);
+  await expect(page.getByRole("log")).toContainText("起个什么名字");
   await click("旅行");
   await expect(page.getByRole("log")).toContainText("收到：旁聊原文");
   await click("管理旅行");
@@ -504,4 +478,29 @@ test("sidebar reflows continuously and new replies fade into safe Markdown", asy
   await page.reload();
   await expect(page.getByRole("heading", { name: "周末计划" })).toBeVisible();
   await expect(body.locator("..")).not.toHaveClass(/overflow-clip/);
+});
+
+test("reset clears the account assistant and repeats onboarding once", async ({
+  page,
+}) => {
+  await register(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("新建旁聊");
+  await expect(
+    page.getByRole("button", { name: "新旁聊", exact: true }),
+  ).toBeVisible();
+  await click("设置");
+  await click("个人资料");
+  await click("重置夸夸");
+  await click("取消");
+  await expect(page.getByLabel("你的称呼")).toHaveValue("小明");
+  await click("重置夸夸");
+  await click("确认重置");
+  await expect(page.getByLabel("你的称呼")).toHaveValue("");
+  await guide(page);
+  await expect(
+    page.getByRole("button", { name: "新旁聊", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("log").locator("article")).toHaveCount(1);
 });

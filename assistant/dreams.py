@@ -289,11 +289,15 @@ class Worker:
 
 
 async def run(root):
-    with exclusive(root, "memory-worker"), closing(Worker(root)) as worker:
+    with exclusive(root, "scheduler"):
         print("记忆整理已启动 · Ctrl+C 停止", flush=True)
         while True:
             try:
-                status = await worker.tick()
+                with exclusive(root, "memory-worker"):
+                    if read_settings().get("RESETTING"):
+                        raise AssistantError("请先打开原本机网页完成夸夸重置")
+                    with closing(Worker(root)) as worker:
+                        status = await worker.tick()
                 if status in ("done", "stale"):
                     print("记忆整理", status, flush=True)
             except SERVICE_ERRORS as error:

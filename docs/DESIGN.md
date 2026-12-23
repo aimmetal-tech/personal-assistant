@@ -2,7 +2,9 @@
 
 ## Web 对话
 
-账号内主对话为 main，旁聊使用独立 ID。POST /api/conversations 创建旁聊，GET 获取标题和运行状态，PATCH 或 DELETE /api/conversations/{id} 管理旁聊。DELETE /api/conversations/main/history 仅清空主对话。聊天请求体与历史查询通过 conversation_id 选择对话，省略时使用 main。
+账号内主对话为 main，旁聊使用独立 ID。POST /api/conversations 创建旁聊，GET 获取标题和运行状态，PATCH 或 DELETE /api/conversations/{id} 管理旁聊。聊天请求体与历史查询通过 conversation_id 选择对话，省略时使用 main。
+
+POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料获取 instance，后续请求携带 X-Kuakua-Instance，重置后旧页面不能写回数据。重置时排除并发请求、标题任务、后台整理和本机终端。先持久化重置标记，再删除当前账号的四个 SQLite 数据库及日志，最后清除标记。中途失败后仅允许原账号或原本机资料目录继续完成重置。
 
 每个对话独立持有历史、游标、摘要和工具指代。账号共用个人资料、记忆与业务库。不同对话并行执行，压缩后重新检索记忆。标题任务只读取首条消息，手动改名优先。旧库首次打开时迁入主对话，保留全局消息序号。
 

@@ -120,7 +120,7 @@ class Timeline:
             """)
         self.db.executescript("""
         CREATE INDEX IF NOT EXISTS conversation_seq ON web_turns(conversation,seq);
-        CREATE INDEX IF NOT EXISTS conversation_dates ON web_turns(conversation,day,seq);
+
         """)
         if not self.db.execute(
             "SELECT 1 FROM conversations WHERE id=?", (conversation,)
@@ -138,7 +138,9 @@ class Timeline:
             )
         return cid
 
-    def clear(self):
+    def delete_side(self):
+        if self.cid == "main":
+            raise Conflict("不能删除主对话")
         with self.db:
             for table in (
                 "web_sources",
@@ -152,13 +154,8 @@ class Timeline:
                     (self.cid,),
                 )
             self.db.execute("DELETE FROM web_turns WHERE conversation=?", (self.cid,))
-            if self.cid == "main":
-                self.db.execute(
-                    "UPDATE conversations SET summary='',through_seq=0,active='{}' WHERE id='main'"
-                )
-            else:
-                self.db.execute("DELETE FROM title_usage WHERE conversation=?", (self.cid,))
-                self.db.execute("DELETE FROM conversations WHERE id=?", (self.cid,))
+            self.db.execute("DELETE FROM title_usage WHERE conversation=?", (self.cid,))
+            self.db.execute("DELETE FROM conversations WHERE id=?", (self.cid,))
 
     def close(self):
         self.db.close()
@@ -199,27 +196,6 @@ class Timeline:
             )
             if any(excluded.get(t, 0) > boundary for t in json.loads(tags))
         }
-
-    def dates(self, before=None):
-        excluded = self.affected(self.revoked() | self.removed_advice())
-        rows = self.db.execute(
-            """SELECT day,seq,source,substr(coalesce(nullif(request,''),reply),1,64) AS title FROM web_turns
-            WHERE conversation=? AND day<? ORDER BY day DESC,seq ASC""",
-            (
-                self.cid,
-                before or "9999-12-31",
-            ),
-        )
-        days = []
-        for row in rows:
-            if (days and days[-1]["day"] == row["day"]) or row["source"] in excluded:
-                continue
-            if len(days) == 50:
-                return {"days": days, "next_before": days[-1]["day"]}
-            days.append(
-                {"day": row["day"], "seq": row["seq"], "title": " ".join(row["title"].split())}
-            )
-        return {"days": days, "next_before": None}
 
     def history(self, before=None, *, after=None, anchor=None):
         revoked = self.revoked()

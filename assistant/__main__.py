@@ -14,6 +14,8 @@ from assistant import AssistantError
 from assistant.embeddings import embedding_client
 from assistant.graph import assistant
 from assistant.model import Usage, chat_model
+from assistant.settings import read_settings
+from assistant.timeline import exclusive
 
 SERVICE_ERRORS = (ValueError, AnthropicError, httpx.HTTPError, httpx.InvalidURL)
 
@@ -115,8 +117,12 @@ async def main():
     if args.check:
         return await check_services(deepseek=args.deepseek)
     try:
-        async with assistant(Path(".local/profile"), deepseek=args.deepseek) as app:
-            await interact(app)
+        root = Path(".local/profile")
+        with exclusive(root, "cli"):
+            if read_settings().get("RESETTING"):
+                raise AssistantError("请先打开原本机网页完成夸夸重置")
+            async with assistant(root, deepseek=args.deepseek) as app:
+                await interact(app)
     except SERVICE_ERRORS as error:
         print(f"助理启动失败，{error_message(error)}", file=sys.stderr)
         return 1

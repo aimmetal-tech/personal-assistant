@@ -29,6 +29,7 @@ def signature(saved):
 def view(saved):
     state = saved.get("WEB_PROFILE", {})
     return {
+        "instance": saved.get("WEB_INSTANCE", ""),
         "fields": state.get("fields", {**dict.fromkeys(LIMITS, ""), "assistantName": "夸夸"}),
         # Keep the original step IDs so unfinished guides resume on the same question.
         "step": max(2, state.get("step", 2)),
@@ -61,9 +62,6 @@ def update(saved, data):
             raise AssistantError("个人资料格式或长度无效")
         values[name] = value.strip()
     values["assistantName"] = values["assistantName"] or "夸夸"
-    if data.get("restart") is True:
-        state.clear()
-        step = 2
     if not state.get("version") and step > 2 and not values["userName"]:
         raise AssistantError("请填写你的称呼")
     state.update(fields=values, step=step)

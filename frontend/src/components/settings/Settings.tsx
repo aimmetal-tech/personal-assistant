@@ -21,7 +21,13 @@ import {
   Sun,
   Trash2,
 } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -89,6 +95,7 @@ export function Settings({
   theme,
   setTheme,
 }: Props) {
+  const [confirmReset, askReset] = useState(false);
   const [values, change] = useState(c.profile.fields);
   const [tab, go] = useState(initial);
   const [draft, edit] = useState<Provider | null>(null);
@@ -127,14 +134,14 @@ export function Settings({
   }
   const unsaved = tabs.some(dirty);
   useEffect(() => {
-    if (!unsaved) return;
+    if (!unsaved || confirmReset) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = true;
     };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
-  }, [unsaved]);
+  }, [unsaved, confirmReset]);
   function leave() {
     return (
       !working && (!unsaved || confirm("有未保存的更改，确定放弃全部更改吗？"))
@@ -182,13 +189,12 @@ export function Settings({
       profile: guided ? await api<Config["profile"]>("profile") : c.profile,
     });
   }
-  function saveProfile(restart = false, clear = false) {
+  function saveProfile(clear = false) {
     return run(async () => {
       const profile = await api<Config["profile"]>(
         "profile",
         {
           step: c.profile.step,
-          restart,
           fields: clear
             ? {
                 assistantName: "夸夸",
@@ -617,20 +623,6 @@ export function Settings({
                     />
                   ))}
                   <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (
-                        !unsaved ||
-                        confirm(
-                          "保存当前个人资料并重新引导？其他未保存的更改将丢失。",
-                        )
-                      )
-                        void saveProfile(true);
-                    }}
-                  >
-                    重新体验引导
-                  </Button>
-                  <Button
                     variant="ghost"
                     className="text-destructive"
                     onClick={() => {
@@ -639,11 +631,65 @@ export function Settings({
                           "清空个人资料并恢复默认助理名字？历史对话和长期记忆将保留。",
                         )
                       )
-                        void saveProfile(false, true);
+                        void saveProfile(true);
                     }}
                   >
                     清空个人资料
                   </Button>
+                  <div className="border-t pt-5">
+                    <Button
+                      variant="outline"
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => {
+                        fail("");
+                        askReset(true);
+                      }}
+                    >
+                      重置夸夸
+                    </Button>
+                  </div>
+                  <Dialog
+                    open={confirmReset}
+                    onOpenChange={(v) => {
+                      if (!working) askReset(v);
+                    }}
+                  >
+                    <DialogContent className="sm:max-w-sm">
+                      <DialogTitle>重置夸夸？</DialogTitle>
+                      <DialogDescription>
+                        将永久删除主对话、所有旁聊、个人资料、长期记忆、后台归纳、日程、待办、笔记和已保存的服务商、模型及密钥。
+                        {!c.user && "本机终端共用的助理资料也会删除。"}
+                        此操作无法撤销。{c.user && "登录账号保留。"}
+                        重置后将重新进入引导。
+                      </DialogDescription>
+                      {error && (
+                        <p role="alert" className="text-destructive">
+                          {error}
+                        </p>
+                      )}
+                      <DialogFooter>
+                        <Button
+                          variant="outline"
+                          disabled={working}
+                          onClick={() => askReset(false)}
+                        >
+                          取消
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          disabled={working}
+                          onClick={() =>
+                            void run(async () => {
+                              await api("assistant/reset", { confirm: true });
+                              location.reload();
+                            })
+                          }
+                        >
+                          确认重置
+                        </Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
                 </>
               )}
               {tab === "worker" && (

@@ -26,6 +26,7 @@ export type Fields = Record<
   string
 >;
 export type Profile = {
+  instance: string;
   fields: Fields;
   step: number;
   tested: boolean;
@@ -39,6 +40,7 @@ export type Config = {
   settings: Record<Group, Service>;
 };
 let uid = "";
+let instance = "";
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -56,6 +58,7 @@ export async function api<T>(
     method,
     headers: {
       "X-Assistant": "web",
+      ...(instance ? { "X-Kuakua-Instance": instance } : {}),
       ...(uid ? { "X-Account": uid } : {}),
       ...(data ? { "Content-Type": "application/json" } : {}),
     },
@@ -68,6 +71,7 @@ export async function api<T>(
   if (!response.headers.get("content-type")?.includes("application/json"))
     throw new ApiError("服务暂时不可用");
   const json = await response.json();
+  if (response.status === 409 && json.reset) location.reload();
   if (!response.ok) throw new ApiError(json.error || "请求失败", json.pending);
   return json;
 }
@@ -80,10 +84,11 @@ export async function load(): Promise<Config> {
   if (!me.ok && me.status !== 404) throw new ApiError("无法读取登录状态");
   const user: User | null = me.ok ? await me.json() : null;
   uid = user?.uid ?? "";
-  const [catalog, settings, profile] = await Promise.all([
+  const profile = await api<Profile>("profile");
+  instance = profile.instance;
+  const [catalog, settings] = await Promise.all([
     api<Catalog>("providers"),
     api<Config["settings"]>("settings"),
-    api<Profile>("profile"),
   ]);
   return { user, catalog, settings, profile };
 }

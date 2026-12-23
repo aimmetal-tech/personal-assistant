@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import subprocess
 import webbrowser
+from collections import Counter
 from contextlib import (
     ExitStack,
     asynccontextmanager,
@@ -18,7 +19,7 @@ from contextlib import (
 )
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 import httpx
@@ -193,7 +194,26 @@ async def chat(timeline, source, text, settings, account=None):
     return JSONResponse({"reply": reply, "seq": seq})
 
 
+def reset_assistant(directory, account, instance):
+    # Persist the reset intent before deleting files so interrupted resets can finish on reload.
+    save = account.save if account else write_settings
+    try:
+        with exclusive(directory, "memory-worker"), exclusive(directory, "cli"):
+            fresh = {"WEB_INSTANCE": instance}
+            save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
+            for name in ("checkpoints", "memory", "dreams", "tools"):
+                for suffix in ("-wal", "-shm", "-journal", ""):
+                    (directory / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
+            if account:
+                with account.db:
+                    account.db.execute("UPDATE users SET enabled=1 WHERE id=?", (account.uid,))
+            save(fresh)
+    except (OSError, sqlite3.Error) as error:
+        raise AssistantError("重置未完成，请关闭占用资料的程序并刷新重试") from error
+
+
 def create_app(host, *, root=None):
+    active = Counter()
     locks = WeakValueDictionary()
     config_locks = WeakValueDictionary()
     slots = asyncio.Semaphore(4)
@@ -267,9 +287,10 @@ def create_app(host, *, root=None):
             with exclusive(root, "web"):
                 yield
             return
-        with exclusive(PROFILE, "web"), closing(Timeline(PROFILE)) as timeline:
-            timeline.recover_all()
-            app.state.timeline = timeline
+        with exclusive(PROFILE, "web"):
+            if not read_settings().get("RESETTING"):
+                with closing(Timeline(PROFILE)) as timeline:
+                    timeline.recover_all()
             yield
 
     async def index(request):
@@ -292,10 +313,34 @@ def create_app(host, *, root=None):
 
         lock = locks.setdefault((uid, "main"), asyncio.Lock())
         config_lock = config_locks.setdefault(uid, asyncio.Lock())
+        active[uid] += 1
         try:
+            path = request.url.path
+            resetting = path == "/api/assistant/reset"
+            if resetting:
+                data = await request.json()
+                if not isinstance(data, dict) or data.get("confirm") is not True:
+                    raise AssistantError("请确认重置夸夸")
+            saved = account.load() if account else read_settings()
+            instance = saved.get("WEB_INSTANCE", "")
+            if saved.get("RESETTING"):
+                if saved["RESETTING"] != (account.uid if account else str(directory.resolve())):
+                    raise AssistantError("请先在原资料目录完成夸夸重置")
+                reset_assistant(directory, account, instance)
+            if (
+                not (path == "/api/profile" and request.method == "GET")
+                and request.headers.get("x-kuakua-instance", "") != instance
+            ):
+                return JSONResponse(
+                    {"error": "夸夸已重置，请刷新页面", "reset": True}, status_code=409
+                )
+            if resetting:
+                if active[uid] > 1 or any(folder == directory for folder, _ in titles):
+                    raise Conflict("夸夸正在处理请求，请稍后重试")
+                reset_assistant(directory, account, uuid4().hex)
+                return JSONResponse({})
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
-            path = request.url.path
             if path.startswith("/api/conversations"):
                 cid = request.path_params.get("cid", "main")
                 if request.method == "PATCH":
@@ -319,8 +364,8 @@ def create_app(host, *, root=None):
                         )
                     if request.method == "POST":
                         return JSONResponse({"id": t.create_side()})
-                    if cid == "main" and path != "/api/conversations/main/history":
-                        raise Conflict("主对话只能清空记录")
+                    if cid == "main":
+                        raise Conflict("主对话不能删除或重命名")
                     if request.method == "PATCH":
                         with t.db:
                             t.db.execute(
@@ -330,7 +375,7 @@ def create_app(host, *, root=None):
                     else:
                         if busy(cid) or locks.setdefault((uid, cid), asyncio.Lock()).locked():
                             raise Conflict("对话正在处理中，请稍后再试")
-                        t.clear()
+                        t.delete_side()
                     return JSONResponse({})
             if path == "/api/onboarding/greeting":
                 async with lock, slots, config_lock:
@@ -338,11 +383,7 @@ def create_app(host, *, root=None):
                     if not profile.view(saved)["greeting"]:
                         return JSONResponse(profile.view(saved))
                     source = saved["WEB_PROFILE"]["greeting"]
-                    with (
-                        closing(Timeline(account.root))
-                        if account
-                        else nullcontext(request.app.state.timeline)
-                    ) as timeline:
+                    with closing(Timeline(directory)) as timeline:
                         if timeline.receipt(source, "") is None:
                             data = await request.json()
                             if not isinstance(data, dict):
@@ -412,11 +453,6 @@ def create_app(host, *, root=None):
 
                 def history(timeline):
                     params = request.query_params
-                    if request.url.path == "/api/history/dates":
-                        day = params.get("before")
-                        if day is not None:
-                            day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
-                        return JSONResponse(timeline.dates(day))
                     cursors = {}
                     for field in ("before", "after", "anchor"):
                         value = params.get(field)
@@ -546,6 +582,11 @@ def create_app(host, *, root=None):
         except SERVICE_ERRORS as error:
             return JSONResponse({"error": error_message(error)}, status_code=400)
 
+        finally:
+            active[uid] -= 1
+            if not active[uid]:
+                del active[uid]
+
     app = Starlette(
         lifespan=lifespan,
         routes=[
@@ -554,6 +595,7 @@ def create_app(host, *, root=None):
             Route("/api/providers", api, methods=["GET", "POST"]),
             Route("/api/providers/detect", api, methods=["POST"]),
             Route("/api/providers/{identifier}", api, methods=["PUT", "DELETE"]),
+            Route("/api/assistant/reset", api, methods=["POST"]),
             Route("/api/profile", api, methods=["GET", "PUT"]),
             Route("/api/settings/LLM/test", api, methods=["POST"]),
             Route("/api/onboarding/greeting", api, methods=["POST"]),
@@ -561,10 +603,8 @@ def create_app(host, *, root=None):
             Route("/api/settings", api),
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/conversations", api, methods=["GET", "POST"]),
-            Route("/api/conversations/main/history", api, methods=["DELETE"]),
             Route("/api/conversations/{cid}", api, methods=["PATCH", "DELETE"]),
             Route("/api/history", api),
-            Route("/api/history/dates", api),
             Route("/api/chat", api, methods=["POST"]),
         ],
     )

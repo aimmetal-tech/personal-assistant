@@ -14,10 +14,8 @@ import {
   ChevronDown,
   ClipboardList,
   FileText,
-  History,
   Plus,
   Ellipsis,
-  Trash2,
   LoaderCircle,
   MessagesSquare,
   MessageSquare,
@@ -58,8 +56,6 @@ type Page = {
   next_before?: number | null;
   next_after?: number | null;
 };
-type Day = { seq: number; day: string; title: string };
-type Dates = { days: Day[]; next_before: string | null };
 const shortcuts = [
   { icon: CalendarDays, label: "今日日程", text: "查看我今天的日程" },
   { icon: ClipboardList, label: "待办事项", text: "列出我的待办事项" },
@@ -118,59 +114,6 @@ function Welcome() {
     </div>
   );
 }
-function Archive({
-  dates,
-  more,
-  jump,
-  active,
-}: {
-  dates: Dates;
-  more: () => void;
-  jump: (seq: number) => void;
-  active: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const list = useVirtualizer({
-    count: dates.days.length,
-    getScrollElement: () => ref.current,
-    estimateSize: () => 68,
-    getItemKey: (i) => dates.days[i].day,
-  });
-  return (
-    <div
-      ref={ref}
-      className="flex-1 overflow-y-auto px-3"
-      aria-label="历史记录"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) more();
-      }}
-    >
-      <div className="relative" style={{ height: list.getTotalSize() }}>
-        {list.getVirtualItems().map((item) => {
-          const d = dates.days[item.index];
-          return (
-            <button
-              key={item.key}
-              className={cn(
-                "absolute inset-x-0 top-0 text-left px-3 py-2.5 rounded-xl hover:bg-accent",
-                active === d.day && "bg-accent",
-              )}
-              style={{ transform: "translateY(" + item.start + "px)" }}
-              onClick={() => jump(d.seq)}
-            >
-              <time className="text-xs text-muted-foreground">{d.day}</time>
-              <div className="truncate mt-1">{d.title}</div>
-            </button>
-          );
-        })}
-      </div>
-      {!dates.days.length && (
-        <div className="p-3 text-muted-foreground text-sm">暂无历史记录</div>
-      )}
-    </div>
-  );
-}
 type Props = {
   config: Config;
   setProfile: (p: Config["profile"]) => void;
@@ -191,12 +134,11 @@ type Saved = {
   offset: number;
 };
 const main = { id: "main", title: "主对话", pending: false, titling: false };
-type Action = { kind: "rename" | "delete" | "clear"; row: Conversation };
+type Action = { kind: "rename" | "delete"; row: Conversation };
 export function Chat(props: Props) {
   const [rows, setRows] = useState([main]);
   const [current, select] = useState("main");
   const [running, setRunning] = useState<string[]>([]);
-  const [version, reset] = useState(0);
   const [sidebar, toggle] = useState(() => innerWidth >= 768);
   const [saved, setSaved] = useState<Record<string, Saved>>({});
   const discarded = useRef(new Set<string>());
@@ -260,19 +202,14 @@ export function Chat(props: Props) {
       const path = "conversations/" + row.id;
       if (kind === "rename") await api(path, { title }, "PATCH");
       else {
-        await api(
-          path + (kind === "clear" ? "/history" : ""),
-          undefined,
-          "DELETE",
-        );
+        await api(path, undefined, "DELETE");
         if (current === row.id) discarded.current.add(row.id);
         setSaved((old) => {
           const copy = { ...old };
           delete copy[row.id];
           return copy;
         });
-        if (kind === "clear") reset((v) => v + 1);
-        else if (current === row.id) change("main");
+        if (current === row.id) change("main");
       }
       setAction(null);
       await refresh();
@@ -377,10 +314,7 @@ export function Chat(props: Props) {
       {rows
         .filter((r) => r.id === current || running.includes(r.id))
         .map((row) => (
-          <div
-            key={row.id + (row.id === "main" ? version : "")}
-            hidden={row.id !== current}
-          >
+          <div key={row.id} hidden={row.id !== current}>
             <Pane
               {...props}
               row={row}
@@ -393,7 +327,6 @@ export function Chat(props: Props) {
                 if (!discarded.current.delete(row.id))
                   setSaved((prev) => ({ ...prev, [row.id]: v }));
               }}
-              onClear={() => setAction({ kind: "clear", row })}
               onSend={(start) => {
                 setRunning((prev) =>
                   start
@@ -425,11 +358,7 @@ export function Chat(props: Props) {
       >
         <DialogContent className="sm:max-w-sm">
           <DialogTitle>
-            {action?.kind === "rename"
-              ? "重命名旁聊"
-              : action?.kind === "clear"
-                ? "清空主对话的聊天记录？"
-                : "删除旁聊？"}
+            {action?.kind === "rename" ? "重命名旁聊" : "删除旁聊？"}
           </DialogTitle>
           {action?.kind === "rename" ? (
             <>
@@ -446,11 +375,9 @@ export function Chat(props: Props) {
             </>
           ) : (
             <DialogDescription className="break-words">
-              {action?.kind === "clear"
-                ? "所有主对话消息将被永久删除，且无法恢复。旁聊、个人记忆、个人资料、日程、待办和笔记将保留。"
-                : "「" +
-                  action?.row.title +
-                  "」的聊天记录将永久删除，无法恢复。已形成的记忆将保留。"}
+              {"「" +
+                action?.row.title +
+                "」的聊天记录将永久删除，无法恢复。已形成的记忆将保留。"}
             </DialogDescription>
           )}
           {error && (
@@ -474,11 +401,7 @@ export function Chat(props: Props) {
               disabled={working || (action?.kind === "rename" && !title.trim())}
               onClick={confirm}
             >
-              {action?.kind === "rename"
-                ? "保存"
-                : action?.kind === "clear"
-                  ? "清空记录"
-                  : "确认删除"}
+              {action?.kind === "rename" ? "保存" : "确认删除"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -498,7 +421,6 @@ function Pane({
   navigation,
   saved,
   save,
-  onClear,
   onSend,
 }: Props & {
   row: Conversation;
@@ -508,15 +430,12 @@ function Pane({
   navigation: React.ReactNode;
   saved?: Saved;
   save: (v: Saved) => void;
-  onClear: () => void;
   onSend: (start: boolean) => void;
 }) {
-  const [details, show] = useState(false);
   const cid = row.id;
   const query = cid === "main" ? "" : "?conversation_id=" + cid;
   const initial = useRef(saved);
   const [page, setPage] = useState<Page>({ turns: [] });
-  const [dates, setDates] = useState<Dates>({ days: [], next_before: null });
   const [text, type] = useState(saved?.draft ?? ""),
     [sending, send] = useState(false),
     [ready, init] = useState(false);
@@ -552,9 +471,7 @@ function Pane({
     scroller = useRef<HTMLDivElement>(null);
   const retry = useRef<Retry | null>(saved?.retry ?? null);
   const ticket = useRef(0),
-    loading = useRef(false),
-    dateTicket = useRef(0),
-    dateBusy = useRef(false);
+    loading = useRef(false);
   const target = useRef<number | null>(null);
   const { turns } = page;
   const list = useVirtualizer({
@@ -633,41 +550,16 @@ function Pane({
       activePane,
     ],
   );
-  const archive = useCallback(
-    async (before?: string | null) => {
-      if (before && dateBusy.current) return;
-      const id = ++dateTicket.current;
-      dateBusy.current = true;
-      try {
-        const r = await api<Dates>(
-          "history/dates" +
-            query +
-            (before ? (query ? "&" : "?") + "before=" + before : ""),
-        );
-        if (id === dateTicket.current)
-          setDates((d) =>
-            before ? { ...r, days: [...d.days, ...r.days] } : r,
-          );
-      } catch (e) {
-        notify(message(e));
-      } finally {
-        if (id === dateTicket.current) dateBusy.current = false;
-      }
-    },
-    [query],
-  );
   useEffect(() => {
     if (!ready && !greeting) {
       void latest(initial.current?.anchor);
-      void archive();
     }
-  }, [latest, archive, ready, greeting]);
+  }, [latest, ready, greeting]);
   useEffect(() => {
     if (greeting) return;
     const refresh = () => {
       if (!sending && !loading.current) {
         void latest(undefined, true);
-        void archive();
       }
     };
     const timer =
@@ -679,7 +571,7 @@ function Pane({
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [page.pending, turns, sending, away, latest, archive, greeting]);
+  }, [page.pending, turns, sending, away, latest, greeting]);
   useLayoutEffect(() => {
     if (pending || target.current === -1) {
       list.scrollToEnd();
@@ -779,7 +671,6 @@ function Pane({
       echo("");
       send(false);
       onSend(false);
-      void archive();
       input.current?.focus();
     }
   }
@@ -792,8 +683,6 @@ function Pane({
     return () => clearTimeout(timer);
   }, [reveal]);
   const items = list.getVirtualItems();
-  const active =
-    turns[items.find((i) => i.end > (list.scrollOffset ?? 0))?.index ?? 0]?.day;
   const snapshot = useRef<Saved>({ draft: "", offset: 0 });
   useLayoutEffect(() => {
     const pos = list.scrollOffset ?? 0;
@@ -921,15 +810,6 @@ function Pane({
             >
               <Sun className="dark:hidden" />
               <Moon className="hidden dark:block" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="对话详情"
-              aria-expanded={details}
-              onClick={() => show(!details)}
-            >
-              <History />
             </Button>
           </div>
         </header>
@@ -1131,52 +1011,6 @@ function Pane({
           )}
         </div>
       </main>
-      {details && activePane && (
-        <>
-          <button
-            className="fixed inset-0 bg-black/30 z-30 lg:hidden"
-            aria-label="关闭详情"
-            onClick={() => show(false)}
-          />
-          <aside className="absolute right-0 lg:relative z-30 flex flex-col shrink-0 bg-background border-l h-full w-[270px]">
-            <div className="flex justify-between items-center p-4 font-semibold">
-              历史记录
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="收起详情"
-                onClick={() => show(false)}
-              >
-                <X />
-              </Button>
-            </div>
-            <Archive
-              active={active}
-              dates={dates}
-              more={() => dates.next_before && archive(dates.next_before)}
-              jump={(n) => {
-                if (!sending) {
-                  if (innerWidth < 1024) show(false);
-                  void latest(n);
-                }
-              }}
-            />
-            {cid === "main" && (
-              <div className="p-3 border-t">
-                <Button
-                  disabled={sending || page.pending || greeting || empty}
-                  className="text-destructive hover:text-destructive w-full justify-start"
-                  variant="ghost"
-                  onClick={onClear}
-                >
-                  <Trash2 />
-                  清空聊天记录
-                </Button>
-              </div>
-            )}
-          </aside>
-        </>
-      )}
     </div>
   );
 }
