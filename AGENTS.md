@@ -15,9 +15,9 @@ digital-assistant/
 |           |-- chat/                      日期导航、虚拟滚动和刷新后跟踪待处理消息
 |           `-- settings/                  模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览（跳过公网 IP 判定）与千轮合成资料
-|-- assistant/outbound.py         公网地址校验及连接固定
+|-- assistant/outbound.py         公网地址校验及连接固定，Messages 使用 httpx2，其他服务使用 httpx
 |-- web/providers.py              服务商库与模型列表
-|-- tests/test_providers.py       密钥、绑定与出站验证
+|-- tests/test_providers.py       密钥、绑定、双客户端出站验证与 Messages SDK 回归
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
 |-- deploy/scripts/rehearse.sh    断网容器内模拟切换、恢复并检查真实 SQLite 副本
 |-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚

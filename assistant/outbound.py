@@ -6,6 +6,7 @@ import socket
 from contextlib import nullcontext
 
 import httpx
+import httpx2
 
 from assistant import AssistantError
 from assistant.settings import UserSettings
@@ -38,15 +39,15 @@ async def resolve(url):
     return next((a for a in addresses if ":" not in a), addresses[0])
 
 
-class PublicTransport(httpx.AsyncHTTPTransport):
+class _PinnedTransport:
     def __init__(self):
-        super().__init__(trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
+        super().__init__(trust_env=False, limits=self.http.Limits(max_keepalive_connections=0))
 
     async def handle_async_request(self, request):
         url = request.url
         peer = await resolve(url)
         # Connect to the inspected IP, preserving the original Host header and TLS identity.
-        direct = httpx.Request(
+        direct = self.http.Request(
             request.method,
             url.copy_with(host=peer),
             headers=request.headers,
@@ -56,11 +57,19 @@ class PublicTransport(httpx.AsyncHTTPTransport):
         result = await super().handle_async_request(direct)
         if result.is_redirect:
             await result.aclose()
-            raise httpx.RequestError("服务地址不允许重定向", request=request)
+            raise self.http.RequestError("服务地址不允许重定向", request=request)
         return result
+
+
+class PublicTransport(_PinnedTransport, httpx.AsyncHTTPTransport):
+    http = httpx
+
+
+class MessagesTransport(_PinnedTransport, httpx2.AsyncHTTPTransport):
+    http = httpx2
 
 
 def chat_http(settings):
     if isinstance(settings, UserSettings):
-        return httpx.AsyncClient(transport=PublicTransport(), trust_env=False, timeout=70)
+        return httpx2.AsyncClient(transport=MessagesTransport(), trust_env=False, timeout=70)
     return nullcontext()

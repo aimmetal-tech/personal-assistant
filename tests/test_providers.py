@@ -1,8 +1,14 @@
+import asyncio
+import json
+
 import httpx
+import httpx2
 import pytest
+from langchain_core.messages import HumanMessage
 
 from assistant import AssistantError, settings
-from assistant.outbound import PublicTransport, public_ip
+from assistant.model import Usage, chat_model
+from assistant.outbound import MessagesTransport, PublicTransport, chat_http, public_ip
 from web import providers, server
 
 DEEP = {
@@ -110,9 +116,10 @@ def test_private_addresses(ip):
     assert not public_ip(ip)
 
 
-async def test_pin_and_redirect(monkeypatch):
-    import asyncio
-
+@pytest.mark.parametrize(
+    ("http", "transport"), [(httpx, PublicTransport), (httpx2, MessagesTransport)]
+)
+async def test_pin_and_redirect(monkeypatch, http, transport):
     loop = asyncio.get_running_loop()
 
     async def dns(*args, **kwargs):
@@ -121,12 +128,64 @@ async def test_pin_and_redirect(monkeypatch):
     async def send(self, request):
         assert request.url.host == "1.1.1.1"
         assert request.headers["host"] == request.extensions["sni_hostname"] == "provider.test"
-        return httpx.Response(302, headers={"location": "https://elsewhere.test"})
+        return http.Response(302, headers={"location": "https://elsewhere.test"})
 
     monkeypatch.setattr(loop, "getaddrinfo", dns)
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
-    async with httpx.AsyncClient(transport=PublicTransport()) as client:
-        with pytest.raises(httpx.RequestError):
+    monkeypatch.setattr(http.AsyncHTTPTransport, "handle_async_request", send)
+    async with http.AsyncClient(transport=transport()) as client:
+        with pytest.raises(http.RequestError):
             await client.get("https://provider.test/models")
     with pytest.raises(AssistantError):
         await providers.validate({**DEEP, "url": "http://proxy.test"}, None, True)
+
+
+async def test_account_messages_sdk_pins_peer_and_parses_usage(monkeypatch):
+    config = settings.UserSettings(
+        {
+            "LLM_BASE_URL": "https://provider.test",
+            "LLM_API_KEY": "test-only",
+            "LLM_MODEL": "gpt-6-luna",
+        }
+    )
+
+    async def dns(host, *args, **kwargs):
+        assert host == "provider.test"
+        return [(0, 0, 0, "", ("1.1.1.1", 443))]
+
+    async def send(self, request):
+        assert str(request.url) == "https://1.1.1.1/v1/messages"
+        assert request.headers["host"] == request.extensions["sni_hostname"] == "provider.test"
+        assert request.headers["authorization"] == "Bearer test-only"
+        payload = json.loads(await request.aread())
+        assert payload["model"] == "gpt-6-luna"
+        assert payload["tools"][0]["name"] == "confirm"
+        return httpx2.Response(
+            200,
+            json={
+                "id": "msg_test",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "OK"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 138, "output_tokens": 5, "cache_read_input_tokens": 3328},
+            },
+        )
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", dns)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", send)
+    async with chat_http(config) as client:
+        usage = Usage(chat_model(settings=config, http=client))
+        reply = await usage.ask(
+            "decision",
+            [HumanMessage("你好")],
+            [
+                {
+                    "name": "confirm",
+                    "description": "确认",
+                    "input_schema": {"type": "object", "properties": {}},
+                }
+            ],
+        )
+        assert reply.text == "OK"
+        assert usage.calls[0]["output"] == 5
+        assert usage.calls[0]["cache_read"] == 3328

@@ -67,8 +67,10 @@ async def test_preflight_uses_no_profile_and_checks_services_independently(
     assert "private" not in err and "do-not-print" not in err
     if mode == "auth":
         assert "HTTP 401" in err
-    if mode in ("html", "missing_content"):
-        assert "Messages" in err
+    if mode == "html":
+        assert "Messages 接口地址" in err
+    if mode == "missing_content":
+        assert "Messages 客户端调用失败" in err and "接口地址" not in err
 
 
 async def test_missing_chat_and_partial_embedding_configuration(monkeypatch, capsys):
