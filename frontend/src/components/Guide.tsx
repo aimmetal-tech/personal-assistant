@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { api, message, type Config, type Group, type Profile } from "@/lib/api";
 import type { Theme } from "@/lib/theme";
-import portrait from "../kuakua.jpg";
+import { Avatar } from "./Avatar";
 import { fields, ProfileField } from "./ProfileFields";
 const Settings = lazy(() =>
   import("./settings/Settings").then((m) => ({ default: m.Settings })),
@@ -152,10 +152,9 @@ export function Guide({
           if (!busy) proceed();
         }}
       >
-        <img
-          src={portrait}
+        <Avatar
           className={
-            "mx-auto rounded-full object-cover shadow-xl shadow-orange-500/15 ring-4 ring-background " +
+            "mx-auto rounded-full object-cover bg-indigo-50 dark:bg-indigo-950/45 shadow-xl shadow-indigo-500/10 ring-4 ring-background " +
             (step === 2 || step === 9 ? "size-32" : "size-20")
           }
           alt={values.assistantName}

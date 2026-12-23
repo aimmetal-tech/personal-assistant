@@ -38,7 +38,7 @@ import {
 } from "../ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
 import { NameChoices } from "./NameChoices";
-import portrait from "../../kuakua.jpg";
+import { Avatar } from "../Avatar";
 import { Button } from "../ui/button";
 import { api, message, ApiError, type Config } from "@/lib/api";
 import type { Tab } from "../settings/Settings";
@@ -792,11 +792,6 @@ function Pane({
             <aside className="relative w-[264px] bg-muted border-r h-full flex flex-col">
               <div className="flex items-center justify-between p-5">
                 <div className="flex items-center gap-2 text-xl font-semibold">
-                  <img
-                    src={portrait}
-                    className="size-9 rounded-full object-cover"
-                    alt=""
-                  />
                   <span className="max-w-36 truncate">{name}</span>
                 </div>
                 <Button
@@ -841,43 +836,55 @@ function Pane({
         )}
       </AnimatePresence>
       <main className="relative flex flex-col flex-1 min-w-0">
-        <header className="flex items-center gap-2 px-4 sm:px-7 h-16 shrink-0">
-          {!sidebar && (
+        <header className="relative grid grid-cols-2 items-center px-3 sm:px-7 h-20 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 pr-10 sm:pr-12">
+            {!sidebar && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="打开侧栏"
+                onClick={() => toggle(true)}
+              >
+                <Menu />
+              </Button>
+            )}
+            <span
+              className="font-semibold text-base truncate"
+              title={row.title}
+            >
+              {row.title}
+            </span>
+          </div>
+          <Avatar
+            alt={name}
+            className="absolute left-1/2 -translate-x-1/2 size-16 sm:size-[72px]"
+          />
+          <div className="flex items-center justify-end sm:gap-2">
             <Button
               variant="ghost"
               size="icon"
-              aria-label="打开侧栏"
-              onClick={() => toggle(true)}
+              aria-label="切换主题"
+              onClick={() =>
+                setTheme(
+                  document.documentElement.classList.contains("dark")
+                    ? "light"
+                    : "dark",
+                )
+              }
             >
-              <Menu />
+              <Sun className="dark:hidden" />
+              <Moon className="hidden dark:block" />
             </Button>
-          )}
-          <span className="font-semibold text-base truncate">{row.title}</span>
-          <Button
-            className="ml-auto"
-            variant="ghost"
-            size="icon"
-            aria-label="切换主题"
-            onClick={() =>
-              setTheme(
-                document.documentElement.classList.contains("dark")
-                  ? "light"
-                  : "dark",
-              )
-            }
-          >
-            <Sun className="dark:hidden" />
-            <Moon className="hidden dark:block" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="对话详情"
-            aria-expanded={details}
-            onClick={() => show(!details)}
-          >
-            <History />
-          </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="对话详情"
+              aria-expanded={details}
+              onClick={() => show(!details)}
+            >
+              <History />
+            </Button>
+          </div>
         </header>
         <div
           ref={scroller}
@@ -923,13 +930,6 @@ function Pane({
                   )}
                   {(!t || t.reply || t.status === "running") && (
                     <div className="flex gap-3 mt-6">
-                      <div>
-                        <img
-                          src={portrait}
-                          alt={name}
-                          className="size-8 shrink-0 object-cover rounded-full"
-                        />
-                      </div>
                       <div className="text-[15px] leading-7 whitespace-pre-wrap break-words min-w-0">
                         {t?.reply || <TypingBubble />}
                         {t?.request === "" &&
@@ -961,11 +961,6 @@ function Pane({
               role="status"
               className="flex flex-wrap items-center gap-3 mb-5"
             >
-              <img
-                src={portrait}
-                alt=""
-                className="rounded-full object-cover size-9"
-              />
               {greetError ? (
                 <>
                   {greetError}
@@ -992,11 +987,6 @@ function Pane({
             !sending &&
             !turns.some((t) => t.status === "running") && (
               <div className="flex items-center gap-3 mb-5">
-                <img
-                  src={portrait}
-                  alt=""
-                  className="size-8 rounded-full object-cover"
-                />
                 <TypingBubble />
               </div>
             )}
@@ -1093,11 +1083,11 @@ function Pane({
       {details && activePane && (
         <>
           <button
-            className="fixed inset-0 bg-black/30 z-30 md:hidden"
+            className="fixed inset-0 bg-black/30 z-30 lg:hidden"
             aria-label="关闭详情"
             onClick={() => show(false)}
           />
-          <aside className="absolute right-0 md:relative z-30 flex flex-col shrink-0 bg-background border-l h-full w-[270px]">
+          <aside className="absolute right-0 lg:relative z-30 flex flex-col shrink-0 bg-background border-l h-full w-[270px]">
             <div className="flex justify-between items-center p-4 font-semibold">
               历史记录
               <Button
@@ -1115,7 +1105,7 @@ function Pane({
               more={() => dates.next_before && archive(dates.next_before)}
               jump={(n) => {
                 if (!sending) {
-                  if (innerWidth < 768) show(false);
+                  if (innerWidth < 1024) show(false);
                   void latest(n);
                 }
               }}

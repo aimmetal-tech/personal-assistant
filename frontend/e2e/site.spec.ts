@@ -42,6 +42,18 @@ async function register(
         .evaluate((el) => (el as HTMLImageElement).naturalWidth),
     )
     .toBeGreaterThan(0);
+  const avatar = page.getByRole("img", { name: "夸夸" });
+  await expect
+    .poll(() => avatar.evaluate((el) => (el as HTMLImageElement).currentSrc))
+    .toContain("kuakua-idle");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect
+    .poll(() => avatar.evaluate((el) => (el as HTMLImageElement).currentSrc))
+    .not.toContain("kuakua-idle");
+  await expect
+    .poll(() => avatar.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBe(288);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.screenshot({
     path: test.info().outputPath("guide.png"),
     animations: "disabled",
@@ -95,6 +107,18 @@ async function register(
     page.getByRole("log").getByText(/你想给我起个什么名字/),
   ).toHaveCount(1);
   await expect(page.getByPlaceholder("给夸夸发消息…")).toBeVisible();
+  await expect(page.getByRole("log").locator("img")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "夸夸" })).toHaveCount(1);
+  const centered = await page.locator("main header img").evaluate((el) => {
+    const img = el.getBoundingClientRect();
+    const bar = el.closest("header")!.getBoundingClientRect();
+    return Math.abs(img.left + img.width / 2 - bar.left - bar.width / 2);
+  });
+  expect(centered).toBeLessThan(1);
+  await page.screenshot({
+    path: test.info().outputPath("avatar.png"),
+    animations: "disabled",
+  });
 }
 
 test("register, edit independent drafts, bind a model and revoke session", async ({

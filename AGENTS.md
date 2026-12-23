@@ -8,9 +8,10 @@ digital-assistant/
 |   |-- e2e/, playwright.config.ts  Chromium 登录、首次引导、千轮定位与移动端检查
 |   `-- src/
 |       |-- main.tsx, App.tsx, index.css   页面入口和主题
-|       |-- kuakua.jpg                     引导和聊天默认头像
+|       |-- kuakua.webp, kuakua-idle.webp   夸夸静态和动态头像
 |       |-- lib/                           API、主题与合并样式
 |       `-- components/
+|           |-- Avatar.tsx                 头像与减少动态效果偏好
 |           |-- Guide.tsx, ProfileFields.tsx  八步引导与可编辑个人资料
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
