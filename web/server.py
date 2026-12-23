@@ -32,7 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from assistant import AssistantError
+from assistant import AssistantError, feeds
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.graph import assistant
@@ -40,9 +40,9 @@ from assistant.intent import endpoint as intent_endpoint
 from assistant.model import chat_model
 from assistant.settings import GROUPS, read_settings, service, write_settings
 from assistant.timeline import Conflict, Timeline, exclusive, reader
-from web import profile, providers
+from web import digests, profile, providers
 from web.accounts import ENDPOINTS, ROOT, Account
-from web.auth import portal
+from web.auth import database, portal
 
 STATIC = Path(__file__).parent / "dist"
 PROFILE = Path(".local/profile")
@@ -339,16 +339,55 @@ def create_app(host, *, root=None):
             else:
                 writers[directory] = stack, count - 1
 
+    digest_busy = set()
+
+    async def run_digest(uid, cache, manual=False):
+        if uid in digest_busy:
+            if manual:
+                raise Conflict("订阅更新中")
+            return False
+        with closing(database(root)) if root else nullcontext() as db:
+            account = Account(root, db, uid) if root else None
+            directory = account.root if account else PROFILE
+            saved = account.load() if account else read_settings()
+            info = saved.get("WEB_PROFILE", {})
+            if (
+                not info.get("subscriptions")
+                or not service("LLM", saved=saved).get("LLM_API_KEY")
+                or info.get("greeting")
+            ):
+                return False
+            digest_busy.add(uid)
+            try:
+
+                def phase(label):
+                    publish(directory, {"type": "digest", "activity": label})
+
+                sent = await digests.process(directory, saved, cache, manual, phase)
+                if sent:
+                    publish(directory, {"type": "sync", "history": "main"})
+                return sent
+            finally:
+                digest_busy.remove(uid)
+                publish(directory, {"type": "digest", "activity": None})
+
+    def owners():
+        if root is None:
+            return ["local"]
+        with closing(database(root)) as db:
+            return [r[0] for r in db.execute("SELECT id FROM users WHERE settings IS NOT NULL")]
+
     @asynccontextmanager
     async def lifespan(app):
-        try:
-            async with storage(app):
+        async with storage(app):
+            worker = asyncio.create_task(digests.scheduler(owners, run_digest))
+            try:
                 yield
-        finally:
-            tasks = list(titles.values())
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                tasks = [worker, *titles.values()]
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     @asynccontextmanager
     async def storage(app):
@@ -404,13 +443,54 @@ def create_app(host, *, root=None):
                     {"error": "夸夸已重置，请刷新页面", "reset": True}, status_code=409
                 )
             if resetting:
-                if active[uid] > 1 or any(folder == directory for folder, _ in titles):
+                if (
+                    uid in digest_busy
+                    or active[uid] > 1
+                    or any(folder == directory for folder, _ in titles)
+                ):
                     raise Conflict("夸夸正在处理请求，请稍后重试")
                 reset_assistant(directory, account, uuid4().hex)
                 publish(directory, {"type": "reset"})
                 return JSONResponse({})
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
+            if path.startswith("/api/subscriptions"):
+                if path.endswith("/digest"):
+                    return JSONResponse({"sent": await run_digest(uid, {}, True)})
+                if request.method != "GET":
+                    data = await request.json()
+                    if not isinstance(data, dict):
+                        raise AssistantError("请求格式无效")
+                with (
+                    closing(feeds.database(directory)) as db,
+                    closing(Timeline(directory)) as timeline,
+                ):
+                    if request.method == "POST":
+                        source = data.get("source")
+                        if not isinstance(source, str):
+                            raise AssistantError("请选择信息源")
+                        await feeds.subscribe(db, source)
+                    elif request.method == "PATCH":
+                        enabled = data.get("enabled")
+                        if (
+                            type(enabled) != int
+                            or enabled not in (-1, 0, 1)
+                            or not isinstance(data.get("id"), str)
+                        ):
+                            raise AssistantError("订阅参数无效")
+                        feeds.change(db, data["id"], enabled)
+                    elif request.method == "PUT":
+                        async with config_lock:
+                            saved = account.load() if account else read_settings()
+                            feeds.schedule(
+                                db, data.get("enabled"), data.get("fixed"), data.get("focus")
+                            )
+                            saved.setdefault("WEB_PROFILE", {})["subscriptions"] = True
+                            if account:
+                                account.save(saved)
+                            else:
+                                write_settings(saved)
+                    return JSONResponse(digests.settings(db, timeline))
             if path == "/api/events":
                 return StreamingResponse(
                     events(request, uid, directory),
@@ -477,7 +557,14 @@ def create_app(host, *, root=None):
                         await profile.test_connection(saved)
                         saved.setdefault("WEB_PROFILE", {})["tested"] = profile.signature(saved)
                     elif path == "/api/onboarding/complete":
+                        body = await request.json()
                         profile.complete(saved)
+                        if not saved["WEB_PROFILE"].get("subscriptions"):
+                            with closing(feeds.database(directory)) as db:
+                                feeds.schedule(
+                                    db, isinstance(body, dict) and body.get("daily") is True, "", ""
+                                )
+                            saved.setdefault("WEB_PROFILE", {})["subscriptions"] = True
                     else:
                         data = await request.json()
                         if not isinstance(data, dict):
@@ -682,6 +769,8 @@ def create_app(host, *, root=None):
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/conversations", api, methods=["GET", "POST"]),
             Route("/api/conversations/{cid}", api, methods=["PATCH", "DELETE"]),
+            Route("/api/subscriptions", api, methods=["GET", "POST", "PUT", "PATCH"]),
+            Route("/api/subscriptions/digest", api, methods=["POST"]),
             Route("/api/events", api),
             Route("/api/history", api),
             Route("/api/chat", api, methods=["POST"]),

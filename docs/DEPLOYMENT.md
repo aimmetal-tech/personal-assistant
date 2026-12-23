@@ -45,3 +45,5 @@ docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /s
 ## RSSHub
 
 在已运行 Mihomo（127.0.0.1:7890）的 Ubuntu 主机执行 `sudo bash deploy/rsshub/install.sh`。需要 Docker Compose、systemd、Python 3、openssl 和空闲的 172.30.87.0/24。三份镜像按摘要固定，镜像仓库不可直连时先经代理预拉。凭据位于 /opt/rsshub/.env，不提交。转发仅绑定 br-kuakua-rss 的 17890 端口。使用 `cd /opt/rsshub && docker compose ps` 查看状态。升级保留 .env 和原 Compose 文件，回滚使用旧文件与对应摘要重新 up。只停止独立订阅服务可在该目录执行 `docker compose down`。
+
+将 /opt/rsshub/.env 中的 RSSHUB_KEY 通过受限配置写入应用 .env，设置 RSSHUB_URL=http://rsshub:1200、FEED_EXTERNAL=true、FEED_NETWORK=kuakua-feeds、TOOLS_PROXY=http://172.30.87.1:17890。浏览器令牌仅供订阅服务使用。生产应用仍按发布流程更新 Compose 模板。

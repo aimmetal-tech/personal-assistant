@@ -20,7 +20,11 @@ export default function App() {
   const [tab, open] = useState<Tab | null>(null);
   useEffect(() => {
     load()
-      .then(update)
+      .then((c) => {
+        update(c);
+        if (c.profile.completed && !c.profile.subscriptions)
+          open("subscriptions");
+      })
       .catch((e) => fail(message(e)));
   }, []);
   if (!config)

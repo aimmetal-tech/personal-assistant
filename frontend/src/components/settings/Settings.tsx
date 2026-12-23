@@ -1,3 +1,4 @@
+import { Subscriptions } from "./Subscriptions";
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import {
@@ -56,6 +57,7 @@ const sections = {
   profile: "个人资料",
   providers: "服务商管理",
   ...labels,
+  subscriptions: "信息订阅",
   worker: "记忆管理",
   theme: "外观",
   account: "账号",
@@ -67,6 +69,7 @@ const icons = {
   LLM: Cpu,
   EMBEDDING: Layers,
   INTENT: Network,
+  subscriptions: Layers,
   worker: Brain,
   theme: Settings2,
   account: CircleUser,
@@ -691,6 +694,17 @@ export function Settings({
                     </DialogContent>
                   </Dialog>
                 </>
+              )}
+              {tab === "subscriptions" && (
+                <Subscriptions
+                  configured={c.profile.subscriptions}
+                  done={() =>
+                    update({
+                      ...c,
+                      profile: { ...c.profile, subscriptions: true },
+                    })
+                  }
+                />
               )}
               {tab === "worker" && (
                 <div className="flex items-center justify-between">

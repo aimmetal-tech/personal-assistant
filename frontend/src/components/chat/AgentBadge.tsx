@@ -45,6 +45,7 @@ const work = {
   tool_input: [Wrench, "准备工具"],
   thinking: [Orbit, "思考中"],
   time: [Hourglass, "查看时间"],
+  digest: [MessagesSquare, "生成日报"],
   rss: [MessagesSquare, "阅读订阅"],
   calendar: [CalendarDays, "处理日程"],
   todo: [ClipboardList, "处理待办"],

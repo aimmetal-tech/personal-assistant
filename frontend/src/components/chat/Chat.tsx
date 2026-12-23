@@ -44,6 +44,7 @@ import type { Tab } from "../settings/Settings";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 type Turn = {
+  kind: "greeting" | "chat" | "digest";
   seq: number;
   day: string;
   request: string;
@@ -131,6 +132,7 @@ type Conversation = {
 type ChatEvent =
   | { type: "sync"; rows: Conversation[]; history?: string }
   | { type: "phase"; id: string; activity: Activity }
+  | { type: "digest"; activity: Activity | null }
   | { type: "reset" };
 type Retry = { text: string; request_id: string };
 type Saved = {
@@ -149,6 +151,7 @@ export function Chat(props: Props) {
   const [saved, setSaved] = useState<Record<string, Saved>>({});
   const discarded = useRef(new Set<string>());
   const [error, fail] = useState("");
+  const [digest, setDigest] = useState<Activity | null>(null);
   const [online, connected] = useState(true);
 
   useEffect(
@@ -156,6 +159,10 @@ export function Chat(props: Props) {
       subscribe<ChatEvent>((event) => {
         if (event.type === "reset") {
           location.reload();
+          return;
+        }
+        if (event.type === "digest") {
+          setDigest(event.activity);
           return;
         }
         if (event.type === "phase") {
@@ -329,6 +336,7 @@ export function Chat(props: Props) {
             <Pane
               {...props}
               row={row}
+              digest={row.id === "main" ? digest : null}
               online={online}
               activePane={row.id === current}
               sidebar={sidebar}
@@ -426,6 +434,7 @@ function Pane({
   open,
   setTheme,
   row,
+  digest,
   online,
   activePane,
   sidebar,
@@ -436,6 +445,7 @@ function Pane({
   onSend,
 }: Props & {
   row: Conversation;
+  digest: Activity | null;
   online: boolean;
   activePane: boolean;
   sidebar: boolean;
@@ -528,7 +538,7 @@ function Pane({
           !anchor &&
           tail?.reply &&
           activePane &&
-          ((greeted.current && tail.request === "") ||
+          ((greeted.current && tail.kind === "greeting") ||
             (tail.seq === last?.seq && last.status === "running") ||
             ((sent || page.pending) && tail.seq !== last?.seq))
         ) {
@@ -543,7 +553,7 @@ function Pane({
         if (
           (!ready || page.pending) &&
           !result.pending &&
-          result.turns.at(-2)?.request === ""
+          result.turns.at(-2)?.kind === "greeting"
         ) {
           const profile = await api<Config["profile"]>("profile");
           if (ticket.current === id) setProfile(profile);
@@ -630,7 +640,7 @@ function Pane({
   async function submit(choice?: string) {
     const value = choice ?? text.trim();
     const invitation =
-      !page.next_after && turns.at(-1)?.request === ""
+      !page.next_after && turns.at(-1)?.kind === "greeting"
         ? turns.at(-1)
         : undefined;
     if (!value || sending || !ready || page.pending) return;
@@ -714,7 +724,7 @@ function Pane({
           ? "done"
           : row.titling
             ? "title"
-            : null;
+            : digest;
   return (
     <div className="flex h-dvh overflow-hidden">
       <motion.div
@@ -883,7 +893,7 @@ function Pane({
                       ) : (
                         <TypingBubble />
                       )}
-                      {t?.request === "" &&
+                      {t?.kind === "greeting" &&
                         index === turns.length - 1 &&
                         !page.next_after &&
                         !sending &&

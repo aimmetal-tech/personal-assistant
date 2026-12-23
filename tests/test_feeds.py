@@ -39,6 +39,8 @@ async def test_feed_tools(tmp_path, monkeypatch):
         feeds.change(db, row["id"], -1)
 
         class Model:
+            calls = ()
+
             async def ask(self, *args):
                 return AIMessage('["hn","langgraph"]')
 
@@ -76,3 +78,33 @@ async def test_feed_query(monkeypatch):
     monkeypatch.setattr(outbound, "resolve", resolve)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
     assert await feeds.fetch("https://example.org/?feed=rss2") == ("", {})
+
+
+async def test_digest_is_single_and_not_a_greeting(tmp_path):
+    from web.digests import report
+
+    class Model:
+        def __init__(self):
+            self.calls = []
+
+        async def ask(self, stage, messages):
+            self.calls.append(stage)
+            return AIMessage('[{"n":1,"summary":"新版本修复了问题"}]')
+
+    with closing(Timeline(tmp_path)) as main, closing(feeds.database(tmp_path)) as db:
+        feeds.schedule(db, True, "00:00", "")
+        usage = Model()
+        assert not await report(db, main, usage, {}, False)
+        with db:
+            db.execute(
+                "INSERT INTO feeds(id,title,url,enabled) VALUES('x','test','https://example.org',1)"
+            )
+            feeds.record(db, "x", {"x": ("news", "https://example.org", "update")})
+        assert await report(db, main, usage, {}, False)
+        assert not await report(db, main, usage, {}, False)
+        assert usage.calls == ["digest"]
+        assert not main.opening()
+        assert main.history()["turns"][0]["kind"] == "digest"
+        assert not feeds.articles(db)
+        main.restore("刚才那条", "2026-12-23")
+        assert "新版本" in main.digest

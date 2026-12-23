@@ -226,6 +226,13 @@ class Timeline:
                 if len(turns) == 50:
                     return turns, turns[-1]["seq"]
                 item = dict(row)
+                item["kind"] = (
+                    "digest"
+                    if row["source"].startswith("digest:")
+                    else "greeting"
+                    if row["source"].startswith("greeting:")
+                    else "chat"
+                )
                 if item.pop("source") in affected:
                     item.update(reply=None, status="hidden")
                 turns.append(item)
@@ -423,6 +430,13 @@ class Timeline:
             messages.extend(
                 [HumanMessage(prefix + row["request"], id=source), AIMessage(row["reply"])]
             )
+        self.digest = ""
+        if self.cid == "main" and follow:
+            latest = self.db.execute(
+                "SELECT reply FROM web_turns WHERE conversation='main' AND source LIKE 'digest:%' ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            if latest:
+                self.digest = latest[0][:1600]
         active = self.live_objects(text, day, json.loads(state["active"]))
         return {"messages": messages, "active": active, "summary": state["summary"], "through": 0}
 

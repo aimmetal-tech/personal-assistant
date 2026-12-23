@@ -38,6 +38,7 @@ export function Guide({
   theme: Theme;
   setTheme: (t: Theme) => void;
 }) {
+  const [daily, setDaily] = useState(true);
   const { step, tested } = c.profile;
   const [values, change] = useState(c.profile.fields);
   const [editing, edit] = useState(false);
@@ -83,7 +84,7 @@ export function Guide({
       void run(async () => {
         const profile = await api<Profile>(
           needsTest ? "settings/LLM/test" : "onboarding/complete",
-          {},
+          { daily },
         );
         update({ ...c, profile });
       });
@@ -254,6 +255,14 @@ export function Guide({
                     ),
                 )}
               </dl>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={daily}
+                  onChange={(e) => setDaily(e.target.checked)}
+                />
+                按资料自动订阅并发送每日摘要（会消耗模型额度）
+              </label>
               <p className="text-center text-muted-foreground">
                 每轮对话都会带上这些资料。开场问候和取名后的回复都会调用对话模型，产生用量。
               </p>

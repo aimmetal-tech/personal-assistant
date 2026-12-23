@@ -561,3 +561,19 @@ test("SSE delivers model phases without polling and restores an active chat", as
   await expect(page.getByText("收到：SSE测试", { exact: true })).toHaveCount(2);
   await expect(badge).toContainText("等你开口");
 });
+
+test("subscription time persists", async ({ page }) => {
+  await register(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("设置");
+  await click("信息订阅");
+  await page.getByLabel("推送方式").selectOption("fixed");
+  await page.getByLabel("推送时间").fill("18:15");
+  await click("保存订阅设置");
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  await page.reload();
+  await click("设置");
+  await click("信息订阅");
+  await expect(page.getByLabel("推送时间")).toHaveValue("18:15");
+});

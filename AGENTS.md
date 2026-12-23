@@ -41,6 +41,8 @@ digital-assistant/
 |-- .github/workflows/ci.yml      PR、main 和发布复用的离线检查
 |-- assistant/feeds.py, webtools.py       RSS/Atom、自动选源、账号订阅、时间统计及 Web 工具
 |-- tests/test_feeds.py                   订阅去重、时间与地址边界
+|-- web/digests.py                 每日资讯选时、生成、去重与推送调度
+|-- frontend/src/components/settings/Subscriptions.tsx  订阅与推送时间
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存

@@ -130,6 +130,7 @@ def serve(root):
         patch("web.profile.test_connection"),
         patch("web.profile.chosen_name", return_value=None),
         patch("web.server.chat", preview_chat),
+        patch("web.digests.process", return_value=False),
         patch("web.profile.conversation_title", return_value=("模拟主题", {})),
         patch("web.profile.onboarding_reply", preview_reply),
     ):

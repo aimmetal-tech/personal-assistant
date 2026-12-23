@@ -26,6 +26,7 @@ export type Fields = Record<
   string
 >;
 export type Profile = {
+  subscriptions: boolean;
   instance: string;
   fields: Fields;
   step: number;

@@ -17,8 +17,12 @@ x-service: &service
 services:
   web:
     <<: *service
+    networks: [default, feeds]
     mem_limit: 4g
     environment:
+      RSSHUB_URL: ${RSSHUB_URL:-}
+      RSSHUB_KEY: ${RSSHUB_KEY:-}
+      TOOLS_PROXY: ${TOOLS_PROXY:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:?}
@@ -54,3 +58,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+
+networks:
+  feeds:
+    name: ${FEED_NETWORK:-${COMPOSE_PROJECT_NAME}-feeds}
+    external: ${FEED_EXTERNAL:-false}

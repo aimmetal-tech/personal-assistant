@@ -29,6 +29,7 @@ def signature(saved):
 def view(saved):
     state = saved.get("WEB_PROFILE", {})
     return {
+        "subscriptions": bool(state.get("subscriptions")),
         "instance": saved.get("WEB_INSTANCE", ""),
         "fields": state.get("fields", {**dict.fromkeys(LIMITS, ""), "assistantName": "夸夸"}),
         # Keep the original step IDs so unfinished guides resume on the same question.
