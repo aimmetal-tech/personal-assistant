@@ -19,6 +19,7 @@ dependencies = [
     "uvicorn>=0.58,<1",
     "cryptography>=46",
     "defusedxml>=0.7.1",
+    "pillow>=13.0.0",
 ]
 
 [project.scripts]

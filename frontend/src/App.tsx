@@ -22,7 +22,8 @@ export default function App() {
     load()
       .then((c) => {
         update(c);
-        if (c.profile.completed && !c.profile.subscriptions)
+        if (c.profile.completed && !c.profile.tested) open("LLM");
+        else if (c.profile.completed && !c.profile.subscriptions)
           open("subscriptions");
       })
       .catch((e) => fail(message(e)));

@@ -200,7 +200,7 @@ export function Settings({
       ...c,
       catalog,
       settings,
-      profile: guided ? await api<Config["profile"]>("profile") : c.profile,
+      profile: await api<Config["profile"]>("profile"),
     });
   }
   function saveProfile(clear = false) {
@@ -278,7 +278,7 @@ export function Settings({
           ...c,
           settings,
           catalog: { providers: rows, bindings },
-          profile: guided ? await api<Config["profile"]>("profile") : c.profile,
+          profile: await api<Config["profile"]>("profile"),
         });
         revise({ ...drafts, [group]: undefined });
         if (guided && !clear && !dirty("providers")) close();
@@ -572,6 +572,31 @@ export function Settings({
                       ))}
                     </select>
                   </label>
+                  {group === "LLM" && (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        保存时发送两张合成图片验证识图能力，产生一次模型用量。
+                      </p>
+                      {c.settings.LLM.keySet &&
+                        !c.profile.tested &&
+                        !dirty("LLM") && (
+                          <Button
+                            onClick={() =>
+                              run(async () => {
+                                const profile = await api<Config["profile"]>(
+                                  "settings/LLM/test",
+                                  {},
+                                );
+                                update({ ...c, profile });
+                                note("识图测试通过");
+                              })
+                            }
+                          >
+                            验证当前模型
+                          </Button>
+                        )}
+                    </>
+                  )}
                   {!current && model.provider !== "ollama" && (
                     <Button
                       variant="outline"
@@ -844,6 +869,14 @@ export function Settings({
                 有未保存的更改
               </span>
             )}
+            {tab === "providers" &&
+              draft?.id &&
+              draft.id === c.catalog.bindings.LLM &&
+              dirty(tab) && (
+                <p className="text-xs text-muted-foreground">
+                  修改密钥或对话地址会重新发送两张合成图片测试，产生模型用量。
+                </p>
+              )}
             {dirty(tab) && (
               <>
                 <Button

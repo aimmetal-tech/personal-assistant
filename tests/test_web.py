@@ -25,6 +25,9 @@ async def browser(tmp_path, monkeypatch):
     for fields in settings.GROUPS.values():
         for name in fields:
             monkeypatch.delenv(name, raising=False)
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("web.profile.test_connection", AsyncMock())
     host = "127.0.0.1:8090"
     app = server.create_app(host)
     async with (
@@ -77,12 +80,11 @@ async def test_web_onboarding(browser, monkeypatch):
 
     monkeypatch.setattr("web.profile.chat_model", lambda **kwargs: Model())
     monkeypatch.setattr("assistant.graph.chat_model", lambda **kwargs: Model())
-    assert (await browser.post(check, json={})).status_code == 400
+    assert (await browser.get("/api/profile")).json()["tested"]
     Model.reply = "你好"
     assert (await browser.post(check, json={})).json()["tested"]
     assert (await browser.post("/api/settings/LLM", json={**payload, "key": "new-key"})).is_success
-    assert (await browser.post(finish, json={})).status_code == 400
-    assert (await browser.post(check, json={})).json()["tested"]
+    assert (await browser.get("/api/profile")).json()["tested"]
     assert all("小明" not in p for p in prompts)
     assert not (await browser.get("/api/history")).json()["turns"]
     assert (await browser.post(finish, json={})).json()["completed"]

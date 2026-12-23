@@ -22,6 +22,9 @@ DEEP = {
 
 async def test_catalog(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "PROFILE", tmp_path)
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("web.profile.test_connection", AsyncMock())
     app = server.create_app("localhost")
     async with (
         app.router.lifespan_context(app),
@@ -284,3 +287,29 @@ async def test_messages_stream_phases(monkeypatch, mode):
         assert reply.text == "好" and reply.tool_calls[0]["args"] == {"query": "test"}
         assert list(dict.fromkeys(phases)) == ["waiting", "thinking", "reply", "tool_input"]
         assert usage.calls[0]["input"] == 17 and usage.calls[0]["output"] == 9
+
+
+async def test_vision_gate(monkeypatch):
+    from web import profile
+
+    blocks, expected = profile.challenge()
+    assert [b["type"] for b in blocks] == ["image", "image", "text"]
+    assert expected.split(",")[0] not in blocks[-1]["text"].lower()
+    monkeypatch.setattr(profile, "challenge", lambda: (blocks, expected))
+    config = {"LLM_MODEL": "test", "LLM_API_KEY": "test", "LLM_BASE_URL": "https://example.org"}
+    from langchain_core.messages import AIMessage
+
+    responses = iter(["hello", expected])
+
+    async def ask(self, stage, messages):
+        assert messages[0].content == blocks
+        return AIMessage(next(responses))
+
+    monkeypatch.setattr(Usage, "ask", ask)
+    with pytest.raises(AssistantError, match="未通过识图"):
+        await profile.verify(config)
+    await profile.verify(config)
+    await profile.verify(config)
+    assert profile.view(config)["tested"]
+    config["LLM_MODEL"] = "other"
+    assert not profile.view(config)["tested"]

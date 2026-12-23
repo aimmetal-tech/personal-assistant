@@ -18,6 +18,9 @@ async def session(tmp_path, monkeypatch, application=None):
     for name in ("TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "RESEND_FROM", "RESEND_API_KEY"):
         monkeypatch.setenv(name, "test")
     monkeypatch.setenv("APP_ENCRYPTION_KEY", "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=")
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("web.profile.test_connection", AsyncMock())
     sent = {}
 
     def handle(request):

@@ -1,10 +1,15 @@
 """Web onboarding state stored alongside the account's model configuration."""
 
+import base64
 import hashlib
+import io
 import json
+import secrets
 from uuid import uuid4
 
+from anthropic import BadRequestError
 from langchain_core.messages import HumanMessage, SystemMessage
+from PIL import Image, ImageDraw, ImageFont
 
 from assistant import AssistantError
 from assistant.model import Usage, chat_model
@@ -22,7 +27,7 @@ LIMITS = {
 
 def signature(saved):
     return hashlib.sha256(
-        json.dumps(service("LLM", saved=saved), sort_keys=True).encode()
+        b"vision-v1:" + json.dumps(service("LLM", saved=saved), sort_keys=True).encode()
     ).hexdigest()
 
 
@@ -40,12 +45,62 @@ def view(saved):
     }
 
 
+def image_block(raw, mime="image/png"):
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(raw).decode()},
+    }
+
+
+def challenge():
+    code = "".join(secrets.choice("ACDEFHKMNPX23456789") for _ in range(5))
+    first = Image.new("RGB", (360, 120), "white")
+    ImageDraw.Draw(first).text(
+        (180, 60), code, fill="black", font=ImageFont.load_default(size=68), anchor="mm"
+    )
+    second = Image.new("RGB", (360, 120), "white")
+    canvas = ImageDraw.Draw(second)
+    answers = []
+    for x, color in zip(
+        [60, 180, 300], secrets.SystemRandom().sample(["red", "blue", "green"], 3), strict=True
+    ):
+        shape = secrets.choice(["circle", "square"])
+        answers.append(color + "-" + shape)
+        (canvas.ellipse if shape == "circle" else canvas.rectangle)(
+            (x - 37, 23, x + 37, 97), fill=color
+        )
+    blocks = []
+    for img in [first, second]:
+        raw = io.BytesIO()
+        img.save(raw, "PNG")
+        blocks.append(image_block(raw.getvalue()))
+    blocks.append(
+        {
+            "type": "text",
+            "text": "仅输出第一张图的字符和第二张图从左到右三个图形的颜色-形状，英文逗号分隔。颜色 red/blue/green，形状 circle/square。格式 XXXXX,color-shape,color-shape,color-shape。",
+        }
+    )
+    return blocks, ",".join([code, *answers]).lower()
+
+
 async def test_connection(saved):
-    async with chat_http(saved) as http:
-        model = chat_model(settings=saved, http=http)
-        reply = await Usage(model).ask("check", [HumanMessage("你好，请只回复一句简短的问候。")])
-        if not reply.text.strip():
-            raise AssistantError("模型未返回文字，请检查对话模型")
+    blocks, answer = challenge()
+    try:
+        async with chat_http(saved) as http:
+            model = chat_model(settings=saved, http=http)
+            reply = await Usage(model).ask("vision_check", [HumanMessage(blocks)])
+    except BadRequestError as exc:
+        raise AssistantError("模型拒绝了图片测试，请检查多模态能力和接口配置") from exc
+    if not reply.text.strip():
+        raise AssistantError("模型未返回文字，请检查对话模型")
+    if reply.text.lower().strip().replace(" ", "").replace("，", ",") != answer:
+        raise AssistantError("未通过识图测试，请选择能准确识别图片的模型")
+
+
+async def verify(saved):
+    if not view(saved)["tested"]:
+        await test_connection(saved)
+        saved.setdefault("WEB_PROFILE", {})["tested"] = signature(saved)
 
 
 def update(saved, data):

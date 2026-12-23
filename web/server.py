@@ -135,6 +135,7 @@ async def change_settings(group, data, account=None):
             saved.update({base: url, key: secret, model: value})
             if group == "LLM":
                 chat_model(settings=saved)
+                await profile.verify(saved)
             elif group == "INTENT":
                 intent_endpoint(url, secret)
     if group == "EMBEDDING" and not (account and data.get("reset") is True):
@@ -353,7 +354,7 @@ def create_app(host, *, root=None):
             info = saved.get("WEB_PROFILE", {})
             if (
                 not info.get("subscriptions")
-                or not service("LLM", saved=saved).get("LLM_API_KEY")
+                or not profile.view(saved)["tested"]
                 or info.get("greeting")
             ):
                 return False
@@ -551,6 +552,8 @@ def create_app(host, *, root=None):
                     saved = account.load() if account else read_settings()
                     if not profile.view(saved)["greeting"]:
                         return JSONResponse(profile.view(saved))
+                    if not profile.view(saved)["tested"]:
+                        raise AssistantError("请先完成识图测试")
                     source = saved["WEB_PROFILE"]["greeting"]
                     with closing(Timeline(directory)) as timeline:
                         if timeline.receipt(source, "") is None:
@@ -611,6 +614,7 @@ def create_app(host, *, root=None):
                             raise AssistantError("请选择已保存的服务商")
                         item = await providers.validate(data, items.get(id), bool(account))
                         return JSONResponse(await providers.detect(item, bool(account)))
+                    old_signature = profile.signature(saved)
                     await providers.update(
                         saved,
                         request.method,
@@ -618,6 +622,8 @@ def create_app(host, *, root=None):
                         data,
                         bool(account),
                     )
+                    if old_signature != profile.signature(saved):
+                        await profile.verify(saved)
                     if account:
                         account.save(saved)
                     else:
@@ -695,6 +701,11 @@ def create_app(host, *, root=None):
                             timeline.on_first = lambda text: schedule_title(
                                 directory, cid, settings, text
                             )
+                            if (
+                                service("LLM", saved=settings).get("LLM_API_KEY")
+                                and not profile.view(settings)["tested"]
+                            ):
+                                raise AssistantError("请先在设置中完成识图测试")
                             opening = timeline.opening()
                             if (
                                 "naming" in data

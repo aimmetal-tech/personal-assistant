@@ -83,7 +83,6 @@ async function guide(page: Page) {
   await page.getByPlaceholder("搜索或输入模型 ID…").fill("preview-chat");
   await page.getByRole("option", { name: /preview-chat/ }).click();
   await click("保存");
-  await click("测试连接");
   await expect(page.getByRole("status")).toHaveText("连接成功");
   await click("继续");
   await click("稍后开启");
