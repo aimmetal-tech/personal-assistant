@@ -7,6 +7,7 @@ import shutil
 import socket
 import sqlite3
 import subprocess
+import time
 import webbrowser
 from collections import Counter
 from contextlib import (
@@ -201,7 +202,7 @@ def reset_assistant(directory, account, instance):
         with exclusive(directory, "memory-worker"), exclusive(directory, "cli"):
             fresh = {"WEB_INSTANCE": instance}
             save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
-            for name in ("checkpoints", "memory", "dreams", "tools"):
+            for name in ("checkpoints", "memory", "dreams", "tools", "subscriptions"):
                 for suffix in ("-wal", "-shm", "-journal", ""):
                     (directory / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
             if account:
@@ -566,6 +567,7 @@ def create_app(host, *, root=None):
                 if uid in changing:
                     raise Conflict("正在切换嵌入模型，请稍后再试")
                 lock = locks.setdefault((uid, cid), asyncio.Lock())
+                sent_at = time.time()
                 pending[uid, source] = cid, None
                 publish(directory, {"type": "sync", "history": cid})
                 try:
@@ -575,6 +577,7 @@ def create_app(host, *, root=None):
                             writer(directory) if account else nullcontext(),
                             closing(Timeline(directory, cid)) as timeline,
                         ):
+                            timeline.sent_at = sent_at
                             pending[uid, source] = cid, timeline
                             timeline.on_activity = lambda phase: publish(
                                 directory, {"type": "phase", "id": cid, "activity": phase}

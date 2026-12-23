@@ -39,6 +39,8 @@ digital-assistant/
 |-- web/auth.py                   邮箱验证、首次设密、密码登录限流和会话
 |-- tests/test_auth.py            离线注册、旧库迁移、密码登录和会话验证
 |-- .github/workflows/ci.yml      PR、main 和发布复用的离线检查
+|-- assistant/feeds.py, webtools.py       RSS/Atom、自动选源、账号订阅、时间统计及 Web 工具
+|-- tests/test_feeds.py                   订阅去重、时间与地址边界
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存

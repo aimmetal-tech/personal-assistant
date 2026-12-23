@@ -44,6 +44,8 @@ const work = {
   waiting: [Ellipsis, "等待模型"],
   tool_input: [Wrench, "准备工具"],
   thinking: [Orbit, "思考中"],
+  time: [Hourglass, "查看时间"],
+  rss: [MessagesSquare, "阅读订阅"],
   calendar: [CalendarDays, "处理日程"],
   todo: [ClipboardList, "处理待办"],
   note: [FileText, "处理笔记"],

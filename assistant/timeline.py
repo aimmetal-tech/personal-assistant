@@ -73,6 +73,7 @@ def reader(path):
 class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
+        self.sent_at = time.time()
         self.on_first = None
         self.on_activity = None
         self.activity = "preparing"
@@ -120,6 +121,8 @@ class Timeline:
             DROP TABLE web_state;
             COMMIT;
             """)
+        if not any(r[1] == "sent_at" for r in self.db.execute("PRAGMA table_info(web_turns)")):
+            self.db.execute("ALTER TABLE web_turns ADD COLUMN sent_at REAL")
         self.db.executescript("""
         CREATE INDEX IF NOT EXISTS conversation_seq ON web_turns(conversation,seq);
 
@@ -270,8 +273,8 @@ class Timeline:
         self.objects = {}
         with self.db:
             self.db.execute(
-                "INSERT INTO web_turns(conversation,source,day,request,status,updated) VALUES(?,?,?,?,'running',?)",
-                (self.cid, source, day, text, time.time()),
+                "INSERT INTO web_turns(conversation,source,day,request,status,updated,sent_at) VALUES(?,?,?,?,'running',?,?)",
+                (self.cid, source, day, text, time.time(), self.sent_at),
             )
             first = self.db.execute(
                 "UPDATE conversations SET title=?,title_source='fallback',updated=? WHERE id=? AND title_source='empty'",

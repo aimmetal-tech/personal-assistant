@@ -29,6 +29,7 @@ from assistant.outbound import chat_http
 from assistant.retrieval import eligible, rank
 from assistant.settings import UserSettings
 from assistant.tools import local_tools
+from assistant.webtools import web_tools
 
 
 class State(TypedDict, total=False):
@@ -66,7 +67,11 @@ def valid_history(messages, dependencies, revoked):
 def tool_specs(tools):
     specs = []
     for name, tool in tools.items():
-        schema = copy.deepcopy(tool.args_schema)
+        schema = (
+            copy.deepcopy(tool.args_schema)
+            if isinstance(tool.args_schema, dict)
+            else tool.args_schema.model_json_schema()
+        )
         if "operation_id" in schema["properties"]:
             del schema["properties"]["operation_id"]
             schema["required"].remove("operation_id")
@@ -92,6 +97,8 @@ class Assistant:
         self.timeline = timeline
         self.memory = memory
         self.usage = Usage(model)
+        self.external = web_tools(timeline, settings) if timeline and timeline.on_activity else {}
+        tools = {**tools, **self.external}
         self.tools = tools
         self.specs = tool_specs(tools)
         self.schema_cost = estimate(dump(self.specs))
@@ -301,7 +308,8 @@ class Assistant:
                 specs = [
                     s
                     for s in specs
-                    if "operation_id" not in self.tools[s["name"]].args_schema["properties"]
+                    if s["name"] not in self.external
+                    and "operation_id" not in self.tools[s["name"]].args_schema["properties"]
                 ]
             if self.timeline and self.timeline.on_activity:
                 reply = await self.usage.ask(
@@ -331,6 +339,8 @@ class Assistant:
         for call in reply.tool_calls:
             args = {k: v for k, v in call["args"].items() if k != "operation_id" and v is not None}
             name = call["name"]
+            if self.timeline and self.timeline.advice and name in self.external:
+                raise AssistantError("整理结果仅用于建议，本轮未执行外部操作")
             if (
                 self.timeline
                 and name == "calendar_update"
@@ -338,7 +348,11 @@ class Assistant:
                 and args.get("event_id") != self.timeline.calendar_id
             ):
                 raise AssistantError("日程 ID 与指定的对象不一致，未修改。")
-            if name in self.tools and "operation_id" in self.tools[name].args_schema["properties"]:
+            if (
+                name not in self.external
+                and name in self.tools
+                and "operation_id" in self.tools[name].args_schema["properties"]
+            ):
                 if self.timeline and self.timeline.advice:
                     raise AssistantError("整理结果仅用于建议，本轮未执行写入")
                 key = json.dumps([state["source"], name, args], sort_keys=True)
@@ -360,7 +374,7 @@ class Assistant:
             }
             if ok:
                 value = json.loads(tool.text)
-                if self.timeline:
+                if self.timeline and name not in self.external:
                     self.timeline.observe_tool(name, args, value)
                 if "operation_id" in args:
                     table = name.split("_")[0]

@@ -43,9 +43,11 @@ class _PinnedTransport:
     def __init__(self):
         super().__init__(trust_env=False, limits=self.http.Limits(max_keepalive_connections=0))
 
+    allow_query = False
+
     async def handle_async_request(self, request):
         url = request.url
-        peer = await resolve(url)
+        peer = await resolve(url.copy_with(query=None) if self.allow_query else url)
         # Connect to the inspected IP, preserving the original Host header and TLS identity.
         direct = self.http.Request(
             request.method,
@@ -63,6 +65,10 @@ class _PinnedTransport:
 
 class PublicTransport(_PinnedTransport, httpx.AsyncHTTPTransport):
     http = httpx
+
+
+class FeedTransport(PublicTransport):
+    allow_query = True
 
 
 class MessagesTransport(_PinnedTransport, httpx2.AsyncHTTPTransport):
