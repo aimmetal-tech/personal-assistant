@@ -147,10 +147,14 @@ async def change_settings(group, data, account=None):
     return public_settings()
 
 
+def today():
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
+
 async def chat(timeline, source, text, settings, account=None):
     reply = timeline.receipt(source, text)
     if reply is None:
-        day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+        day = today()
         if account and not settings.get("LLM_API_KEY"):
             raise AssistantError("请先配置大模型")
         if not account and settings.get("WEB_PROFILE", {}).get("version") == 1:
@@ -218,14 +222,43 @@ def create_app(host, *, root=None):
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
             path = request.url.path
+            if path == "/api/onboarding/greeting":
+                async with lock, slots, config_lock:
+                    saved = account.load() if account else read_settings()
+                    if not profile.view(saved)["greeting"]:
+                        return JSONResponse(profile.view(saved))
+                    source = saved["WEB_PROFILE"]["greeting"]
+                    with (
+                        closing(Timeline(account.root))
+                        if account
+                        else nullcontext(request.app.state.timeline)
+                    ) as timeline:
+                        if timeline.receipt(source, "") is None:
+                            data = await request.json()
+                            if not isinstance(data, dict):
+                                raise AssistantError("请求格式无效")
+                            reply = (
+                                "你好呀！你想给我起个什么名字？"
+                                if data.get("local") is True
+                                else await profile.greet(saved)
+                            )
+                            timeline.add_exchange(source, today(), "", reply)
+                    del saved["WEB_PROFILE"]["greeting"]
+                    if account:
+                        account.save(saved)
+                    else:
+                        write_settings(saved)
+                    return JSONResponse(profile.view(saved))
             if path in ("/api/profile", "/api/settings/LLM/test", "/api/onboarding/complete"):
-                async with config_lock:
+                async with (
+                    slots if path == "/api/settings/LLM/test" else nullcontext(),
+                    config_lock,
+                ):
                     saved = account.load() if account else read_settings()
                     if request.method == "GET":
                         return JSONResponse(profile.view(saved))
                     if path == "/api/settings/LLM/test":
-                        async with slots:
-                            await profile.test_connection(saved)
+                        await profile.test_connection(saved)
                         saved.setdefault("WEB_PROFILE", {})["tested"] = profile.signature(saved)
                     elif path == "/api/onboarding/complete":
                         profile.complete(saved)
@@ -330,16 +363,52 @@ def create_app(host, *, root=None):
                                 settings.pop(name, None)
                                 if name in current:
                                     settings[name] = current[name]
-                        if account:
-                            with (
-                                exclusive(account.root, "web"),
-                                closing(Timeline(account.root)) as timeline,
-                            ):
+                        with (
+                            exclusive(account.root, "web") if account else nullcontext(),
+                            closing(Timeline(account.root))
+                            if account
+                            else nullcontext(request.app.state.timeline) as timeline,
+                        ):
+                            if account:
                                 timeline.recover()
-                                return await chat(timeline, source, text.strip(), settings, account)
-                        return await chat(
-                            request.app.state.timeline, source, text.strip(), settings
-                        )
+                            opening = timeline.opening()
+                            if (
+                                "naming" in data
+                                and not opening
+                                and timeline.receipt(source, text.strip()) is None
+                            ):
+                                raise Conflict("这条命名邀请已结束，请刷新页面")
+                            if opening and timeline.receipt(source, text.strip()) is None:
+                                if "naming" in data:
+                                    if data["naming"] != opening["seq"]:
+                                        raise Conflict("命名邀请已更新，请刷新页面")
+                                    name = text.strip()
+                                    if len(name) > profile.LIMITS["assistantName"] or "\n" in name:
+                                        raise AssistantError("请输入不超过 24 个字符的单行名字")
+                                else:
+                                    name = await profile.chosen_name(
+                                        settings, opening["reply"], text.strip()
+                                    )
+                                if name:
+                                    async with config_lock:
+                                        current = account.load() if account else read_settings()
+                                        current["WEB_PROFILE"]["fields"]["assistantName"] = name
+                                        if account:
+                                            account.save(current)
+                                        else:
+                                            write_settings(current)
+                                    reply = f"好呀，以后就叫我{name}！"
+                                    seq = timeline.add_exchange(
+                                        source, today(), text.strip(), reply
+                                    )
+                                    return JSONResponse(
+                                        {
+                                            "reply": reply,
+                                            "seq": seq,
+                                            "profile": profile.view(current),
+                                        }
+                                    )
+                            return await chat(timeline, source, text.strip(), settings, account)
                 finally:
                     pending.remove((uid, source))
             group = request.path_params["group"]
@@ -373,6 +442,7 @@ def create_app(host, *, root=None):
             Route("/api/providers/{identifier}", api, methods=["PUT", "DELETE"]),
             Route("/api/profile", api, methods=["GET", "PUT"]),
             Route("/api/settings/LLM/test", api, methods=["POST"]),
+            Route("/api/onboarding/greeting", api, methods=["POST"]),
             Route("/api/onboarding/complete", api, methods=["POST"]),
             Route("/api/settings", api),
             Route("/api/settings/{group}", api, methods=["POST"]),

@@ -23,6 +23,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import { NameChoices } from "./NameChoices";
 import portrait from "../../kuakua.jpg";
 import { Button } from "../ui/button";
 import { api, message, ApiError, type Config } from "@/lib/api";
@@ -139,10 +140,12 @@ function Archive({
 }
 export function Chat({
   config,
+  setProfile,
   open,
   setTheme,
 }: {
   config: Config;
+  setProfile: (p: Config["profile"]) => void;
   open: (tab: Tab) => void;
   setTheme: (t: Theme) => void;
 }) {
@@ -154,6 +157,23 @@ export function Chat({
     [ready, init] = useState(false);
   const [notice, notify] = useState(""),
     [away, detach] = useState(false);
+  const [greetError, failedGreeting] = useState("");
+  const [localGreeting, setLocalGreeting] = useState(false);
+  const greeting = config.profile.greeting;
+  useEffect(() => {
+    if (!greeting || greetError) return;
+    let active = true;
+    api<Config["profile"]>("onboarding/greeting", { local: localGreeting })
+      .then((p) => {
+        if (active) setProfile(p);
+      })
+      .catch((e) => {
+        if (active) failedGreeting(message(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [greeting, greetError, setProfile, localGreeting]);
   const [pending, echo] = useState("");
   const input = useRef<HTMLTextAreaElement>(null),
     scroller = useRef<HTMLDivElement>(null);
@@ -224,12 +244,13 @@ export function Chat({
     }
   }, []);
   useEffect(() => {
-    if (!ready) {
+    if (!ready && !greeting) {
       void latest();
       void archive();
     }
-  }, [latest, archive, ready]);
+  }, [latest, archive, ready, greeting]);
   useEffect(() => {
+    if (greeting) return;
     const refresh = () => {
       if (!sending && !loading.current) {
         void latest(undefined, true);
@@ -245,7 +266,7 @@ export function Chat({
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [page.pending, turns, sending, away, latest, archive]);
+  }, [page.pending, turns, sending, away, latest, archive, greeting]);
   useLayoutEffect(() => {
     if (pending || target.current === -1) {
       list.scrollToEnd();
@@ -292,8 +313,12 @@ export function Chat({
       if (ticket.current === id) loading.current = false;
     }
   }
-  async function submit() {
-    const value = text.trim();
+  async function submit(choice?: string) {
+    const value = choice ?? text.trim();
+    const invitation =
+      !page.next_after && turns.at(-1)?.request === ""
+        ? turns.at(-1)
+        : undefined;
     if (!value || sending || !ready) return;
     if (!config.settings.LLM.keySet) {
       open(config.catalog.providers.length ? "LLM" : "providers");
@@ -301,7 +326,7 @@ export function Chat({
     }
     send(true);
     notify("");
-    type("");
+    if (!choice) type("");
     ++ticket.current;
     const data =
       retry.current?.text === value
@@ -310,7 +335,11 @@ export function Chat({
     if (page.next_after) await latest();
     echo(value);
     try {
-      const answer = await api<{ forgotten?: boolean }>("chat", data);
+      const answer = await api<{
+        forgotten?: boolean;
+        profile?: Config["profile"];
+      }>("chat", choice ? { ...data, naming: invitation?.seq } : data);
+      if (answer.profile) setProfile(answer.profile);
       if (answer.forgotten) {
         setPage({ turns: [] });
         notify("已处理遗忘请求");
@@ -322,7 +351,7 @@ export function Chat({
           ? data
           : null;
       notify(message(e));
-      type((old) => old || value);
+      if (!choice) type((old) => old || value);
     } finally {
       await latest(undefined, true);
       echo("");
@@ -483,13 +512,15 @@ export function Chat({
                       {t.day}
                     </div>
                   )}
-                  <motion.div
-                    initial={t ? false : { opacity: 0, y: 5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="ml-auto w-fit max-w-[85%] rounded-[20px] rounded-br-md bg-accent px-5 py-3 whitespace-pre-wrap break-words leading-7 text-[15px]"
-                  >
-                    {t?.request ?? pending}
-                  </motion.div>
+                  {(t?.request ?? pending) && (
+                    <motion.div
+                      initial={t ? false : { opacity: 0, y: 5 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="ml-auto w-fit max-w-[85%] rounded-[20px] rounded-br-md bg-accent px-5 py-3 whitespace-pre-wrap break-words leading-7 text-[15px]"
+                    >
+                      {t?.request ?? pending}
+                    </motion.div>
+                  )}
                   {(!t || t.reply || t.status === "running") && (
                     <div className="flex gap-3 mt-6">
                       <div>
@@ -505,6 +536,15 @@ export function Chat({
                             正在处理…
                           </span>
                         )}
+                        {t?.request === "" &&
+                          index === turns.length - 1 &&
+                          !page.next_after &&
+                          !sending && (
+                            <NameChoices
+                              name={name}
+                              choose={(v) => void submit(v)}
+                            />
+                          )}
                       </div>
                     </div>
                   )}
@@ -519,6 +559,37 @@ export function Chat({
             empty && "my-auto overflow-y-auto pt-3 sm:pb-24",
           )}
         >
+          {greeting && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-3 mb-5"
+            >
+              <img
+                src={portrait}
+                alt=""
+                className="rounded-full object-cover size-9"
+              />
+              {greetError ? (
+                <>
+                  {greetError}
+                  <Button variant="outline" onClick={() => failedGreeting("")}>
+                    重试
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setLocalGreeting(true);
+                      failedGreeting("");
+                    }}
+                  >
+                    使用默认问候
+                  </Button>
+                </>
+              ) : (
+                <span className="animate-pulse">正在输入…</span>
+              )}
+            </div>
+          )}
           {empty && ready && !page.pending && <Welcome />}
           {empty && page.pending && <span>正在处理…</span>}
           {away && !empty && !sending && (

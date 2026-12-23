@@ -107,6 +107,7 @@ def serve(root):
     with (
         patch("assistant.outbound.public_ip", lambda address: True),
         patch("web.profile.test_connection"),
+        patch("web.profile.greet", return_value="你好呀，很高兴认识你！你想给我起个什么名字？"),
     ):
         uvicorn.run(wrapper, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
 

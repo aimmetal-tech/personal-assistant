@@ -31,7 +31,10 @@ async function register(
   await expect(page).toHaveURL("/");
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
-  await expect(page.getByLabel("助理名字")).toHaveValue("夸夸");
+  await expect(
+    page.getByRole("heading", { name: "我该怎么称呼你？" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("助理名字")).toHaveCount(0);
   await expect
     .poll(() =>
       page
@@ -47,7 +50,6 @@ async function register(
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(375);
-  await click("继续");
   await page.getByLabel("你的称呼").fill("小明");
   await click("继续");
   await expect(page.getByLabel("个人背景")).toBeVisible();
@@ -73,6 +75,15 @@ async function register(
   await click("稍后开启");
   await expect(page.getByText("很高兴认识你，小明")).toBeVisible();
   await click("开始聊天");
+  await expect(page.getByRole("group", { name: "给助理取名" })).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("naming.png"),
+    animations: "disabled",
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("log").getByText(/你想给我起个什么名字/),
+  ).toHaveCount(1);
   await expect(page.getByPlaceholder("给夸夸发消息…")).toBeVisible();
 }
 
@@ -81,6 +92,11 @@ test("register, edit independent drafts, bind a model and revoke session", async
 }) => {
   const email = "settings-" + Date.now() + "@example.com";
   await register(page, email);
+  await page
+    .getByRole("group", { name: "给助理取名" })
+    .getByRole("button", { name: "夸夸" })
+    .click();
+  await expect(page.getByText("好呀，以后就叫我夸夸！")).toBeVisible();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const panel = page.getByRole("dialog");
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
@@ -224,9 +240,10 @@ test("navigate a thousand real turns without mounting the full timeline", async 
   await log.evaluate((el) => {
     el.scrollTop = 70;
   });
-  const older = log.locator('[data-seq="950"]');
+  // The new greeting follows the 1,000 seeded exchanges.
+  const older = log.locator('[data-seq="951"]');
   await expect(older).toBeAttached();
-  await expect(log.locator('[data-seq="951"]')).toBeInViewport();
+  await expect(log.locator('[data-seq="952"]')).toBeInViewport();
   await log.evaluate((el) => {
     el.scrollBy(0, -180);
   });
@@ -237,6 +254,13 @@ test("navigate a thousand real turns without mounting the full timeline", async 
 test("mobile navigation, themes and draft warning", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 760 });
   await register(page);
+  await page.getByRole("button", { name: "自己取名" }).click();
+  await page.getByLabel("助理名字").fill("小橘");
+  await page.getByRole("button", { name: "确认名字" }).click();
+  await expect(page.getByPlaceholder("给小橘发消息…")).toBeVisible();
+  await page.reload();
+  await expect(page.getByPlaceholder("给小橘发消息…")).toBeVisible();
+  await expect(page.getByRole("group", { name: "给助理取名" })).toHaveCount(0);
   await page.getByLabel("切换主题").click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.getByLabel("打开侧栏").click();

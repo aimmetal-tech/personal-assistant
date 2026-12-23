@@ -142,7 +142,7 @@ class Timeline:
     def dates(self, before=None):
         excluded = self.affected(self.revoked() | self.removed_advice())
         rows = self.db.execute(
-            """SELECT day,seq,source,substr(request,1,64) AS title FROM web_turns
+            """SELECT day,seq,source,substr(coalesce(nullif(request,''),reply),1,64) AS title FROM web_turns
             WHERE day<? ORDER BY day DESC,seq ASC""",
             (before or "9999-12-31",),
         )
@@ -188,6 +188,20 @@ class Timeline:
             return {"turns": turns, "next_after": nxt}
         turns, prev = page(before if before is not None else 2**63 - 1, False)
         return {"turns": turns[::-1], "next_before": prev}
+
+    def add_exchange(self, source, day, request, reply):
+        with self.db:
+            return self.db.execute(
+                "INSERT INTO web_turns(source,day,request,reply,status,updated) VALUES(?,?,?,?,'done',?)",
+                (source, day, request, reply, time.time()),
+            ).lastrowid
+
+    def opening(self):
+        row = self.db.execute(
+            "SELECT seq,source,reply FROM web_turns ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        if row and row["source"].startswith("greeting:"):
+            return row
 
     def receipt(self, source, text):
         row = self.db.execute("SELECT * FROM web_turns WHERE source=?", (source,)).fetchone()
@@ -323,7 +337,7 @@ class Timeline:
         self.window = []
         messages = []
         rows = self.db.execute(
-            """SELECT * FROM web_turns WHERE seq>? AND status='done' AND source NOT IN (SELECT source FROM web_advice) ORDER BY seq""",
+            """SELECT * FROM web_turns WHERE seq>? AND status='done' AND request<>'' AND source NOT IN (SELECT source FROM web_advice) ORDER BY seq""",
             (self.through,),
         ).fetchall()
         follow = references(text)

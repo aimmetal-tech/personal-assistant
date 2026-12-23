@@ -1,6 +1,6 @@
 import { Guide } from "./components/Guide";
 import { Chat } from "./components/chat/Chat";
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useCallback, useState, useEffect, lazy, Suspense } from "react";
 import { type Tab } from "./components/settings/Settings";
 import { useTheme } from "./lib/theme";
 import { type Config, load, message } from "./lib/api";
@@ -12,6 +12,10 @@ const Settings = lazy(() =>
 export default function App() {
   const mode = useTheme();
   const [config, update] = useState<Config>();
+  const setProfile = useCallback(
+    (profile: Config["profile"]) => update((c) => c && { ...c, profile }),
+    [],
+  );
   const [error, fail] = useState("");
   const [tab, open] = useState<Tab | null>(null);
   useEffect(() => {
@@ -29,7 +33,12 @@ export default function App() {
     return <Guide config={config} update={update} {...mode} />;
   return (
     <>
-      <Chat config={config} open={open} setTheme={mode.setTheme} />
+      <Chat
+        setProfile={setProfile}
+        config={config}
+        open={open}
+        setTheme={mode.setTheme}
+      />
       {tab && (
         <Suspense fallback={null}>
           <Settings

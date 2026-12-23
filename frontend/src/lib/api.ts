@@ -29,6 +29,7 @@ export type Profile = {
   fields: Fields;
   step: number;
   tested: boolean;
+  greeting: boolean;
   completed: boolean;
 };
 export type Config = {

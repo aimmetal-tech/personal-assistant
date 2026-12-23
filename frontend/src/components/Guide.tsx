@@ -18,7 +18,6 @@ const Settings = lazy(() =>
 import { Button } from "./ui/button";
 
 const titles = [
-  "给我起个名字吧",
   "我该怎么称呼你？",
   "介绍一下自己吧",
   "你最近想实现什么？",
@@ -94,7 +93,7 @@ export function Guide({
     <main className="min-h-dvh flex flex-col bg-[radial-gradient(ellipse_at_top,var(--hover),transparent_55%)]">
       <header className="grid grid-cols-[1fr_auto_1fr] items-center h-20 px-4 sm:px-9">
         <div>
-          {step > 1 && (
+          {step > 2 && (
             <Button
               variant="ghost"
               disabled={busy}
@@ -109,18 +108,18 @@ export function Guide({
           className="flex gap-1.5 items-center"
           role="progressbar"
           aria-label="设置进度"
-          aria-valuenow={step}
+          aria-valuenow={step - 1}
           aria-valuemin={1}
-          aria-valuemax={9}
+          aria-valuemax={8}
         >
-          {Array.from({ length: 9 }, (_, i) => (
+          {Array.from({ length: 8 }, (_, i) => (
             <span
               key={i}
               className={
                 "rounded-full h-1.5 transition-all " +
-                (i + 1 === step
+                (i + 2 === step
                   ? "w-7 bg-primary"
-                  : i < step
+                  : i + 2 < step
                     ? "w-1.5 bg-primary"
                     : "w-1.5 bg-foreground/15")
               }
@@ -157,7 +156,7 @@ export function Guide({
           src={portrait}
           className={
             "mx-auto rounded-full object-cover shadow-xl shadow-orange-500/15 ring-4 ring-background " +
-            (step === 1 || step === 9 ? "size-32" : "size-20")
+            (step === 2 || step === 9 ? "size-32" : "size-20")
           }
           alt={values.assistantName}
         />
@@ -169,7 +168,7 @@ export function Guide({
           className="min-w-0 grid gap-6 mt-7"
         >
           <h1 className="text-center font-semibold text-2xl sm:text-3xl tracking-tight break-words leading-snug">
-            {titles[step - 1] ?? "很高兴认识你，" + values.userName}
+            {titles[step - 2] ?? "很高兴认识你，" + values.userName}
           </h1>
           {step <= 5 && (
             <ProfileField
@@ -233,7 +232,7 @@ export function Guide({
           {step === 9 && (
             <>
               <dl className="grid gap-4 rounded-2xl border bg-background p-5">
-                {fields.map(
+                {fields.slice(1).map(
                   ([key, label], i) =>
                     values[key] && (
                       <div key={key} className="flex gap-4 items-baseline">
@@ -248,7 +247,7 @@ export function Guide({
                           type="button"
                           className="h-auto p-0"
                           aria-label={"修改" + label}
-                          onClick={() => move(i + 1)}
+                          onClick={() => move(i + 2)}
                         >
                           修改
                         </Button>
@@ -257,7 +256,7 @@ export function Guide({
                 )}
               </dl>
               <p className="text-center text-muted-foreground">
-                每轮对话都会带上这些资料，可在设置中修改或清空。
+                每轮对话都会带上这些资料。进入聊天后，助理会先发一条问候，产生一次模型调用。
               </p>
             </>
           )}
@@ -272,7 +271,6 @@ export function Guide({
             disabled={
               busy ||
               (needsTest && !ready) ||
-              (step === 1 && !values.assistantName.trim()) ||
               (step === 2 && !values.userName.trim())
             }
           >
