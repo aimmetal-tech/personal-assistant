@@ -25,6 +25,7 @@ digital-assistant/
 |-- web/profile.py                个人资料、引导进度、连接测试、旁聊自动标题、开场与命名回复生成、命名识别
 |-- web/providers.py              服务商库与模型列表
 |-- tests/test_providers.py       密钥、绑定、双客户端出站验证与 Messages SDK 流式回归
+|-- deploy/rsshub/                独立 RSSHub、Redis、Browserless 部署及受限桥接代理
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
 |-- deploy/scripts/rehearse.sh    断网容器内模拟切换、恢复并检查真实 SQLite 副本
 |-- .github/workflows/release.yml, rollback.yml  标签发布与手动重发或回滚
