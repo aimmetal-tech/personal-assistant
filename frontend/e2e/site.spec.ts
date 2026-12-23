@@ -312,7 +312,9 @@ test("mobile navigation, themes and draft warning", async ({ page }) => {
   await expect(page.getByRole("status", { name: "正在输入" })).toBeVisible();
   await expect(page.getByPlaceholder("给小橘发消息…")).toBeVisible();
   await expect(page.getByRole("group", { name: "给助理取名" })).toHaveCount(0);
+  await expect(page.getByRole("log")).toHaveCSS("color", "rgb(56, 64, 82)");
   await page.getByLabel("切换主题").click();
+  await expect(page.getByRole("log")).toHaveCSS("color", "rgb(209, 213, 223)");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.getByLabel("打开侧栏").click();
   await page.getByRole("button", { name: "设置", exact: true }).click();

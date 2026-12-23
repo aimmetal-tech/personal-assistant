@@ -9,7 +9,7 @@
   --color-popover-foreground: var(--fg);
   --color-card: var(--bg);
   --color-primary: var(--brand);
-  --color-primary-foreground: white;
+  --color-primary-foreground: var(--on-brand);
   --color-destructive: #d24c59;
   --color-secondary: var(--soft);
   --color-secondary-foreground: var(--fg);
@@ -25,9 +25,10 @@
 }
 :root {
   --bg: #fff;
-  --fg: #1d2339;
+  --fg: #384052;
   --dim: #667085;
   --brand: #505de0;
+  --on-brand: white;
   --soft: #f6f7fb;
   --line: #e2e5ee;
   --hover: #ebedfa;
@@ -35,7 +36,8 @@
 }
 .dark {
   --bg: #171922;
-  --fg: #edf0ff;
+  --fg: #d1d5df;
+  --on-brand: #e8eaf1;
   --dim: #a6aec4;
   --brand: #535ecd;
   --soft: #1e212d;
