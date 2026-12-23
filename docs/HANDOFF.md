@@ -1,10 +1,12 @@
 # 私人助理交接说明
 
+P4 · 设置 → 联网搜索，支持测试、启用与移除个人密钥。验证账号隔离、连续长资料截断，未进行付费搜索。
+
 P3 · 主对话日报与信息订阅设置。离线测试覆盖去重、取名隔离和设置持久化。未调用付费模型。
 
 P2 · 订阅解析、自动选源、按北京时间活跃日统计及 Web 工具测试通过。自动选源调度在 P3 接入。
 
-P1 · 华为云 /opt/rsshub 独立部署。RSSHub 健康、Redis PONG，知乎与 Hacker News 各 30 条。浏览器镜像仍在拉取，动态页面验收待补。
+P1 · 华为云 /opt/rsshub 独立部署。RSSHub 健康、Redis PONG，知乎与 Hacker News 各 30 条。Browserless 已启动，压力接口 HTTP 200，已从 RSSHub 容器通过 CDP 加载 Example Domain。
 
 ## 助理状态与简介
 

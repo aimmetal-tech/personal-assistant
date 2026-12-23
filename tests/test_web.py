@@ -720,3 +720,25 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
     assert (root / "other.txt").read_text() == "keep"
     for name in ("tools", "dreams", "memory", "checkpoints"):
         assert not list(root.glob(f"{name}.sqlite*"))
+
+
+async def test_tavily_user_key(browser, monkeypatch):
+    from assistant import search
+    from assistant.webtools import web_tools
+
+    monkeypatch.setenv("TAVILY_API_KEY", "local-only")
+    assert not search.key(settings.UserSettings())
+
+    async def request(key, path, **payload):
+        assert key == "tvly-mine"
+        return [{"url": "https://example.org", "content": "长" * 3500}] if path != "usage" else True
+
+    monkeypatch.setattr(search, "request", request)
+    reply = await browser.put("/api/tavily", json={"key": "tvly-mine"})
+    assert reply.json() == {"enabled": True}
+    tool = web_tools(None, settings.read_settings())["web_search"]
+    for _ in range(2):
+        result = json.loads(await tool.ainvoke({"query": "term"}))
+        assert len(result[0]["content"]) == 1600
+    assert (await browser.put("/api/tavily", json={"enabled": False})).is_success
+    assert "web_search" not in web_tools(None, settings.read_settings())

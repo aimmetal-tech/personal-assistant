@@ -43,6 +43,7 @@ digital-assistant/
 |-- tests/test_feeds.py                   订阅去重、时间与地址边界
 |-- web/digests.py                 每日资讯选时、生成、去重与推送调度
 |-- frontend/src/components/settings/Subscriptions.tsx  订阅与推送时间
+|-- assistant/search.py            Tavily 密钥、查询与正文提取
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存

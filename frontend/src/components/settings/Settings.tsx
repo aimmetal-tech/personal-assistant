@@ -57,6 +57,7 @@ const sections = {
   profile: "个人资料",
   providers: "服务商管理",
   ...labels,
+  tavily: "联网搜索",
   subscriptions: "信息订阅",
   worker: "记忆管理",
   theme: "外观",
@@ -69,6 +70,7 @@ const icons = {
   LLM: Cpu,
   EMBEDDING: Layers,
   INTENT: Network,
+  tavily: Network,
   subscriptions: Layers,
   worker: Brain,
   theme: Settings2,
@@ -99,8 +101,17 @@ export function Settings({
   setTheme,
 }: Props) {
   const [confirmReset, askReset] = useState(false);
-  const [values, change] = useState(c.profile.fields);
   const [tab, go] = useState(initial);
+  const [searchKey, inputSearchKey] = useState("");
+  const [searchOn, setSearchOn] = useState(false);
+  useEffect(() => {
+    if (tab === "tavily")
+      void api<{ enabled: boolean }>("tavily")
+        .then((r) => setSearchOn(r.enabled))
+        .catch((e) => fail(message(e)));
+  }, [tab]);
+  const [values, change] = useState(c.profile.fields);
+
   const [draft, edit] = useState<Provider | null>(null);
   const [base, setBase] = useState<Provider | null>(null);
   const [showKey, show] = useState(false);
@@ -693,6 +704,51 @@ export function Settings({
                       </DialogFooter>
                     </DialogContent>
                   </Dialog>
+                </>
+              )}
+              {tab === "tavily" && (
+                <>
+                  <label className="field">
+                    Tavily API Key
+                    <Input
+                      type="password"
+                      value={searchKey}
+                      placeholder={searchOn ? "已启用，留空保留" : "tvly-…"}
+                      onChange={(e) => inputSearchKey(e.target.value)}
+                    />
+                  </label>
+                  <Button
+                    onClick={() =>
+                      run(async () => {
+                        await api(
+                          "tavily",
+                          { key: searchKey, enabled: true },
+                          "PUT",
+                        );
+                        setSearchOn(true);
+                        inputSearchKey("");
+                        note("连接成功，已启用");
+                      })
+                    }
+                  >
+                    测试并启用
+                  </Button>
+                  {searchOn && (
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        run(async () => {
+                          if (confirm("停用联网搜索并移除已保存的密钥？")) {
+                            await api("tavily", { enabled: false }, "PUT");
+                            setSearchOn(false);
+                            inputSearchKey("");
+                          }
+                        })
+                      }
+                    >
+                      停用并移除密钥
+                    </Button>
+                  )}
                 </>
               )}
               {tab === "subscriptions" && (

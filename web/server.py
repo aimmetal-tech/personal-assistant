@@ -32,7 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from assistant import AssistantError, feeds
+from assistant import AssistantError, feeds, search
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.graph import assistant
@@ -454,6 +454,27 @@ def create_app(host, *, root=None):
                 return JSONResponse({})
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
+            if path == "/api/tavily":
+                async with config_lock:
+                    saved = account.load() if account else read_settings()
+                    if request.method == "PUT":
+                        data = await request.json()
+                        if not isinstance(data, dict) or not isinstance(data.get("key", ""), str):
+                            raise AssistantError("Tavily 配置无效")
+                        if data.get("enabled") is False:
+                            saved["TAVILY_DISABLED"] = "1"
+                            saved.pop("TAVILY_API_KEY", None)
+                        else:
+                            saved.pop("TAVILY_DISABLED", None)
+                            candidate = data.get("key", "").strip() or search.key(saved)
+                            await search.request(candidate, "usage")
+                            if data.get("key", "").strip():
+                                saved["TAVILY_API_KEY"] = candidate
+                        if account:
+                            account.save(saved)
+                        else:
+                            write_settings(saved)
+                    return JSONResponse({"enabled": bool(search.key(saved))})
             if path.startswith("/api/subscriptions"):
                 if path.endswith("/digest"):
                     return JSONResponse({"sent": await run_digest(uid, {}, True)})
@@ -769,6 +790,7 @@ def create_app(host, *, root=None):
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/conversations", api, methods=["GET", "POST"]),
             Route("/api/conversations/{cid}", api, methods=["PATCH", "DELETE"]),
+            Route("/api/tavily", api, methods=["GET", "PUT"]),
             Route("/api/subscriptions", api, methods=["GET", "POST", "PUT", "PATCH"]),
             Route("/api/subscriptions/digest", api, methods=["POST"]),
             Route("/api/events", api),
