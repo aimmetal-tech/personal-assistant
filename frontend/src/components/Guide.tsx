@@ -1,0 +1,315 @@
+import { lazy, Suspense, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  LoaderCircle,
+  LogOut,
+  Settings2,
+} from "lucide-react";
+import { api, message, type Config, type Group, type Profile } from "@/lib/api";
+import type { Theme } from "@/lib/theme";
+import portrait from "../kuakua.jpg";
+import { fields, ProfileField } from "./ProfileFields";
+const Settings = lazy(() =>
+  import("./settings/Settings").then((m) => ({ default: m.Settings })),
+);
+import { Button } from "./ui/button";
+
+const titles = [
+  "给我起个名字吧",
+  "我该怎么称呼你？",
+  "介绍一下自己吧",
+  "你最近想实现什么？",
+  "你喜欢我怎样与你交流？",
+  "选择我的对话模型",
+  "开启长期记忆",
+  "开启主动建议",
+];
+const groups: Group[] = ["LLM", "EMBEDDING", "INTENT"];
+
+export function Guide({
+  config: c,
+  update,
+  ...mode
+}: {
+  config: Config;
+  update: (c: Config) => void;
+  theme: Theme;
+  setTheme: (t: Theme) => void;
+}) {
+  const { step, tested } = c.profile;
+  const [values, change] = useState(c.profile.fields);
+  const [editing, edit] = useState(false);
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(false);
+  const reduced = useReducedMotion();
+  const group = groups[step - 6];
+  const service = group && c.settings[group];
+  const provider = c.catalog.providers.find(
+    (p) => p.id === c.catalog.bindings[group],
+  );
+  const ready = service && (service.keySet || service.local);
+  const needsTest = step === 6 && !tested;
+  const optional = step === 7 || step === 8;
+  async function run(task: () => Promise<void>) {
+    wait(true);
+    fail("");
+    try {
+      await task();
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      wait(false);
+    }
+  }
+  function move(target: number) {
+    void run(async () => {
+      const profile = await api<Profile>(
+        "profile",
+        { step: target, fields: values, guided: true },
+        "PUT",
+      );
+      change(profile.fields);
+      update({ ...c, profile });
+    });
+  }
+  function proceed() {
+    if (step === 9 && !tested) {
+      move(6);
+      return;
+    }
+    if (step === 9 || needsTest) {
+      void run(async () => {
+        const profile = await api<Profile>(
+          needsTest ? "settings/LLM/test" : "onboarding/complete",
+          {},
+        );
+        update({ ...c, profile });
+      });
+    } else move(step + 1);
+  }
+  return (
+    <main className="min-h-dvh flex flex-col bg-[radial-gradient(ellipse_at_top,var(--hover),transparent_55%)]">
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center h-20 px-4 sm:px-9">
+        <div>
+          {step > 1 && (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              aria-label="上一步"
+              onClick={() => move(step - 1)}
+            >
+              <ArrowLeft />
+            </Button>
+          )}
+        </div>
+        <div
+          className="flex gap-1.5 items-center"
+          role="progressbar"
+          aria-label="设置进度"
+          aria-valuenow={step}
+          aria-valuemin={1}
+          aria-valuemax={9}
+        >
+          {Array.from({ length: 9 }, (_, i) => (
+            <span
+              key={i}
+              className={
+                "rounded-full h-1.5 transition-all " +
+                (i + 1 === step
+                  ? "w-7 bg-primary"
+                  : i < step
+                    ? "w-1.5 bg-primary"
+                    : "w-1.5 bg-foreground/15")
+              }
+            />
+          ))}
+        </div>
+        {c.user && (
+          <Button
+            className="justify-self-end"
+            size="icon"
+            variant="ghost"
+            aria-label="退出登录"
+            title="退出登录"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await api("auth/logout", {});
+                location.replace("/login");
+              })
+            }
+          >
+            <LogOut />
+          </Button>
+        )}
+      </header>
+      <form
+        className="m-auto w-full max-w-lg px-6 pt-5 pb-20"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) proceed();
+        }}
+      >
+        <img
+          src={portrait}
+          className={
+            "mx-auto rounded-full object-cover shadow-xl shadow-orange-500/15 ring-4 ring-background " +
+            (step === 1 || step === 9 ? "size-32" : "size-20")
+          }
+          alt={values.assistantName}
+        />
+        <motion.fieldset
+          key={step}
+          disabled={busy}
+          initial={reduced ? false : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="min-w-0 grid gap-6 mt-7"
+        >
+          <h1 className="text-center font-semibold text-2xl sm:text-3xl tracking-tight break-words leading-snug">
+            {titles[step - 1] ?? "很高兴认识你，" + values.userName}
+          </h1>
+          {step <= 5 && (
+            <ProfileField
+              guide
+              field={fields[step - 1]}
+              values={values}
+              change={change}
+            />
+          )}
+          {service && (
+            <>
+              <button
+                type="button"
+                className="flex items-center gap-3 text-left border rounded-2xl p-5 bg-background hover:bg-muted min-w-0"
+                onClick={() => {
+                  fail("");
+                  edit(true);
+                }}
+              >
+                <span className="flex-1 min-w-0">
+                  {ready ? (
+                    <>
+                      <strong className="block truncate text-base">
+                        {service.model}
+                      </strong>
+                      <span className="block truncate text-muted-foreground mt-1">
+                        {provider?.name ||
+                          (service.local ? "本机 Ollama" : service.url)}
+                      </span>
+                    </>
+                  ) : (
+                    "配置" + ["对话模型", "嵌入模型", "意图识别模型"][step - 6]
+                  )}
+                </span>
+                <Settings2 className="size-5 text-muted-foreground" />
+              </button>
+              <div className="text-center text-muted-foreground leading-6">
+                {step === 6 ? (
+                  tested ? (
+                    <span
+                      role="status"
+                      className="inline-flex items-center gap-1 text-primary"
+                    >
+                      <Check className="size-4" />
+                      连接成功
+                    </span>
+                  ) : (
+                    "测试会发送一句问候，可能产生少量费用。"
+                  )
+                ) : step === 7 ? (
+                  "嵌入模型让我记住对话中的偏好。" +
+                  (c.user?.enabled
+                    ? "后台整理已开启，配置后会额外调用模型并产生费用。"
+                    : "")
+                ) : (
+                  "意图识别模型帮我在合适时引用后台整理的建议，需要先开启长期记忆。"
+                )}
+              </div>
+            </>
+          )}
+          {step === 9 && (
+            <>
+              <dl className="grid gap-4 rounded-2xl border bg-background p-5">
+                {fields.map(
+                  ([key, label], i) =>
+                    values[key] && (
+                      <div key={key} className="flex gap-4 items-baseline">
+                        <dt className="text-muted-foreground w-16 shrink-0">
+                          {label}
+                        </dt>
+                        <dd className="flex-1 min-w-0 whitespace-pre-wrap break-words">
+                          {values[key]}
+                        </dd>
+                        <Button
+                          variant="link"
+                          type="button"
+                          className="h-auto p-0"
+                          aria-label={"修改" + label}
+                          onClick={() => move(i + 1)}
+                        >
+                          修改
+                        </Button>
+                      </div>
+                    ),
+                )}
+              </dl>
+              <p className="text-center text-muted-foreground">
+                每轮对话都会带上这些资料，可在设置中修改或清空。
+              </p>
+            </>
+          )}
+          {error && (
+            <p role="alert" className="text-destructive text-center">
+              {error}
+            </p>
+          )}
+          <Button
+            className="h-12 rounded-full text-base"
+            type="submit"
+            disabled={
+              busy ||
+              (needsTest && !ready) ||
+              (step === 1 && !values.assistantName.trim()) ||
+              (step === 2 && !values.userName.trim())
+            }
+          >
+            {busy ? <LoaderCircle className="animate-spin" /> : null}
+            {step === 9
+              ? tested
+                ? "开始聊天"
+                : "返回测试对话模型"
+              : needsTest
+                ? "测试连接"
+                : optional && !ready
+                  ? "稍后开启"
+                  : step >= 3 &&
+                      step <= 5 &&
+                      !values[fields[step - 1][0]].trim()
+                    ? "跳过"
+                    : "继续"}
+            <ArrowRight />
+          </Button>
+        </motion.fieldset>
+      </form>
+      {editing && (
+        <Suspense fallback={null}>
+          <Settings
+            {...mode}
+            config={c}
+            guided={group}
+            initial={
+              c.catalog.providers.length || (group === "EMBEDDING" && !c.user)
+                ? group
+                : "providers"
+            }
+            update={update}
+            close={() => edit(false)}
+          />
+        </Suspense>
+      )}
+    </main>
+  );
+}

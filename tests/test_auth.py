@@ -218,6 +218,12 @@ async def test_account_isolation(tmp_path, monkeypatch):
         assert b"private-key" not in db.execute("select settings from users").fetchone()[0]
         account = Account(tmp_path, db, uid)
         assert account.load()["LLM_API_KEY"] == "private-key"
+        profile = (await client.get("/api/profile")).json()
+        profile["fields"]["userName"] = "private-name"
+        profile["step"] = 3
+        assert (await client.put("/api/profile", json=profile)).is_success
+        assert (await client.get("/api/profile")).json()["step"] == 3
+        assert b"private-name" not in db.execute("select settings from users").fetchone()[0]
         assert (
             await client.post("/api/settings/worker", json={"enabled": False})
         ).status_code == 200
@@ -232,6 +238,7 @@ async def test_account_isolation(tmp_path, monkeypatch):
         assert (await client.get("/api/history")).status_code == 401
         client.headers["X-Account"] = (await client.get("/api/auth/me")).json()["uid"]
         assert (await client.get("/api/history")).json()["turns"] == []
+        assert (await client.get("/api/profile")).json()["fields"]["userName"] == ""
         assert not any(v["keySet"] for v in (await client.get("/api/settings")).json().values())
         assert (
             await client.post("/api/chat", json={"text": "hi", "request_id": str(uuid4())})

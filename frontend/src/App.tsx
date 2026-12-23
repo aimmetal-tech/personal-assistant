@@ -1,3 +1,4 @@
+import { Guide } from "./components/Guide";
 import { Chat } from "./components/chat/Chat";
 import { useState, useEffect, lazy, Suspense } from "react";
 import { type Tab } from "./components/settings/Settings";
@@ -24,6 +25,8 @@ export default function App() {
         {error || "正在加载…"}
       </main>
     );
+  if (!config.profile.completed)
+    return <Guide config={config} update={update} {...mode} />;
   return (
     <>
       <Chat config={config} open={open} setTheme={mode.setTheme} />
@@ -33,7 +36,10 @@ export default function App() {
             {...mode}
             initial={tab}
             config={config}
-            update={update}
+            update={(next) => {
+              update(next);
+              if (!next.profile.completed) open(null);
+            }}
             close={() => open(null)}
           />
         </Suspense>

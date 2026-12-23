@@ -45,7 +45,7 @@ def read_settings():
     if not isinstance(data, dict) or any(
         not isinstance(v, str)
         for k, v in data.items()
-        if k not in ("JUDGE_MODELS", "PROVIDERS", "BINDINGS")
+        if k not in ("JUDGE_MODELS", "PROVIDERS", "BINDINGS", "WEB_PROFILE")
     ):
         raise AssistantError("config.json 配置格式无效")
     return data

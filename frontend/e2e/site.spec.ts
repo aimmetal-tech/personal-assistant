@@ -29,6 +29,51 @@ async function register(
   await expect(page.getByText("两次输入的密码不一致")).toHaveCount(0);
   await submit.click();
   await expect(page).toHaveURL("/");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByLabel("助理名字")).toHaveValue("夸夸");
+  await expect
+    .poll(() =>
+      page
+        .getByRole("img", { name: "夸夸" })
+        .evaluate((el) => (el as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await page.screenshot({
+    path: test.info().outputPath("guide.png"),
+    animations: "disabled",
+  });
+  if (page.viewportSize()!.width < 400)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(375);
+  await click("继续");
+  await page.getByLabel("你的称呼").fill("小明");
+  await click("继续");
+  await expect(page.getByLabel("个人背景")).toBeVisible();
+  await page.reload();
+  await click("跳过");
+  await click("跳过");
+  await click("简洁直接");
+  await click("继续");
+  await expect(page.getByRole("button", { name: "测试连接" })).toBeDisabled();
+  await click("配置对话模型");
+  await click("百炼");
+  await page.getByLabel("API 地址").fill("https://198.18.1.150");
+  await page.getByLabel("API Key").fill("preview-only");
+  await click("保存");
+  await page.getByRole("combobox", { name: "选择模型" }).click();
+  await page.getByPlaceholder("搜索或输入模型 ID…").fill("preview-chat");
+  await page.getByRole("option", { name: /preview-chat/ }).click();
+  await click("保存");
+  await click("测试连接");
+  await expect(page.getByRole("status")).toHaveText("连接成功");
+  await click("继续");
+  await click("稍后开启");
+  await click("稍后开启");
+  await expect(page.getByText("很高兴认识你，小明")).toBeVisible();
+  await click("开始聊天");
+  await expect(page.getByPlaceholder("给夸夸发消息…")).toBeVisible();
 }
 
 test("register, edit independent drafts, bind a model and revoke session", async ({
@@ -137,6 +182,14 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await expect(page).toHaveURL("/");
   await expect(page.getByText("test-model")).toBeVisible();
   expect(verificationRequests).toEqual([]);
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await panel.getByRole("button", { name: "个人资料" }).click();
+  await expect(panel.getByLabel("你的称呼")).toHaveValue("小明");
+  await panel.getByLabel("助理名字").fill("星星");
+  await panel.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(panel.getByRole("status")).toHaveText("已保存");
+  await page.keyboard.press("Escape");
+  await expect(page.getByPlaceholder("给星星发消息…")).toBeVisible();
 });
 
 test("navigate a thousand real turns without mounting the full timeline", async ({

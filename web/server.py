@@ -30,14 +30,22 @@ from assistant.graph import assistant
 from assistant.intent import endpoint as intent_endpoint
 from assistant.model import chat_model
 from assistant.settings import GROUPS, read_settings, service, write_settings
-from assistant.timeline import Conflict, Timeline, exclusive
-from web import providers
+from assistant.timeline import Conflict, Timeline, exclusive, reader
+from web import profile, providers
 from web.accounts import ENDPOINTS, ROOT, Account
 from web.auth import portal
 
 STATIC = Path(__file__).parent / "dist"
 PROFILE = Path(".local/profile")
 DAILY = ("LLM", "EMBEDDING", "INTENT")
+
+
+def has_local_memory():
+    path = PROFILE / "memory.sqlite"
+    if not path.exists():
+        return False
+    with closing(reader(path)) as db:
+        return db.execute("SELECT 1 FROM facts LIMIT 1").fetchone() is not None
 
 
 def public_settings(account=None):
@@ -64,7 +72,9 @@ def public_settings(account=None):
         if account:
             result[group]["urls"] = ENDPOINTS[group]
         elif group == "EMBEDDING":
-            local = not any(values.get(name) for name in names[:3])
+            local = not any(values.get(name) for name in names[:3]) and bool(
+                values.get("OLLAMA_MODEL") or has_local_memory()
+            )
             result[group]["local"] = local
             if local:
                 result[group]["model"] = values.get("OLLAMA_MODEL", OLLAMA_MODEL)
@@ -143,6 +153,10 @@ async def chat(timeline, source, text, settings, account=None):
         day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
         if account and not settings.get("LLM_API_KEY"):
             raise AssistantError("请先配置大模型")
+        if not account and settings.get("WEB_PROFILE", {}).get("version") == 1:
+            settings["WEB_CHAT_ONLY"] = (
+                not service("EMBEDDING", saved=settings) and not has_local_memory()
+            )
         async with assistant(
             account.root if account else PROFILE, settings=settings, timeline=timeline
         ) as app:
@@ -203,6 +217,28 @@ def create_app(host, *, root=None):
         try:
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
+            path = request.url.path
+            if path in ("/api/profile", "/api/settings/LLM/test", "/api/onboarding/complete"):
+                async with config_lock:
+                    saved = account.load() if account else read_settings()
+                    if request.method == "GET":
+                        return JSONResponse(profile.view(saved))
+                    if path == "/api/settings/LLM/test":
+                        async with slots:
+                            await profile.test_connection(saved)
+                        saved.setdefault("WEB_PROFILE", {})["tested"] = profile.signature(saved)
+                    elif path == "/api/onboarding/complete":
+                        profile.complete(saved)
+                    else:
+                        data = await request.json()
+                        if not isinstance(data, dict):
+                            raise AssistantError("请求格式无效")
+                        profile.update(saved, data)
+                    if account:
+                        account.save(saved)
+                    else:
+                        write_settings(saved)
+                    return JSONResponse(profile.view(saved))
             if request.url.path.startswith("/api/providers"):
                 async with config_lock:
                     saved = account.load() if account else read_settings()
@@ -290,7 +326,7 @@ def create_app(host, *, root=None):
                         if queued:
                             # A queued embedding change may have switched the memory index.
                             current = account.load() if account else read_settings()
-                            for name in GROUPS["EMBEDDING"]:
+                            for name in (*GROUPS["EMBEDDING"], "WEB_PROFILE"):
                                 settings.pop(name, None)
                                 if name in current:
                                     settings[name] = current[name]
@@ -335,6 +371,9 @@ def create_app(host, *, root=None):
             Route("/api/providers", api, methods=["GET", "POST"]),
             Route("/api/providers/detect", api, methods=["POST"]),
             Route("/api/providers/{identifier}", api, methods=["PUT", "DELETE"]),
+            Route("/api/profile", api, methods=["GET", "PUT"]),
+            Route("/api/settings/LLM/test", api, methods=["POST"]),
+            Route("/api/onboarding/complete", api, methods=["POST"]),
             Route("/api/settings", api),
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/history", api),

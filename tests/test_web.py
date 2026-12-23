@@ -38,6 +38,62 @@ async def browser(tmp_path, monkeypatch):
         yield client
 
 
+async def test_web_onboarding(browser, monkeypatch):
+    profile = (await browser.get("/api/profile")).json()
+    assert profile["step"] == 1 and not profile["completed"]
+    profile["fields"].update(userName="小明", assistantName="星星", goals="准备面试")
+    profile["step"] = 6
+    profile["completed"] = True
+    assert not (await browser.put("/api/profile", json=profile)).json()["completed"]
+    finish = "/api/onboarding/complete"
+    check = "/api/settings/LLM/test"
+    assert (await browser.post(finish, json={})).status_code == 400
+    payload = {"url": "https://example.invalid", "model": "chat", "key": "mock-chat-key"}
+    assert (await browser.post("/api/settings/LLM", json=payload)).is_success
+    prompts = []
+
+    class Model:
+        reply = ""
+
+        def bind_tools(self, *args, **kwargs):
+            return self
+
+        async def ainvoke(self, messages):
+            prompts.append(messages[0].content)
+            return AIMessage(
+                self.reply,
+                usage_metadata={"input_tokens": 5, "output_tokens": 4, "total_tokens": 9},
+            )
+
+    monkeypatch.setattr("web.profile.chat_model", lambda **kwargs: Model())
+    monkeypatch.setattr("assistant.graph.chat_model", lambda **kwargs: Model())
+    assert (await browser.post(check, json={})).status_code == 400
+    Model.reply = "你好"
+    assert (await browser.post(check, json={})).json()["tested"]
+    assert (await browser.post("/api/settings/LLM", json={**payload, "key": "new-key"})).is_success
+    assert (await browser.post(finish, json={})).status_code == 400
+    assert (await browser.post(check, json={})).json()["tested"]
+    assert all("小明" not in p for p in prompts)
+    assert not (await browser.get("/api/history")).json()["turns"]
+    assert (await browser.post(finish, json={})).json()["completed"]
+    stale = {"fields": {**profile["fields"], "userName": "旧页面"}, "step": 2, "guided": True}
+    assert (await browser.put("/api/profile", json=stale)).json()["fields"]["userName"] == "小明"
+    with closing(Memory(server.PROFILE / "memory.sqlite", None)):
+        assert not (await browser.get("/api/settings")).json()["EMBEDDING"]["local"]
+    for goal in ("准备面试", "学游泳", ""):
+        profile["fields"]["goals"] = goal
+        assert (await browser.put("/api/profile", json=profile)).json()["completed"]
+        response = await browser.post(
+            "/api/chat", json={"request_id": str(uuid4()), "text": "你好"}
+        )
+        assert response.is_success, response.text
+        assert "星星" in prompts[-1] and "小明" in prompts[-1]
+        assert ("准备面试" in prompts[-1]) == (goal == "准备面试")
+        assert ("学游泳" in prompts[-1]) == (goal == "学游泳")
+    restarted = (await browser.put("/api/profile", json={**profile, "restart": True})).json()
+    assert restarted["step"] == 1 and not restarted["completed"] and not restarted["tested"]
+
+
 async def test_local_only(browser):
     import re
 

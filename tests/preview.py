@@ -104,7 +104,10 @@ def serve(root):
 
             route.app = capture
     # Loopback preview may resolve providers through a local Fake-IP proxy.
-    with patch("assistant.outbound.public_ip", lambda address: True):
+    with (
+        patch("assistant.outbound.public_ip", lambda address: True),
+        patch("web.profile.test_connection"),
+    ):
         uvicorn.run(wrapper, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
 
 

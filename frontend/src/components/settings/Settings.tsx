@@ -43,9 +43,11 @@ import {
   selectProvider,
   type Binding,
 } from "./data";
+import { ProfileField, fields } from "../ProfileFields";
 import { ModelPicker } from "./ModelPicker";
 
 const sections = {
+  profile: "个人资料",
   providers: "服务商管理",
   ...labels,
   worker: "记忆管理",
@@ -54,6 +56,7 @@ const sections = {
 };
 export type Tab = keyof typeof sections;
 const icons = {
+  profile: CircleUser,
   providers: Cloud,
   LLM: Cpu,
   EMBEDDING: Layers,
@@ -68,6 +71,7 @@ type Props = {
   update: (c: Config) => void;
   close: () => void;
   initial: Tab;
+  guided?: Group;
   theme: Theme;
   setTheme: (t: Theme) => void;
 };
@@ -81,9 +85,11 @@ export function Settings({
   update,
   close,
   initial,
+  guided,
   theme,
   setTheme,
 }: Props) {
+  const [values, change] = useState(c.profile.fields);
   const [tab, go] = useState(initial);
   const [draft, edit] = useState<Provider | null>(null);
   const [base, setBase] = useState<Provider | null>(null);
@@ -98,6 +104,8 @@ export function Settings({
   const model = group ? (drafts[group] ?? binding(c, group)) : null;
   const current = providers.find((p) => p.id === model?.provider);
   function dirty(t: Tab) {
+    if (t === "profile")
+      return fields.some(([k]) => values[k] !== c.profile.fields[k]);
     if (t === "providers") return !!draft && !!base && changed(draft, base);
     if (t === "worker") return !!c.user && worker !== c.user.enabled;
     if (t in labels) {
@@ -146,6 +154,7 @@ export function Settings({
     fail("");
   }
   function reset() {
+    if (tab === "profile") change(c.profile.fields);
     if (tab === "providers") open(base?.id ? base : null);
     if (group) revise({ ...drafts, [group]: undefined });
     if (tab === "worker") enable(!!c.user?.enabled);
@@ -166,9 +175,39 @@ export function Settings({
   }
   async function refresh(catalog: Catalog) {
     const settings = await api<Config["settings"]>("settings");
-    update({ ...c, catalog, settings });
+    update({
+      ...c,
+      catalog,
+      settings,
+      profile: guided ? await api<Config["profile"]>("profile") : c.profile,
+    });
+  }
+  function saveProfile(restart = false, clear = false) {
+    return run(async () => {
+      const profile = await api<Config["profile"]>(
+        "profile",
+        {
+          step: c.profile.step,
+          restart,
+          fields: clear
+            ? {
+                assistantName: "夸夸",
+                userName: "",
+                background: "",
+                goals: "",
+                communicationStyle: "",
+              }
+            : values,
+        },
+        "PUT",
+      );
+      update({ ...c, profile });
+      change(profile.fields);
+      note("已保存");
+    });
   }
   function save(clear = false) {
+    if (tab === "profile") return saveProfile();
     return run(async () => {
       if (tab === "providers" && draft) {
         const path = "providers" + (draft.id ? "/" + draft.id : "");
@@ -181,6 +220,19 @@ export function Settings({
         open(null);
         try {
           await refresh(catalog);
+          if (guided && !clear) {
+            const id =
+              draft.id ??
+              catalog.providers.find(
+                (p) => !providers.some((old) => old.id === p.id),
+              )?.id;
+            if (id)
+              revise({
+                ...drafts,
+                [guided]: selectProvider({ ...c, catalog }, guided, id),
+              });
+            select(guided);
+          }
         } catch {
           fail("服务商已更新，请刷新页面同步配置");
         }
@@ -202,8 +254,14 @@ export function Settings({
             ? { ...p, models: model.models }
             : p,
         );
-        update({ ...c, settings, catalog: { providers: rows, bindings } });
+        update({
+          ...c,
+          settings,
+          catalog: { providers: rows, bindings },
+          profile: guided ? await api<Config["profile"]>("profile") : c.profile,
+        });
         revise({ ...drafts, [group]: undefined });
+        if (guided && !clear && !dirty("providers")) close();
       } else if (tab === "worker" && c.user) {
         await api("settings/worker", { enabled: worker });
         update({ ...c, user: { ...c.user, enabled: worker } });
@@ -285,7 +343,11 @@ export function Settings({
           <DialogTitle className="text-lg p-2 mb-2 sm:mb-6">设置</DialogTitle>
           <nav className="flex sm:flex-col gap-1 overflow-x-auto">
             {tabs
-              .filter((t) => c.user || !["account", "worker"].includes(t))
+              .filter((t) =>
+                guided
+                  ? t === "providers" || t === guided
+                  : c.user || !["account", "worker"].includes(t),
+              )
               .map((t) => {
                 const Icon = icons[t];
                 return (
@@ -542,6 +604,46 @@ export function Settings({
                       </Button>
                     )}
                   </div>
+                </>
+              )}
+              {tab === "profile" && (
+                <>
+                  {fields.map((field) => (
+                    <ProfileField
+                      key={field[0]}
+                      field={field}
+                      values={values}
+                      change={change}
+                    />
+                  ))}
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (
+                        !unsaved ||
+                        confirm(
+                          "保存当前个人资料并重新引导？其他未保存的更改将丢失。",
+                        )
+                      )
+                        void saveProfile(true);
+                    }}
+                  >
+                    重新体验引导
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="text-destructive"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "清空个人资料并恢复默认助理名字？历史对话和长期记忆将保留。",
+                        )
+                      )
+                        void saveProfile(false, true);
+                    }}
+                  >
+                    清空个人资料
+                  </Button>
                 </>
               )}
               {tab === "worker" && (

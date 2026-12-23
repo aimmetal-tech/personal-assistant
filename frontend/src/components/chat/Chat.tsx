@@ -23,7 +23,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { Plane } from "../Plane";
+import portrait from "../../kuakua.jpg";
 import { Button } from "../ui/button";
 import { api, message, ApiError, type Config } from "@/lib/api";
 import type { Tab } from "../settings/Settings";
@@ -339,6 +339,7 @@ export function Chat({
     turns[items.find((i) => i.end > (list.scrollOffset ?? 0))?.index ?? 0]?.day;
   const empty = !turns.length && !pending;
   const llm = config.settings.LLM;
+  const name = config.profile.fields.assistantName;
   return (
     <div className="flex h-dvh overflow-hidden">
       <AnimatePresence>
@@ -357,8 +358,12 @@ export function Chat({
             <aside className="relative w-[264px] bg-muted border-r h-full flex flex-col">
               <div className="flex items-center justify-between p-5">
                 <div className="flex items-center gap-2 text-xl font-semibold">
-                  <Plane />
-                  夸夸
+                  <img
+                    src={portrait}
+                    className="size-9 rounded-full object-cover"
+                    alt=""
+                  />
+                  <span className="max-w-36 truncate">{name}</span>
                 </div>
                 <Button
                   variant="ghost"
@@ -427,9 +432,7 @@ export function Chat({
               <Menu />
             </Button>
           )}
-          <span className="font-semibold text-base">
-            {sidebar ? "私人助理" : "夸夸"}
-          </span>
+          <span className="font-semibold text-base truncate">{name}</span>
           <Button
             className="ml-auto"
             variant="ghost"
@@ -490,7 +493,11 @@ export function Chat({
                   {(!t || t.reply || t.status === "running") && (
                     <div className="flex gap-3 mt-6">
                       <div>
-                        <Plane size={28} />
+                        <img
+                          src={portrait}
+                          alt={name}
+                          className="size-8 shrink-0 object-cover rounded-full"
+                        />
                       </div>
                       <div className="text-[15px] leading-7 whitespace-pre-wrap break-words min-w-0">
                         {t?.reply || (
@@ -544,7 +551,7 @@ export function Chat({
           >
             <textarea
               aria-label="消息"
-              placeholder="给夸夸发消息…"
+              placeholder={"给" + name + "发消息…"}
               ref={input}
               rows={2}
               className="w-full resize-none outline-none p-2 field-sizing-content max-h-40 text-base leading-6"

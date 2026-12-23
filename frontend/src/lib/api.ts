@@ -21,7 +21,18 @@ export type Service = {
   saved: boolean;
   local?: boolean;
 };
+export type Fields = Record<
+  "assistantName" | "userName" | "background" | "goals" | "communicationStyle",
+  string
+>;
+export type Profile = {
+  fields: Fields;
+  step: number;
+  tested: boolean;
+  completed: boolean;
+};
 export type Config = {
+  profile: Profile;
   user: User | null;
   catalog: Catalog;
   settings: Record<Group, Service>;
@@ -68,9 +79,10 @@ export async function load(): Promise<Config> {
   if (!me.ok && me.status !== 404) throw new ApiError("无法读取登录状态");
   const user: User | null = me.ok ? await me.json() : null;
   uid = user?.uid ?? "";
-  const [catalog, settings] = await Promise.all([
+  const [catalog, settings, profile] = await Promise.all([
     api<Catalog>("providers"),
     api<Config["settings"]>("settings"),
+    api<Profile>("profile"),
   ]);
-  return { user, catalog, settings };
+  return { user, catalog, settings, profile };
 }
