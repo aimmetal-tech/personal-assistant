@@ -186,6 +186,9 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await page.keyboard.press("Escape");
   await page.reload();
   await expect(page.getByText("test-model")).toBeVisible();
+  await expect(
+    page.getByRole("log").getByText("我喜欢夸夸这个名字！"),
+  ).toBeVisible();
   let running = false;
   let starting = true;
   await page.route("**/api/history", (route) => {
@@ -402,4 +405,103 @@ test("independent side conversations and confirmed clear", async ({ page }) => {
   await click("删除旁聊");
   await click("确认删除");
   await expect(page.getByRole("button", { name: "旅行" })).toHaveCount(0);
+});
+
+test("sidebar reflows continuously and new replies fade into safe Markdown", async ({
+  page,
+}) => {
+  await register(page);
+  const bar = page.locator("main header");
+  const slide = async (label: string) =>
+    page
+      .getByRole("button", { name: label, exact: true })
+      .evaluate(async (button) => {
+        const header = document.querySelector("main header")!;
+        const start = performance.now();
+        const left = () => header.getBoundingClientRect().left;
+        const positions = [left()];
+        (button as HTMLElement).click();
+        while (performance.now() - start < 450) {
+          await new Promise(requestAnimationFrame);
+          positions.push(left());
+        }
+        return positions;
+      });
+  for (const [label, from, to] of [
+    ["收起侧栏", 264, 0],
+    ["打开侧栏", 0, 264],
+  ] as const) {
+    const frames = await slide(label);
+    expect(frames[0]).toBe(from);
+    expect(frames.at(-1)).toBe(to);
+    expect(frames.some((x) => x > 0 && x < 264)).toBe(true);
+    for (let i = 1; i < frames.length; i++)
+      expect((frames[i] - frames[i - 1]) * (to - from)).toBeGreaterThanOrEqual(
+        0,
+      );
+  }
+  await page.setViewportSize({ width: 375, height: 760 });
+  await page.getByLabel("收起侧栏").click();
+  await expect(bar).toHaveCSS("width", "375px");
+  const text = [
+    "开场",
+    "",
+    "## 周末计划",
+    "",
+    "**建议**先休息。",
+    "",
+    "- 散步",
+    "- 阅读",
+    "",
+    "[详情](https://example.com) [危险](javascript:alert(1))",
+    "",
+    "![图片](https://example.com/avatar.png)",
+    "",
+    "<script>throw 1</script>",
+    "",
+    "| 日期 | 内容 |",
+    "|---|---|",
+    "| 周六 | 读书 |",
+    "",
+    "~~~js",
+    "const text = '" + "a".repeat(120) + "'",
+    "~~~",
+  ].join("\n");
+  const input = page.getByRole("textbox", { name: "消息" });
+  const log = page.getByRole("log");
+  await input.fill(text);
+  await page.getByLabel("发送", { exact: true }).click();
+  await expect(log.getByRole("status", { name: "正在输入" })).toBeVisible();
+  const body = log.locator(".reply-markdown").last();
+  const opacity = await log.evaluate(async (el) => {
+    const start = performance.now();
+    while (performance.now() - start < 4000) {
+      const heading = el.querySelector("h2");
+      if (heading)
+        return getComputedStyle(
+          heading.closest(".reply-markdown")!.parentElement!,
+        ).opacity;
+      await new Promise(requestAnimationFrame);
+    }
+    return "1";
+  });
+  expect(Number(opacity)).toBeLessThan(1);
+  await expect(body.locator("strong")).toHaveText("建议");
+  await expect(body.locator("li")).toHaveCount(2);
+  await expect(body.locator("table")).toContainText("读书");
+  await expect(body.locator("pre code")).toContainText("const text");
+  await expect(body.locator("a")).toHaveCount(1);
+  await expect(body.locator("script,img")).toHaveCount(0);
+  await expect(log.getByText(/## 周末计划/)).toHaveCount(1);
+  await expect(body.locator("..")).toHaveCSS("opacity", "1");
+  expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.screenshot({
+    path: test.info().outputPath("markdown.png"),
+    animations: "disabled",
+  });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "周末计划" })).toBeVisible();
+  await expect(body.locator("..")).not.toHaveClass(/overflow-clip/);
 });

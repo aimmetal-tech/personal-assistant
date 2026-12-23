@@ -6,7 +6,7 @@ import {
   useCallback,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowDown,
   ArrowUp,
@@ -37,6 +37,7 @@ import {
   DialogFooter,
 } from "../ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
+import { Reply } from "./Reply";
 import { NameChoices } from "./NameChoices";
 import { Avatar } from "../Avatar";
 import { Button } from "../ui/button";
@@ -539,6 +540,14 @@ function Pane({
     };
   }, [greeting, greetError, setProfile, skipGreeting]);
   const [pending, echo] = useState("");
+  const reduced = useReducedMotion();
+  const slide = {
+    duration: reduced ? 0 : 0.26,
+    ease: [0.32, 0.72, 0, 1] as const,
+  };
+  const [reveal, setReveal] = useState<number>();
+  const greeted = useRef(greeting);
+  const last = page.turns.at(-1);
   const input = useRef<HTMLTextAreaElement>(null),
     scroller = useRef<HTMLDivElement>(null);
   const retry = useRef<Retry | null>(saved?.retry ?? null);
@@ -558,7 +567,7 @@ function Pane({
   });
   const relative = useRef(0);
   const latest = useCallback(
-    async (anchor?: number, preserve = false) => {
+    async (anchor?: number, preserve = false, sent = false) => {
       let offset = !ready ? (initial.current?.offset ?? 0) : 0;
       if (preserve) {
         const position = list.scrollOffset ?? 0;
@@ -583,6 +592,19 @@ function Pane({
         if (ticket.current !== id) return;
         relative.current = offset;
         target.current = anchor ?? -1;
+        const tail = result.turns.at(-1);
+        if (
+          !anchor &&
+          tail?.reply &&
+          activePane &&
+          ((greeted.current && tail.request === "") ||
+            (tail.seq === last?.seq && last.status === "running") ||
+            ((sent || page.pending) && tail.seq !== last?.seq))
+        ) {
+          setReveal(tail.seq);
+        }
+        greeted.current = false;
+        if (sent) echo("");
         setPage(result);
         init(true);
         // A reload can read the old profile while the naming reply is still being generated.
@@ -600,7 +622,16 @@ function Pane({
         if (ticket.current === id) loading.current = false;
       }
     },
-    [query, list, page.next_after, ready, page.pending, setProfile],
+    [
+      query,
+      list,
+      page.next_after,
+      ready,
+      page.pending,
+      setProfile,
+      last,
+      activePane,
+    ],
   );
   const archive = useCallback(
     async (before?: string | null) => {
@@ -744,7 +775,7 @@ function Pane({
       notify(message(e));
       if (!choice) type((old) => old || value);
     } finally {
-      await latest(undefined, true);
+      await latest(undefined, true, true);
       echo("");
       send(false);
       onSend(false);
@@ -755,6 +786,11 @@ function Pane({
   function mobileClose() {
     if (innerWidth < 768) toggle(false);
   }
+  useEffect(() => {
+    if (reveal === undefined) return;
+    const timer = setTimeout(() => setReveal(undefined), 480);
+    return () => clearTimeout(timer);
+  }, [reveal]);
   const items = list.getVirtualItems();
   const active =
     turns[items.find((i) => i.end > (list.scrollOffset ?? 0))?.index ?? 0]?.day;
@@ -776,78 +812,89 @@ function Pane({
   const name = config.profile.fields.assistantName;
   return (
     <div className="flex h-dvh overflow-hidden">
-      <AnimatePresence>
-        {sidebar && (
-          <motion.div
-            initial={{ opacity: 0, x: -12 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -12 }}
-            className="absolute md:relative z-30 h-full shrink-0"
-          >
-            <button
-              className="fixed inset-0 bg-black/30 md:hidden"
-              aria-label="关闭侧栏"
+      <motion.div
+        initial={false}
+        animate={{ width: sidebar ? 264 : 0 }}
+        transition={slide}
+        aria-hidden={!sidebar}
+        className="absolute md:relative z-30 h-full shrink-0 overflow-clip"
+      >
+        <motion.button
+          initial={false}
+          animate={{ opacity: sidebar ? 1 : 0 }}
+          transition={slide}
+          disabled={!sidebar}
+          className="fixed inset-0 bg-black/30 md:hidden disabled:pointer-events-none"
+          aria-label="关闭侧栏"
+          onClick={() => toggle(false)}
+        />
+        <aside
+          inert={!sidebar}
+          className="absolute right-0 inset-y-0 w-[264px] bg-muted border-r flex flex-col"
+        >
+          <div className="flex items-center justify-between p-5">
+            <div className="flex items-center gap-2 text-xl font-semibold">
+              <span className="max-w-36 truncate">{name}</span>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="收起侧栏"
               onClick={() => toggle(false)}
-            />
-            <aside className="relative w-[264px] bg-muted border-r h-full flex flex-col">
-              <div className="flex items-center justify-between p-5">
-                <div className="flex items-center gap-2 text-xl font-semibold">
-                  <span className="max-w-36 truncate">{name}</span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="收起侧栏"
-                  onClick={() => toggle(false)}
-                >
-                  <PanelLeft />
-                </Button>
-              </div>
-              {activePane && navigation}
-              <div className="border-t p-3 space-y-1">
-                <Button
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    mobileClose();
-                    open("providers");
-                  }}
-                >
-                  <Gear />
-                  设置
-                </Button>
-                <button
-                  className="flex gap-2.5 w-full items-center text-left p-2 hover:bg-accent rounded-xl"
-                  onClick={() => {
-                    mobileClose();
-                    open(config.user ? "account" : "theme");
-                  }}
-                >
-                  <span className="grid place-items-center rounded-full size-8 bg-accent shrink-0">
-                    <UserRound size={16} />
-                  </span>
-                  <span className="truncate">
-                    {config.user?.email || "本机模式"}
-                  </span>
-                </button>
-              </div>
-            </aside>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            >
+              <PanelLeft />
+            </Button>
+          </div>
+          {activePane && navigation}
+          <div className="border-t p-3 space-y-1">
+            <Button
+              variant="ghost"
+              className="w-full justify-start"
+              onClick={() => {
+                mobileClose();
+                open("providers");
+              }}
+            >
+              <Gear />
+              设置
+            </Button>
+            <button
+              className="flex gap-2.5 w-full items-center text-left p-2 hover:bg-accent rounded-xl"
+              onClick={() => {
+                mobileClose();
+                open(config.user ? "account" : "theme");
+              }}
+            >
+              <span className="grid place-items-center rounded-full size-8 bg-accent shrink-0">
+                <UserRound size={16} />
+              </span>
+              <span className="truncate">
+                {config.user?.email || "本机模式"}
+              </span>
+            </button>
+          </div>
+        </aside>
+      </motion.div>
       <main className="relative flex flex-col flex-1 min-w-0">
         <header className="relative grid grid-cols-2 items-center px-3 sm:px-7 h-20 shrink-0">
-          <div className="flex items-center gap-2 min-w-0 pr-10 sm:pr-12">
-            {!sidebar && (
+          <div className="flex items-center min-w-0 pr-10 sm:pr-12">
+            <motion.div
+              aria-hidden={sidebar}
+              className="shrink-0 overflow-clip"
+              initial={false}
+              animate={{ width: sidebar ? 0 : 44, opacity: sidebar ? 0 : 1 }}
+              transition={slide}
+            >
               <Button
                 variant="ghost"
                 size="icon"
+                disabled={sidebar}
                 aria-label="打开侧栏"
                 onClick={() => toggle(true)}
               >
                 <Menu />
               </Button>
-            )}
+            </motion.div>
             <span
               className="font-semibold text-base truncate"
               title={row.title}
@@ -921,7 +968,7 @@ function Pane({
                   )}
                   {(t?.request ?? pending) && (
                     <motion.div
-                      initial={t ? false : { opacity: 0, y: 5 }}
+                      initial={t || reduced ? false : { opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
                       className="ml-auto w-fit max-w-[85%] rounded-[20px] rounded-br-md bg-accent px-5 py-3 whitespace-pre-wrap break-words leading-7 text-[15px]"
                     >
@@ -929,20 +976,24 @@ function Pane({
                     </motion.div>
                   )}
                   {(!t || t.reply || t.status === "running") && (
-                    <div className="flex gap-3 mt-6">
-                      <div className="text-[15px] leading-7 whitespace-pre-wrap break-words min-w-0">
-                        {t?.reply || <TypingBubble />}
-                        {t?.request === "" &&
-                          index === turns.length - 1 &&
-                          !page.next_after &&
-                          !sending &&
-                          !page.pending && (
-                            <NameChoices
-                              name={name}
-                              choose={(v) => void submit(v)}
-                            />
-                          )}
-                      </div>
+                    <div className="mt-6 text-[15px] leading-7 min-w-0">
+                      {t?.reply ? (
+                        <Reply text={t.reply} fresh={t.seq === reveal}>
+                          <TypingBubble />
+                        </Reply>
+                      ) : (
+                        <TypingBubble />
+                      )}
+                      {t?.request === "" &&
+                        index === turns.length - 1 &&
+                        !page.next_after &&
+                        !sending &&
+                        !page.pending && (
+                          <NameChoices
+                            name={name}
+                            choose={(v) => void submit(v)}
+                          />
+                        )}
                     </div>
                   )}
                 </article>

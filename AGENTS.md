@@ -15,7 +15,8 @@ digital-assistant/
 |           |-- Guide.tsx, ProfileFields.tsx  八步引导与可编辑个人资料
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
-|           |-- chat/                      主对话与旁聊导航、右栏历史、清空确认、虚拟滚动、开场问候、三点等待气泡和待处理消息
+|           |-- chat/                      主对话与旁聊导航、侧栏联动过渡、右栏历史、清空确认、虚拟滚动、开场问候、三点等待气泡和待处理消息
+|           |   |-- Reply.tsx              Agent Markdown 渲染与新回复渐入
 |           |   `-- NameChoices.tsx        对话内点选名字与自定义命名
 |           `-- settings/                  个人资料、模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览与模拟对话、标题与连接测试（跳过公网 IP 判定）与千轮合成资料

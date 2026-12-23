@@ -87,3 +87,90 @@
     radial-gradient(ellipse at 90% 95%, var(--hover), transparent 55%),
     var(--soft);
 }
+
+.reply-markdown {
+  overflow-wrap: anywhere;
+  & > * + * {
+    margin-top: 0.8em;
+  }
+  & :is(h1, h2, h3, h4, h5, h6) {
+    font-weight: 650;
+    line-height: 1.45;
+    margin-top: 1.2em;
+  }
+  & > :first-child {
+    margin-top: 0;
+  }
+  & h1 {
+    font-size: 1.35em;
+  }
+  & h2 {
+    font-size: 1.2em;
+  }
+  & h3 {
+    font-size: 1.08em;
+  }
+  & p {
+    white-space: pre-wrap;
+  }
+  & ul,
+  & ol {
+    padding-left: 1.55em;
+  }
+  & ul {
+    list-style: disc;
+  }
+  & ol {
+    list-style: decimal;
+  }
+  & li + li,
+  & li > * + * {
+    margin-top: 0.3em;
+  }
+  & .task-list-item {
+    list-style: none;
+    margin-left: -1.35em;
+  }
+  & blockquote {
+    border-left: 3px solid var(--brand);
+    color: var(--dim);
+    padding-left: 1em;
+  }
+  & a {
+    color: var(--link, #4654c9);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  & code {
+    font-size: 0.9em;
+  }
+  & :not(pre) > code {
+    background: var(--hover);
+    border-radius: 0.35em;
+    padding: 0.12em 0.35em;
+  }
+  & pre {
+    overflow-x: auto;
+    padding: 1em;
+    border-radius: 12px;
+    background: var(--soft);
+    line-height: 1.6;
+  }
+  & table {
+    border-collapse: collapse;
+    min-width: 100%;
+    font-size: 0.94em;
+    overflow-wrap: normal;
+  }
+  & th,
+  & td {
+    border: 1px solid var(--line);
+    padding: 0.4em 0.75em;
+  }
+  & th {
+    background: var(--soft);
+  }
+}
+.dark .reply-markdown {
+  --link: #aeb8ff;
+}
