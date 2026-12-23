@@ -40,7 +40,7 @@ test("register, edit independent drafts, bind a model and revoke session", async
   const panel = page.getByRole("dialog");
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
   await panel.getByRole("button", { name: "DeepSeek" }).click();
-  await panel.getByLabel("API 地址").fill("https://1.1.1.1");
+  await panel.getByLabel("API 地址").fill("https://198.18.1.149");
   await panel.getByLabel("API Key").fill("test-only");
   await page.route("**/api/providers/detect", (r) =>
     r.fulfill({ json: { models: ["abc", "test-model"] } }),

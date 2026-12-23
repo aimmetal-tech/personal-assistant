@@ -8,6 +8,7 @@ from contextlib import closing
 from contextvars import ContextVar
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import uvicorn
@@ -102,7 +103,9 @@ def serve(root):
                 await original(scope, receive, output)
 
             route.app = capture
-    uvicorn.run(wrapper, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
+    # Loopback preview may resolve providers through a local Fake-IP proxy.
+    with patch("assistant.outbound.public_ip", lambda address: True):
+        uvicorn.run(wrapper, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
 
 
 if __name__ == "__main__":

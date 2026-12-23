@@ -14,7 +14,7 @@ digital-assistant/
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
 |           |-- chat/                      日期导航、虚拟滚动和刷新后跟踪待处理消息
 |           `-- settings/                  模型选择、服务商与独立草稿
-|-- tests/preview.py              独立回环登录预览与千轮合成资料
+|-- tests/preview.py              独立回环登录预览（跳过公网 IP 判定）与千轮合成资料
 |-- assistant/outbound.py         公网地址校验及连接固定
 |-- web/providers.py              服务商库与模型列表
 |-- tests/test_providers.py       密钥、绑定与出站验证
