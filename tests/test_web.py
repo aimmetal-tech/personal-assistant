@@ -318,3 +318,103 @@ async def test_parallel_read_and_duplicate(browser, monkeypatch):
     finally:
         release.set()
         assert (await first).status_code == 400
+
+
+@pytest.fixture
+async def saved_provider(browser):
+    response = await browser.post(
+        "/api/providers",
+        json={
+            "name": "test",
+            "url": "https://gateway.invalid",
+            "key": "synthetic-original",
+        },
+    )
+    response.raise_for_status()
+    provider = response.json()["providers"][0]
+    assert "key" not in provider
+    binding = await browser.post(
+        "/api/settings/LLM", json={"provider": provider["id"], "model": "test-model"}
+    )
+    binding.raise_for_status()
+    return provider
+
+
+async def test_provider_blank_key_survives_path_change_and_reopen(browser, saved_provider):
+    path = "/api/providers/" + saved_provider["id"]
+    draft = {
+        **saved_provider,
+        "key": "",
+        "chatPath": "/chat",
+        "apiPath": "/api",
+        "modelsPath": "/list",
+    }
+    changed = await browser.put(path, json=draft)
+    assert changed.is_success
+    reopened = (await browser.get("/api/providers")).json()["providers"][0]
+    assert reopened["chatPath"] == "/chat" and "key" not in reopened
+    assert (await browser.put(path, json={**reopened, "name": "renamed", "key": ""})).is_success
+    saved = settings.read_settings()
+    assert (
+        saved["PROVIDERS"][saved_provider["id"]]["key"]
+        == saved["LLM_API_KEY"]
+        == "synthetic-original"
+    )
+    assert saved["LLM_BASE_URL"] == "https://gateway.invalid/chat"
+
+
+async def test_provider_detection_reuses_key_without_saving_draft(
+    browser, saved_provider, monkeypatch
+):
+    seen = []
+
+    async def send(self, request):
+        seen.append((str(request.url), request.headers["authorization"]))
+        return httpx.Response(200, json={"data": [{"id": "test-model"}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    before = settings.read_settings()
+    draft = {**saved_provider, "modelsPath": "/new/models", "key": ""}
+    result = await browser.post("/api/providers/detect", json=draft)
+    assert result.is_success and result.json() == {"models": ["test-model"]}
+    assert seen == [("https://gateway.invalid/new/models", "Bearer synthetic-original")]
+    assert settings.read_settings() == before
+
+
+async def test_provider_new_address_requires_fresh_key(browser, saved_provider, monkeypatch):
+    async def forbidden(self, request):
+        pytest.fail("跨地址请求不应进入传输层")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", forbidden)
+    before = settings.read_settings()
+    draft = {**saved_provider, "url": "https://other.invalid", "key": ""}
+    for method, path in [
+        ("POST", "/api/providers/detect"),
+        ("PUT", "/api/providers/" + draft["id"]),
+    ]:
+        response = await browser.request(method, path, json=draft)
+        assert response.status_code == 400 and "密钥" in response.json()["error"]
+    assert settings.read_settings() == before
+
+
+async def test_provider_key_rotation_and_redacted_reads(browser, saved_provider):
+    changed = await browser.put(
+        "/api/providers/" + saved_provider["id"],
+        json={**saved_provider, "key": "synthetic-replacement"},
+    )
+    assert changed.is_success
+    saved = settings.read_settings()
+    assert (
+        saved["PROVIDERS"][saved_provider["id"]]["key"]
+        == saved["LLM_API_KEY"]
+        == "synthetic-replacement"
+    )
+    catalog = await browser.get("/api/providers")
+    config = await browser.get("/api/settings")
+    assert "key" not in catalog.json()["providers"][0]
+    assert config.json()["LLM"]["keySet"] is True
+    for response in (changed, catalog, config):
+        assert (
+            "synthetic-original" not in response.text
+            and "synthetic-replacement" not in response.text
+        )

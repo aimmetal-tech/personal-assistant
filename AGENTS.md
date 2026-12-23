@@ -99,8 +99,8 @@ digital-assistant/
 |   `-- longmemeval.py            清洗版公开题抽取及证据会话检索
 |-- tests/
 |   |-- conftest.py               离线测试用固定向量、用户配置隔离
-|   |-- test_web.py               本机访问、配置脱敏、历史恢复与自定义裁判回放
-|   |-- test_cli.py               接口自检、故障脱敏和终端恢复
+|   |-- test_web.py               本机访问、服务商密钥复用与脱敏、历史恢复与自定义裁判回放
+|   |-- test_cli.py               接口自检、SDK 客户端构造、响应错误分类、故障脱敏和终端恢复
 |   |-- test_embeddings.py        接口协议、批量顺序、配置与索引隔离
 |   |-- test_eval.py              评分器、数据隔离和标签检查
 |   |-- test_intent.py            意图分类请求、逐题配对与发布结果复核

@@ -1,13 +1,18 @@
 import sys
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import httpx
+import httpx2
 import pytest
-from anthropic import APIStatusError
+from anthropic import APIStatusError, AsyncAnthropic
 from langchain_core.messages import AIMessage
 
+from assistant import AssistantError
 from assistant import __main__ as cli
-from assistant.model import chat_model
+from assistant.model import Usage, chat_model
+from assistant.outbound import chat_http
+from assistant.settings import UserSettings
 
 
 def provider_error():
@@ -67,10 +72,8 @@ async def test_preflight_uses_no_profile_and_checks_services_independently(
     assert "private" not in err and "do-not-print" not in err
     if mode == "auth":
         assert "HTTP 401" in err
-    if mode == "html":
-        assert "Messages 接口地址" in err
-    if mode == "missing_content":
-        assert "Messages 客户端调用失败" in err and "接口地址" not in err
+    if mode in ("html", "missing_content"):
+        assert "聊天响应格式无效" in err
 
 
 async def test_missing_chat_and_partial_embedding_configuration(monkeypatch, capsys):
@@ -157,3 +160,51 @@ async def test_cli_keeps_running_and_only_prints_confirmed_write_ids(monkeypatch
     out = capsys.readouterr().out
     assert "calendar_create #7" in out and "HTTP 401" in out and "后续请求已处理" in out
     assert all(s not in out for s in ["private", "do-not-print", "todo_create"])
+
+
+@pytest.fixture
+def account_config():
+    return UserSettings(
+        {
+            "LLM_BASE_URL": "https://gateway.invalid",
+            "LLM_API_KEY": "synthetic-only",
+            "LLM_MODEL": "test-model",
+        }
+    )
+
+
+async def test_chat_factory_builds_anthropic_with_httpx2(account_config):
+    async with chat_http(account_config) as client:
+        model = chat_model(settings=account_config, http=client)
+        # LangChain defers SDK construction until the first access.
+        sdk = model._async_client
+        assert isinstance(sdk, AsyncAnthropic)
+        assert isinstance(client, httpx2.AsyncClient)
+        assert sdk._client is client
+
+
+async def test_invalid_http_client_is_not_a_response_error():
+    model = AsyncMock()
+    model.ainvoke.side_effect = TypeError(
+        "Invalid `http_client` argument; expected httpx2.AsyncClient, got httpx.AsyncClient"
+    )
+    with pytest.raises(AssistantError) as caught:
+        await Usage(model).ask("decision", [])
+    assert "聊天响应格式无效" not in str(caught.value)
+    assert "客户端" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<html>gateway</html>", b'{"type":"message","content":null}'],
+    ids=["html", "null-content"],
+)
+async def test_malformed_messages_response_is_format_error(account_config, body):
+    def respond(request):
+        media = "text/html" if body.startswith(b"<") else "application/json"
+        return httpx2.Response(200, headers={"content-type": media}, content=body)
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        model = chat_model(settings=account_config, http=client)
+        with pytest.raises(AssistantError, match="聊天响应格式无效"):
+            await Usage(model).ask("decision", ["你好"])

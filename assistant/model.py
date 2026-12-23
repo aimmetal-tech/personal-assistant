@@ -61,9 +61,11 @@ class Usage:
         try:
             result = await runnable.ainvoke(messages)
             usage = result.usage_metadata
-        except TypeError as error:
-            raise AssistantError("Messages 客户端调用失败，请检查客户端兼容性和响应结构") from error
-        except (AttributeError, KeyError, IndexError):
+        except (AttributeError, TypeError, KeyError, IndexError) as error:
+            if isinstance(error, TypeError) and str(error).replace("`", "").startswith(
+                "Invalid http_client"
+            ):
+                raise AssistantError("Messages 客户端调用失败，请检查 HTTP 客户端兼容性") from None
             # Some gateways return a 200 HTML page or an incomplete Messages envelope.
             raise AssistantError("聊天响应格式无效，请检查 Messages 接口地址") from None
         # The adapter may supply a non-empty dictionary of zeros for missing counters.
