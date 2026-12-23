@@ -59,14 +59,14 @@ digital-assistant/
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
-|   |-- __init__.py, server.py    时间线、请求去重、待处理状态和独立的模型配置锁
+|   |-- __init__.py, server.py    对话管理、并发调度、请求去重、待处理状态和独立的模型配置锁
 |   `-- dist/                     哈希静态资源和 React 入口，测试前执行前端构建
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
 |   |-- settings.py               用户配置、环境变量、意图识别 .env 和三裁判名单校验
 |   |-- graph.py                  LangGraph 节点、工具循环和Web 个人资料注入与无嵌入模型的对话
-|   |-- timeline.py               网页时间线、上轮建议向量、来源依赖、业务版本与中断恢复
+|   |-- timeline.py               多对话迁移、独立时间线、上轮建议向量、来源依赖、业务版本与中断恢复
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识

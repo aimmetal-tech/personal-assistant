@@ -117,7 +117,7 @@ async def web_probe(root, *, steps=(40, 80, 160), timings=None):
                             "SELECT sum(length(cast(request as blob))+length(cast(reply as blob))) FROM web_turns"
                         ).fetchone()[0],
                         "state_bytes": tl.db.execute(
-                            "SELECT length(cast(summary as blob))+length(active) FROM web_state"
+                            "SELECT length(cast(summary as blob))+length(active) FROM conversations WHERE id='main'"
                         ).fetchone()[0],
                         "summaries": sum(c["stage"] == "summary" for c in app.usage.calls),
                     }

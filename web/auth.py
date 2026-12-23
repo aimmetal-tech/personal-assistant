@@ -280,7 +280,7 @@ def portal(root, origin, application, *, transport=None):
         path = request.url.path
         if request.headers.get("host") != host or request.headers.get("origin", origin) != origin:
             return error("不允许跨站访问", 403)
-        if request.method in ("POST", "PUT", "DELETE") and (
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and (
             request.headers.get("origin") != origin or request.headers.get("x-assistant") != "web"
         ):
             return error("请从本站访问", 403)

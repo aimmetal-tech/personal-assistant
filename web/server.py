@@ -8,7 +8,14 @@ import socket
 import sqlite3
 import subprocess
 import webbrowser
-from contextlib import asynccontextmanager, closing, nullcontext, suppress
+from contextlib import (
+    ExitStack,
+    asynccontextmanager,
+    closing,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -165,7 +172,7 @@ async def chat(timeline, source, text, settings, account=None):
             account.root if account else PROFILE, settings=settings, timeline=timeline
         ) as app:
             try:
-                reply = await app.turn(text, "web:main", day, source=source)
+                reply = await app.turn(text, f"web:{timeline.cid}", day, source=source)
             except Conflict:
                 raise
             except SERVICE_ERRORS as error:
@@ -190,7 +197,32 @@ def create_app(host, *, root=None):
     locks = WeakValueDictionary()
     config_locks = WeakValueDictionary()
     slots = asyncio.Semaphore(4)
-    pending = set()
+    pending = {}
+    changing = set()
+
+    writers = {}
+
+    @contextmanager
+    def writer(directory):
+        # The memory worker probes this lock while any conversation is live.
+        if directory not in writers:
+            stack = ExitStack()
+            stack.enter_context(exclusive(directory, "web"))
+            writers[directory] = stack, 0
+        stack, count = writers[directory]
+        writers[directory] = stack, count + 1
+        try:
+            if not count:
+                with closing(Timeline(directory)) as t:
+                    t.recover_all()
+            yield
+        finally:
+            stack, count = writers[directory]
+            if count == 1:
+                del writers[directory]
+                stack.close()
+            else:
+                writers[directory] = stack, count - 1
 
     @asynccontextmanager
     async def lifespan(app):
@@ -199,7 +231,7 @@ def create_app(host, *, root=None):
                 yield
             return
         with exclusive(PROFILE, "web"), closing(Timeline(PROFILE)) as timeline:
-            timeline.recover()
+            timeline.recover_all()
             app.state.timeline = timeline
             yield
 
@@ -216,12 +248,49 @@ def create_app(host, *, root=None):
             if request.headers.get("x-account") != uid:
                 return JSONResponse({"error": "登录账号已变更，请刷新"}, status_code=401)
             account = Account(root, request.state.accounts, uid)
-        lock = locks.setdefault(uid, asyncio.Lock())
+        directory = account.root if account else PROFILE
+
+        def busy(cid):
+            return any(owner == uid and value == cid for (owner, _), value in pending.items())
+
+        lock = locks.setdefault((uid, "main"), asyncio.Lock())
         config_lock = config_locks.setdefault(uid, asyncio.Lock())
         try:
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
             path = request.url.path
+            if path.startswith("/api/conversations"):
+                cid = request.path_params.get("cid", "main")
+                if request.method == "PATCH":
+                    data = await request.json()
+                    title = data.get("title") if isinstance(data, dict) else None
+                    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 64:
+                        raise AssistantError("请输入 1 到 64 个字符的标题")
+                with closing(Timeline(directory, cid)) as t:
+                    if request.method == "GET":
+                        return JSONResponse(
+                            [
+                                {**dict(row), "pending": busy(row["id"])}
+                                for row in t.db.execute(
+                                    "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
+                                )
+                            ]
+                        )
+                    if request.method == "POST":
+                        return JSONResponse({"id": t.create_side()})
+                    if cid == "main" and path != "/api/conversations/main/history":
+                        raise Conflict("主对话只能清空记录")
+                    if request.method == "PATCH":
+                        with t.db:
+                            t.db.execute(
+                                "UPDATE conversations SET title=?,title_source='manual' WHERE id=?",
+                                (title.strip(), cid),
+                            )
+                    else:
+                        if busy(cid) or locks.setdefault((uid, cid), asyncio.Lock()).locked():
+                            raise Conflict("对话正在处理中，请稍后再试")
+                        t.clear()
+                    return JSONResponse({})
             if path == "/api/onboarding/greeting":
                 async with lock, slots, config_lock:
                     saved = account.load() if account else read_settings()
@@ -321,15 +390,14 @@ def create_app(host, *, root=None):
                                 raise AssistantError("无效的历史游标")
                             cursors[field] = int(value)
                     result = timeline.history(**cursors)
-                    result["pending"] = any(owner == uid for owner, _ in pending)
+                    result["pending"] = busy(timeline.cid)
                     return JSONResponse(result)
 
-                if account:
-                    with closing(Timeline(account.root)) as timeline:
-                        if not lock.locked():
-                            timeline.recover()
-                        return history(timeline)
-                return history(request.app.state.timeline)
+                cid = request.query_params.get("conversation_id", "main")
+                with closing(Timeline(directory, cid)) as timeline:
+                    if not busy(cid):
+                        timeline.recover()
+                    return history(timeline)
             data = await request.json()
             if not isinstance(data, dict):
                 raise AssistantError("请求格式无效")
@@ -348,26 +416,21 @@ def create_app(host, *, root=None):
                     raise AssistantError("请求 ID 无效") from None
                 if (uid, source) in pending:
                     return JSONResponse({"error": "消息正在处理", "pending": True}, status_code=409)
-                settings = account.load() if account else read_settings()
-                queued = lock.locked()
-                pending.add((uid, source))
+                cid = data.get("conversation_id", "main")
+                if not isinstance(cid, str):
+                    raise AssistantError("对话 ID 无效")
+                if uid in changing:
+                    raise Conflict("正在切换嵌入模型，请稍后再试")
+                lock = locks.setdefault((uid, cid), asyncio.Lock())
+                pending[uid, source] = cid
                 try:
                     async with lock, slots:
-                        if queued:
-                            # A queued embedding change may have switched the memory index.
-                            current = account.load() if account else read_settings()
-                            for name in (*GROUPS["EMBEDDING"], "WEB_PROFILE"):
-                                settings.pop(name, None)
-                                if name in current:
-                                    settings[name] = current[name]
+                        settings = account.load() if account else read_settings()
                         with (
-                            exclusive(account.root, "web") if account else nullcontext(),
-                            closing(Timeline(account.root))
-                            if account
-                            else nullcontext(request.app.state.timeline) as timeline,
+                            writer(directory) if account else nullcontext(),
+                            closing(Timeline(directory, cid)) as timeline,
                         ):
-                            if account:
-                                timeline.recover()
+                            timeline.recover()
                             opening = timeline.opening()
                             if (
                                 "naming" in data
@@ -409,7 +472,7 @@ def create_app(host, *, root=None):
                                     )
                             return await chat(timeline, source, text.strip(), settings, account)
                 finally:
-                    pending.remove((uid, source))
+                    del pending[uid, source]
             group = request.path_params["group"]
             if account and group == "worker":
                 if not isinstance(data.get("enabled"), bool):
@@ -422,8 +485,16 @@ def create_app(host, *, root=None):
             if group not in DAILY:
                 raise AssistantError("未知服务")
             # Changing embedding space must wait for any facts being written by this turn.
-            async with lock if group == "EMBEDDING" else nullcontext(), config_lock:
-                return JSONResponse(await change_settings(group, data, account))
+            async with config_lock:
+                if group != "EMBEDDING":
+                    return JSONResponse(await change_settings(group, data, account))
+                if any(owner == uid for owner, _ in pending):
+                    raise Conflict("对话处理中，请稍后切换嵌入模型")
+                changing.add(uid)
+                try:
+                    return JSONResponse(await change_settings(group, data, account))
+                finally:
+                    changing.remove(uid)
         except (json.JSONDecodeError, UnicodeError):
             return JSONResponse({"error": "请求格式无效"}, status_code=400)
         except Conflict as error:
@@ -445,6 +516,9 @@ def create_app(host, *, root=None):
             Route("/api/onboarding/complete", api, methods=["POST"]),
             Route("/api/settings", api),
             Route("/api/settings/{group}", api, methods=["POST"]),
+            Route("/api/conversations", api, methods=["GET", "POST"]),
+            Route("/api/conversations/main/history", api, methods=["DELETE"]),
+            Route("/api/conversations/{cid}", api, methods=["PATCH", "DELETE"]),
             Route("/api/history", api),
             Route("/api/history/dates", api),
             Route("/api/chat", api, methods=["POST"]),

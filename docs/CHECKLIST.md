@@ -1,5 +1,9 @@
 # Always-on 私人助理开发与验收清单
 
+## 独立对话存储
+
+主对话和旁聊按 conversation_id 隔离，旧记录迁入 main。不同对话并行生成，同对话串行。覆盖旧库迁移、并发、清空和摘要失效。待线上复验。
+
 ## Web 首次引导
 
 - [x] 新老账号八步引导、头像显示、刷新续填、修改助理名称和千轮旧记录恢复。
@@ -53,7 +57,7 @@ Node 24.22.1 + pnpm 12.6.0 在镜像内按锁构建，Python 运行时只带 web
 
 ## 夸夸阶段 4 · 对话
 
-每账号仍只有一条对话。GET /api/history/dates 和 /api/history 的 anchor、before、after 游标分别用于日期定位及双向加载，跳转不改变模型上下文。
+GET /api/history/dates 和 /api/history 的 anchor、before、after 游标分别用于日期定位及双向加载，跳转不改变模型上下文。
 
 ## 夸夸阶段 3 · 设置面板
 

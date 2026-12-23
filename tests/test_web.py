@@ -516,3 +516,83 @@ async def test_provider_key_rotation_and_redacted_reads(browser, saved_provider)
             "synthetic-original" not in response.text
             and "synthetic-replacement" not in response.text
         )
+
+
+async def test_parallel_conversations(browser, monkeypatch):
+    path = "/api/conversations"
+    cid = (await browser.post(path)).json()["id"]
+    entered = set()
+    both = asyncio.Event()
+    release = asyncio.Event()
+
+    async def chat(timeline, source, text, *args):
+        timeline.begin(source, text, server.today())
+        entered.add(timeline.cid)
+        if len(entered) == 2:
+            both.set()
+        await release.wait()
+        timeline.recover()
+        return server.JSONResponse({})
+
+    monkeypatch.setattr(server, "chat", chat)
+    tasks = [
+        asyncio.create_task(
+            browser.post(
+                "/api/chat", json={"text": c, "request_id": str(uuid4()), "conversation_id": c}
+            )
+        )
+        for c in ("main", cid)
+    ]
+    try:
+        await asyncio.wait_for(both.wait(), 3)
+        for c in entered:
+            page = (await browser.get("/api/history", params={"conversation_id": c})).json()
+            assert page["pending"] and [r["request"] for r in page["turns"]] == [c]
+            assert page["turns"][0]["status"] == "running"
+        assert (await browser.delete(path + "/main/history")).status_code == 409
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+    assert (await browser.patch(path + "/" + cid, json={"title": "主题"})).is_success
+    assert (await browser.get(path)).json()[1]["title"] == "主题"
+    assert (await browser.delete(path + "/main/history")).is_success
+    assert not (await browser.get("/api/history")).json()["turns"]
+    assert (await browser.get("/api/history", params={"conversation_id": cid})).json()["turns"]
+    assert (await browser.delete(path + "/" + cid)).is_success
+    assert (await browser.get("/api/history", params={"conversation_id": cid})).status_code == 409
+
+
+def test_migrate_main(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as db:
+        db.executescript("""
+        CREATE TABLE web_state(id INTEGER PRIMARY KEY,summary TEXT,through_seq INTEGER,active TEXT);
+        INSERT INTO web_state VALUES(1,'旧摘要',8,'{}');
+        CREATE TABLE web_turns(seq INTEGER PRIMARY KEY,source TEXT,day TEXT,request TEXT,reply TEXT,status TEXT,updated REAL,operations TEXT);
+        INSERT INTO web_turns VALUES(8,'a','2026-01-01','旧','答','done',1,'[]');
+        """)
+    with closing(server.Timeline(tmp_path)) as t:
+        assert t.restore("好", server.today())["summary"] == "旧摘要"
+        assert t.history()["turns"][0]["seq"] == 8
+        t.clear()
+        assert t.add_exchange("b", server.today(), "新", "答") > 8
+
+
+def test_stale_summary_during_generation(tmp_path, monkeypatch):
+    with (
+        closing(server.Timeline(tmp_path)) as t,
+        closing(server.Timeline(tmp_path, t.create_side())) as side,
+    ):
+        t.add_exchange("old", server.today(), "旧", "答")
+        state = t.begin("new", "新", server.today())
+        monkeypatch.setattr(side, "revoked", lambda: {"old"})
+        side.refresh(server.today())
+        t.finish(
+            {
+                **state,
+                "summary": "旧",
+                "messages": [AIMessage("答")],
+                "source": "new",
+                "dependencies": {},
+            }
+        )
+        assert t.restore("继续", server.today())["summary"] == ""

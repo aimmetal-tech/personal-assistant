@@ -7,6 +7,7 @@ import sqlite3
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage
@@ -70,22 +71,24 @@ def reader(path):
 
 
 class Timeline:
-    def __init__(self, root):
+    def __init__(self, root, conversation="main"):
+        self.cid = conversation
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(root / "checkpoints.sqlite")
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
         PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS conversations(
+          id TEXT PRIMARY KEY,title TEXT NOT NULL,title_source TEXT NOT NULL,
+          created REAL NOT NULL,updated REAL NOT NULL,revision INTEGER NOT NULL DEFAULT 0,summary TEXT NOT NULL DEFAULT '',
+          through_seq INTEGER NOT NULL DEFAULT 0,active TEXT NOT NULL DEFAULT '{}');
+        INSERT OR IGNORE INTO conversations(id,title,title_source,created,updated)
+          VALUES('main','主对话','fixed',0,0);
         CREATE TABLE IF NOT EXISTS web_turns(
-          seq INTEGER PRIMARY KEY, source TEXT UNIQUE NOT NULL, day TEXT NOT NULL,
+          seq INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL DEFAULT 'main', source TEXT UNIQUE NOT NULL, day TEXT NOT NULL,
           request TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, updated REAL NOT NULL,
           operations TEXT NOT NULL DEFAULT '[]');
-        CREATE INDEX IF NOT EXISTS web_dates ON web_turns(day,seq);
-        CREATE TABLE IF NOT EXISTS web_state(
-          id INTEGER PRIMARY KEY CHECK(id=1), summary TEXT NOT NULL,
-          through_seq INTEGER NOT NULL, active TEXT NOT NULL);
-        INSERT OR IGNORE INTO web_state VALUES(1,'',0,'{}');
         CREATE TABLE IF NOT EXISTS web_sources(
           source TEXT NOT NULL, dependency TEXT NOT NULL, PRIMARY KEY(source,dependency));
         CREATE INDEX IF NOT EXISTS web_dependents ON web_sources(dependency);
@@ -98,6 +101,61 @@ class Timeline:
         CREATE TABLE IF NOT EXISTS web_advice_query(
           source TEXT PRIMARY KEY,model TEXT NOT NULL,vector BLOB NOT NULL);
         """)
+
+        if not any(r[1] == "conversation" for r in self.db.execute("PRAGMA table_info(web_turns)")):
+            self.db.executescript("""
+            BEGIN IMMEDIATE;
+            ALTER TABLE web_turns RENAME TO old_turns;
+        CREATE TABLE IF NOT EXISTS web_turns(
+          seq INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL DEFAULT 'main', source TEXT UNIQUE NOT NULL, day TEXT NOT NULL,
+          request TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, updated REAL NOT NULL,
+          operations TEXT NOT NULL DEFAULT '[]');
+            INSERT INTO web_turns SELECT seq,'main',source,day,request,reply,status,updated,operations FROM old_turns;
+            DROP TABLE old_turns;
+            UPDATE conversations SET (summary,through_seq,active)=(SELECT summary,through_seq,active FROM web_state) WHERE id='main';
+            DROP TABLE web_state;
+            COMMIT;
+            """)
+        self.db.executescript("""
+        CREATE INDEX IF NOT EXISTS conversation_seq ON web_turns(conversation,seq);
+        CREATE INDEX IF NOT EXISTS conversation_dates ON web_turns(conversation,day,seq);
+        """)
+        if not self.db.execute(
+            "SELECT 1 FROM conversations WHERE id=?", (conversation,)
+        ).fetchone():
+            self.close()
+            raise Conflict("对话不存在，请刷新列表")
+
+    def create_side(self):
+        cid = uuid4().hex
+        now = time.time()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO conversations(id,title,title_source,created,updated) VALUES(?,'新旁聊','empty',?,?)",
+                (cid, now, now),
+            )
+        return cid
+
+    def clear(self):
+        with self.db:
+            for table in (
+                "web_sources",
+                "web_stale",
+                "web_objects",
+                "web_advice",
+                "web_advice_query",
+            ):
+                self.db.execute(
+                    f"DELETE FROM {table} WHERE source IN (SELECT source FROM web_turns WHERE conversation=?)",
+                    (self.cid,),
+                )
+            self.db.execute("DELETE FROM web_turns WHERE conversation=?", (self.cid,))
+            if self.cid == "main":
+                self.db.execute(
+                    "UPDATE conversations SET summary='',through_seq=0,active='{}' WHERE id='main'"
+                )
+            else:
+                self.db.execute("DELETE FROM conversations WHERE id=?", (self.cid,))
 
     def close(self):
         self.db.close()
@@ -143,8 +201,11 @@ class Timeline:
         excluded = self.affected(self.revoked() | self.removed_advice())
         rows = self.db.execute(
             """SELECT day,seq,source,substr(coalesce(nullif(request,''),reply),1,64) AS title FROM web_turns
-            WHERE day<? ORDER BY day DESC,seq ASC""",
-            (before or "9999-12-31",),
+            WHERE conversation=? AND day<? ORDER BY day DESC,seq ASC""",
+            (
+                self.cid,
+                before or "9999-12-31",
+            ),
         )
         days = []
         for row in rows:
@@ -164,8 +225,9 @@ class Timeline:
         def page(cursor, forward):
             clause = "seq>? ORDER BY seq" if forward else "seq<? ORDER BY seq DESC"
             rows = self.db.execute(
-                "SELECT seq,source,request,reply,day,status FROM web_turns WHERE " + clause,
-                (cursor,),
+                "SELECT seq,source,request,reply,day,status FROM web_turns WHERE conversation=? AND "
+                + clause,
+                (self.cid, cursor),
             )
             turns = []
             for row in rows:
@@ -192,13 +254,14 @@ class Timeline:
     def add_exchange(self, source, day, request, reply):
         with self.db:
             return self.db.execute(
-                "INSERT INTO web_turns(source,day,request,reply,status,updated) VALUES(?,?,?,?,'done',?)",
-                (source, day, request, reply, time.time()),
+                "INSERT INTO web_turns(conversation,source,day,request,reply,status,updated) VALUES(?,?,?,?,?,'done',?)",
+                (self.cid, source, day, request, reply, time.time()),
             ).lastrowid
 
     def opening(self):
         row = self.db.execute(
-            "SELECT seq,source,reply FROM web_turns ORDER BY seq DESC LIMIT 1"
+            "SELECT seq,source,reply FROM web_turns WHERE conversation=? ORDER BY seq DESC LIMIT 1",
+            (self.cid,),
         ).fetchone()
         if row and row["source"].startswith("greeting:"):
             return row
@@ -207,7 +270,7 @@ class Timeline:
         row = self.db.execute("SELECT * FROM web_turns WHERE source=?", (source,)).fetchone()
         if row is None:
             return None
-        if row["request"] != text:
+        if row["conversation"] != self.cid or row["request"] != text:
             raise Conflict("同一消息 ID 对应不同内容")
         if row["status"] != "done" or source in self.affected(
             self.revoked() | self.removed_advice()
@@ -220,24 +283,27 @@ class Timeline:
         self.objects = {}
         with self.db:
             self.db.execute(
-                "INSERT INTO web_turns(source,day,request,status,updated) VALUES(?,?,?,'running',?)",
-                (source, day, text, time.time()),
+                "INSERT INTO web_turns(conversation,source,day,request,status,updated) VALUES(?,?,?,?,'running',?)",
+                (self.cid, source, day, text, time.time()),
             )
         return self.restore(text, day)
 
     def last_advice(self):
         return {
             r[0]
-            for r in self.db.execute("""SELECT signature FROM web_advice WHERE source=(
-               SELECT source FROM web_turns WHERE status='done' ORDER BY seq DESC LIMIT 1)""")
+            for r in self.db.execute(
+                """SELECT signature FROM web_advice WHERE source=(
+               SELECT source FROM web_turns WHERE conversation=? AND status='done' ORDER BY seq DESC LIMIT 1)""",
+                (self.cid,),
+            )
         }
 
     def last_advice_vector(self, model, shape):
         row = self.db.execute(
             """SELECT vector FROM web_advice_query WHERE model=? AND source=(
-               SELECT source FROM web_turns WHERE status='done' ORDER BY seq DESC LIMIT 1)
+               SELECT source FROM web_turns WHERE conversation=? AND status='done' ORDER BY seq DESC LIMIT 1)
                AND source NOT IN (SELECT source FROM web_stale)""",
-            (model,),
+            (model, self.cid),
         ).fetchone()
         if row is None or not isinstance(row[0], bytes) or len(row[0]) != shape[0] * 4:
             return None
@@ -324,7 +390,10 @@ class Timeline:
                 self.db.executemany(
                     "INSERT INTO web_stale VALUES(?)", [(s,) for s in invalid - already]
                 )
-                self.db.execute("UPDATE web_state SET summary=''")
+                self.db.executemany(
+                    "UPDATE conversations SET summary='',revision=revision+1 WHERE id IN (SELECT conversation FROM web_turns WHERE source=?)",
+                    [(v,) for v in invalid - already],
+                )
         return self.affected(private), already | invalid
 
     def restore(self, text, day):
@@ -332,13 +401,14 @@ class Timeline:
         self.links = set()
         self.question = ""
         self.calendar_id = None
-        state = self.db.execute("SELECT * FROM web_state").fetchone()
+        state = self.db.execute("SELECT * FROM conversations WHERE id=?", (self.cid,)).fetchone()
+        self.revision = state["revision"]
         self.through = state["through_seq"]
         self.window = []
         messages = []
         rows = self.db.execute(
-            """SELECT * FROM web_turns WHERE seq>? AND status='done' AND request<>'' AND source NOT IN (SELECT source FROM web_advice) ORDER BY seq""",
-            (self.through,),
+            """SELECT * FROM web_turns WHERE conversation=? AND seq>? AND status='done' AND request<>'' AND source NOT IN (SELECT source FROM web_advice) ORDER BY seq""",
+            (self.cid, self.through),
         ).fetchall()
         follow = references(text)
         for row in rows:
@@ -420,8 +490,15 @@ class Timeline:
                 (result["messages"][-1].text, time.time(), source),
             )
             self.db.execute(
-                "UPDATE web_state SET summary=?,through_seq=?,active=?",
-                (result["summary"], last, dump(result["active"])),
+                "UPDATE conversations SET summary=CASE WHEN revision=? THEN ? ELSE '' END,through_seq=?,active=?,updated=? WHERE id=?",
+                (
+                    self.revision,
+                    result["summary"],
+                    last,
+                    dump(result["active"]),
+                    time.time(),
+                    self.cid,
+                ),
             )
             self.db.executemany(
                 "INSERT OR IGNORE INTO web_sources VALUES(?,?)",
@@ -436,7 +513,10 @@ class Timeline:
                 [(source, key, tags, self.boundary) for key, tags in self.advice.items()],
             )
             # Only the last completed turn can be the target of a follow-up.
-            self.db.execute("DELETE FROM web_advice_query")
+            self.db.execute(
+                "DELETE FROM web_advice_query WHERE source IN (SELECT source FROM web_turns WHERE conversation=?)",
+                (self.cid,),
+            )
             if self.advice:
                 self.db.execute(
                     "INSERT INTO web_advice_query VALUES(?,?,?)", (source, *self.advice_query)
@@ -446,9 +526,22 @@ class Timeline:
                 [(source, key, v) for key, v in self.objects.items()],
             )
 
+    def recover_all(self):
+        for (cid,) in self.db.execute(
+            "SELECT DISTINCT conversation FROM web_turns WHERE status='running'"
+        ).fetchall():
+            with closing(Timeline(self.root, cid)) as t:
+                t.recover()
+
     def recover(self):
-        for row in self.db.execute("SELECT * FROM web_turns WHERE status='running'").fetchall():
-            active = json.loads(self.db.execute("SELECT active FROM web_state").fetchone()[0])
+        for row in self.db.execute(
+            "SELECT * FROM web_turns WHERE conversation=? AND status='running'", (self.cid,)
+        ).fetchall():
+            active = json.loads(
+                self.db.execute(
+                    "SELECT active FROM conversations WHERE id=?", (self.cid,)
+                ).fetchone()[0]
+            )
             done = []
             ops = json.loads(row["operations"])
             if ops:
@@ -469,4 +562,6 @@ class Timeline:
                     "UPDATE web_turns SET reply=?,status='interrupted',updated=? WHERE seq=?",
                     (reply, time.time(), row["seq"]),
                 )
-                self.db.execute("UPDATE web_state SET active=?", (dump(active),))
+                self.db.execute(
+                    "UPDATE conversations SET active=? WHERE id=?", (dump(active), self.cid)
+                )

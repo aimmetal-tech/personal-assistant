@@ -1,6 +1,6 @@
 # 夸夸 · Always-on 私人助理
 
-支持本机单用户和[多用户站点](docs/DEPLOYMENT.md)，使用 Python、LangGraph、SQLite 和 9 个 MCP 工具管理日程、待办和笔记。网页只有一条持续对话。独立进程可在空闲时关联笔记、待办和其他资料，用户追问时能看到依据。
+支持本机单用户和[多用户站点](docs/DEPLOYMENT.md)，使用 Python、LangGraph、SQLite 和 9 个 MCP 工具管理日程、待办和笔记。网页支持固定主对话和独立旁聊。独立进程可在空闲时关联笔记、待办和其他资料，用户追问时能看到依据。
 
 [量化与验收](docs/ALWAYS_ON_EVALUATION.md) · [技术设计](docs/DESIGN.md) · [开发清单](docs/CHECKLIST.md) · [进度与交接](docs/HANDOFF.md) · [简历材料](docs/RESUME.md)
 
