@@ -50,7 +50,7 @@ export class ApiError extends Error {
     super(message);
   }
 }
-function headers() {
+export function headers() {
   return {
     "X-Assistant": "web",
     ...(instance ? { "X-Kuakua-Instance": instance } : {}),
@@ -122,9 +122,11 @@ export async function api<T>(
     method,
     headers: {
       ...headers(),
-      ...(data ? { "Content-Type": "application/json" } : {}),
+      ...(data && !(data instanceof File)
+        ? { "Content-Type": "application/json" }
+        : {}),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: data instanceof File ? data : data ? JSON.stringify(data) : undefined,
   });
   if (response.status === 401) {
     location.reload();

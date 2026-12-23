@@ -32,7 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from assistant import AssistantError, feeds, search
+from assistant import AssistantError, feeds, files, search
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.graph import assistant
@@ -203,9 +203,11 @@ def reset_assistant(directory, account, instance):
         with exclusive(directory, "memory-worker"), exclusive(directory, "cli"):
             fresh = {"WEB_INSTANCE": instance}
             save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
-            for name in ("checkpoints", "memory", "dreams", "tools", "subscriptions"):
+            for name in ("checkpoints", "memory", "dreams", "tools", "subscriptions", "files"):
                 for suffix in ("-wal", "-shm", "-journal", ""):
                     (directory / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
+            if (directory / "files").is_dir():
+                shutil.rmtree(directory / "files")
             if account:
                 with account.db:
                     account.db.execute("UPDATE users SET enabled=1 WHERE id=?", (account.uid,))
@@ -513,6 +515,34 @@ def create_app(host, *, root=None):
                             else:
                                 write_settings(saved)
                     return JSONResponse(digests.settings(db, timeline))
+            if path.startswith("/api/files"):
+                cid = request.query_params.get("conversation_id", "main")
+                if request.method == "POST":
+                    raw = bytearray()
+                    async for part in request.stream():
+                        raw.extend(part)
+                        if len(raw) > 30 * 1024 * 1024:
+                            raise AssistantError("文件不能超过 30 MB")
+                    with closing(Timeline(directory, cid)):
+                        row = files.store(
+                            directory, cid, request.query_params.get("name", ""), bytes(raw)
+                        )
+                    return JSONResponse(row)
+                row = files.get(directory, cid, request.path_params["fid"])
+                if path.endswith("/versions"):
+                    return JSONResponse(files.versions(directory, row))
+                if path.endswith(("/download", "/preview")):
+                    if path.endswith("/preview") and row["kind"] != "image":
+                        raise AssistantError("该类型暂未开启预览")
+                    return FileResponse(
+                        files.path(directory, row),
+                        filename=row["name"],
+                        content_disposition_type="inline"
+                        if path.endswith("/preview")
+                        else "attachment",
+                        headers={"X-Content-Type-Options": "nosniff"},
+                    )
+                return JSONResponse(row)
             if path == "/api/events":
                 return StreamingResponse(
                     events(request, uid, directory),
@@ -544,6 +574,7 @@ def create_app(host, *, root=None):
                     else:
                         if busy(cid) or locks.setdefault((uid, cid), asyncio.Lock()).locked():
                             raise Conflict("对话正在处理中，请稍后再试")
+                        files.remove(directory, cid)
                         t.delete_side()
                     publish(directory, {"type": "sync"})
                     return JSONResponse({})
@@ -663,7 +694,17 @@ def create_app(host, *, root=None):
             if request.url.path == "/api/chat":
                 if "thread" in data:
                     raise AssistantError("网页已更新，请刷新页面")
+                ids = data.get("attachments", [])
+                if (
+                    not isinstance(ids, list)
+                    or len(ids) > 5
+                    or not all(isinstance(i, str) for i in ids)
+                    or len(set(ids)) != len(ids)
+                ):
+                    raise AssistantError("每次最多上传五个不同附件")
                 text = data.get("text")
+                if ids and isinstance(text, str) and not text.strip():
+                    text = "请查看附件"
                 if not isinstance(text, str) or not text.strip():
                     raise AssistantError("请填写消息")
                 key = data.get("request_id")
@@ -706,7 +747,8 @@ def create_app(host, *, root=None):
                                 and not profile.view(settings)["tested"]
                             ):
                                 raise AssistantError("请先在设置中完成识图测试")
-                            opening = timeline.opening()
+                            timeline.attachments = [files.get(directory, cid, i) for i in ids]
+                            opening = None if ids else timeline.opening()
                             if (
                                 "naming" in data
                                 and not opening
@@ -804,6 +846,11 @@ def create_app(host, *, root=None):
             Route("/api/tavily", api, methods=["GET", "PUT"]),
             Route("/api/subscriptions", api, methods=["GET", "POST", "PUT", "PATCH"]),
             Route("/api/subscriptions/digest", api, methods=["POST"]),
+            Route("/api/files", api, methods=["POST"]),
+            Route("/api/files/{fid}", api),
+            Route("/api/files/{fid}/download", api),
+            Route("/api/files/{fid}/preview", api),
+            Route("/api/files/{fid}/versions", api),
             Route("/api/events", api),
             Route("/api/history", api),
             Route("/api/chat", api, methods=["POST"]),
@@ -819,7 +866,7 @@ def create_app(host, *, root=None):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
         return response
 

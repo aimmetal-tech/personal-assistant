@@ -355,3 +355,27 @@ async def test_web_discussion_policy(tmp_path, side):
                 assert "比较取舍并推荐" in prompt and "操作确认直接简答" in prompt
                 assert "建议不代表授权" in prompt and "最终回复用简短自然语言" not in prompt
                 assert not app.trace["tools"]
+
+
+async def test_image_prompt_without_base64_history(tmp_path):
+    import base64
+
+    from assistant import files
+    from web.profile import challenge
+
+    raw = base64.b64decode(challenge()[0][0]["source"]["data"])
+    with (
+        closing(Timeline(tmp_path)) as timeline,
+        closing(Memory(tmp_path / "memory.sqlite", None)) as memory,
+    ):
+        timeline.attachments = [files.store(tmp_path, "main", "photo.png", raw)]
+        model = CalendarModel(["done", "done"])
+        app = Assistant(model, memory, {}, None, variant="A", timeline=timeline)
+        await app.turn("看看图片", "web:main", DAY, source="img1")
+        timeline.attachments = []
+        await app.turn("刚才那张呢", "web:main", DAY, source="img2")
+        for prompt in model.prompts:
+            assert prompt[-1].content[1]["source"]["type"] == "base64"
+        assert "base64" not in str(timeline.history())
+        timeline.restore("帮我建个待办", DAY)
+        assert not timeline.current_files

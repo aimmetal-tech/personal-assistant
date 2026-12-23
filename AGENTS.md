@@ -44,6 +44,8 @@ digital-assistant/
 |-- web/digests.py                 每日资讯选时、生成、去重与推送调度
 |-- frontend/src/components/settings/Subscriptions.tsx  订阅与推送时间
 |-- assistant/search.py            Tavily 密钥、查询与正文提取
+|-- assistant/files.py             图片与 Office 校验、版本索引和文件存储
+|-- frontend/src/components/chat/FileCard.tsx  附件下载与预览
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存

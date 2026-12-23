@@ -744,3 +744,18 @@ async def test_tavily_user_key(browser, monkeypatch):
         assert len(result[0]["content"]) == 1600
     assert (await browser.put("/api/tavily", json={"enabled": False})).is_success
     assert "web_search" not in web_tools(None, settings.read_settings())
+
+
+async def test_uploaded_image_is_scoped(browser):
+    import base64
+
+    raw = base64.b64decode(server.profile.challenge()[0][0]["source"]["data"])
+    cid = (await browser.post("/api/conversations")).json()["id"]
+    url = "/api/files?name=test.png&conversation_id=" + cid
+    assert (await browser.post(url, content=b"fake")).status_code == 400
+    item = (await browser.post(url, content=raw)).json()
+    path = "/api/files/" + item["id"] + "/download"
+    assert (await browser.get(path)).status_code == 400
+    assert (await browser.get(path + "?conversation_id=" + cid)).content == raw
+    await browser.delete("/api/conversations/" + cid)
+    assert (await browser.get(path + "?conversation_id=" + cid)).status_code == 400

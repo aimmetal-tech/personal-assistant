@@ -20,6 +20,7 @@ import {
   MessagesSquare,
   MessageSquare,
   Menu,
+  Paperclip,
   PanelLeft,
   Settings as Gear,
   Sun,
@@ -35,6 +36,7 @@ import {
   DialogFooter,
 } from "../ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
+import { FileCard, type Attachment } from "./FileCard";
 import { Reply } from "./Reply";
 import { NameChoices } from "./NameChoices";
 import { AgentBadge, type Activity } from "./AgentBadge";
@@ -44,6 +46,8 @@ import type { Tab } from "../settings/Settings";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 type Turn = {
+  attachments?: Attachment[];
+  outputs?: Attachment[];
   kind: "greeting" | "chat" | "digest";
   seq: number;
   day: string;
@@ -134,8 +138,9 @@ type ChatEvent =
   | { type: "phase"; id: string; activity: Activity }
   | { type: "digest"; activity: Activity | null }
   | { type: "reset" };
-type Retry = { text: string; request_id: string };
+type Retry = { attachments: string[]; text: string; request_id: string };
 type Saved = {
+  files?: File[];
   retry?: Retry | null;
   draft: string;
   anchor?: number;
@@ -459,6 +464,18 @@ function Pane({
   const query = cid === "main" ? "" : "?conversation_id=" + cid;
   const initial = useRef(saved);
   const [page, setPage] = useState<Page>({ turns: [] });
+  const picker = useRef<HTMLInputElement>(null);
+  const [files, attach] = useState<File[]>(saved?.files ?? []);
+  function add(items: FileList) {
+    if (sending) return;
+    if (files.length + items.length > 5) {
+      notify("每次最多 5 个附件");
+      return;
+    }
+    retry.current = null;
+    const selected = Array.from(items);
+    attach((old) => [...old, ...selected]);
+  }
   const [text, type] = useState(saved?.draft ?? ""),
     [sending, send] = useState(false),
     [ready, init] = useState(false);
@@ -638,7 +655,7 @@ function Pane({
     }
   }
   async function submit(choice?: string) {
-    const value = choice ?? text.trim();
+    const value = choice ?? (text.trim() || (files.length ? "请查看附件" : ""));
     const invitation =
       !page.next_after && turns.at(-1)?.kind === "greeting"
         ? turns.at(-1)
@@ -656,10 +673,25 @@ function Pane({
     const data =
       retry.current?.text === value
         ? retry.current
-        : { text: value, request_id: crypto.randomUUID() };
+        : {
+            text: value,
+            request_id: crypto.randomUUID(),
+            attachments: [] as string[],
+          };
     if (page.next_after) await latest();
     echo(value);
     try {
+      if (!choice)
+        for (const file of files.slice(data.attachments.length)) {
+          const entry = await api<Attachment>(
+            "files?conversation_id=" +
+              cid +
+              "&name=" +
+              encodeURIComponent(file.name),
+            file,
+          );
+          data.attachments.push(entry.id);
+        }
       const answer = await api<{
         forgotten?: boolean;
         profile?: Config["profile"];
@@ -668,6 +700,7 @@ function Pane({
         conversation_id: cid,
         ...(choice ? { naming: invitation?.seq } : {}),
       });
+      if (!choice) attach([]);
       if (answer.profile) setProfile(answer.profile);
       if (answer.forgotten) {
         setPage({ turns: [] });
@@ -704,6 +737,7 @@ function Pane({
     const first = list.getVirtualItems().find((i) => i.end > pos);
     snapshot.current = {
       retry: retry.current,
+      files,
       draft: text,
       anchor: away && first ? turns[first.index]?.seq : undefined,
       offset: away && first ? pos - first.start : 0,
@@ -875,6 +909,9 @@ function Pane({
                       {t.day}
                     </div>
                   )}
+                  {t?.attachments?.map((f) => (
+                    <FileCard key={f.id} file={f} />
+                  ))}
                   {(t?.request ?? pending) && (
                     <motion.div
                       initial={t || reduced ? false : { opacity: 0, y: 5 }}
@@ -905,6 +942,9 @@ function Pane({
                         )}
                     </div>
                   )}
+                  {t?.outputs?.map((f) => (
+                    <FileCard key={f.id} file={f} />
+                  ))}
                 </article>
               );
             })}
@@ -984,12 +1024,49 @@ function Pane({
             </div>
           )}
           <form
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              add(e.dataTransfer.files);
+            }}
+            onPaste={(e) => {
+              if (e.clipboardData.files.length) {
+                e.preventDefault();
+                add(e.clipboardData.files);
+              }
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               void submit();
             }}
             className="rounded-[24px] border bg-background p-3 shadow-[0_6px_30px_rgba(33,44,92,.07)] focus-within:border-indigo-400/70"
           >
+            <input
+              hidden
+              type="file"
+              multiple
+              ref={picker}
+              aria-label="上传附件"
+              accept=".png,.jpg,.jpeg,.webp,.docx,.pptx,.xlsx"
+              onChange={(e) => {
+                if (e.target.files) add(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            {files.map((f, i) => (
+              <button
+                key={i}
+                type="button"
+                disabled={sending}
+                className="bg-muted rounded-lg px-2 py-1 truncate max-w-full"
+                onClick={() => {
+                  retry.current = null;
+                  attach(files.filter((_, j) => i !== j));
+                }}
+              >
+                {f.name} ×
+              </button>
+            ))}
             <textarea
               aria-label="消息"
               placeholder={"给" + name + "发消息…"}
@@ -1009,12 +1086,22 @@ function Pane({
                 }
               }}
             />
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label="添加附件"
+                disabled={sending}
+                onClick={() => picker.current?.click()}
+              >
+                <Paperclip />
+              </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="max-w-[80%] text-muted-foreground"
+                className="min-w-0 mr-auto text-muted-foreground"
                 onClick={() => open("LLM")}
               >
                 <span className="truncate">{llm.model || "配置大模型"}</span>
@@ -1024,7 +1111,12 @@ function Pane({
                 type="submit"
                 size="icon"
                 aria-label="发送"
-                disabled={!ready || sending || page.pending || !text.trim()}
+                disabled={
+                  !ready ||
+                  sending ||
+                  page.pending ||
+                  (!files.length && !text.trim())
+                }
                 className="rounded-full size-10"
               >
                 <ArrowUp className="size-5" />

@@ -576,3 +576,18 @@ test("subscription time persists", async ({ page }) => {
   await click("信息订阅");
   await expect(page.getByLabel("推送时间")).toHaveValue("18:15");
 });
+
+test("image upload and preview", async ({ page }) => {
+  await register(page);
+  await page.getByLabel("上传附件").setInputFiles("src/kuakua.webp");
+  await page.getByLabel("发送", { exact: true }).click();
+  await page.getByRole("button", { name: "预览", exact: true }).click();
+  await expect
+    .poll(() =>
+      page
+        .getByRole("dialog")
+        .locator("img")
+        .evaluate((el) => (el as HTMLImageElement).naturalWidth),
+    )
+    .toBe(288);
+});

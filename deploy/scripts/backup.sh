@@ -25,6 +25,9 @@ with TemporaryDirectory(dir=base) as temp:
             src.backup(out)
             if out.execute("PRAGMA quick_check").fetchone()!=("ok",):
                 raise RuntimeError("backup failed verification")
+    for path in Path("data").rglob("files"):
+        if path.is_dir() and (path.parent/"files.sqlite").exists():
+            shutil.copytree(path,snapshot/path.relative_to("data"),ignore=shutil.ignore_patterns("previews"))
     snapshot.rename(base/name)
 for entry in base.glob("????????T????????????Z"):
     if entry.is_dir() and datetime.now().timestamp()-entry.stat().st_mtime>604800:

@@ -12,7 +12,7 @@ from uuid import uuid4
 import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage
 
-from assistant import AssistantError
+from assistant import AssistantError, files
 from assistant.context import dump
 from assistant.memory import topic_keys
 from assistant.retrieval import terms
@@ -73,6 +73,7 @@ def reader(path):
 class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
+        self.attachments = []
         self.sent_at = time.time()
         self.on_first = None
         self.on_activity = None
@@ -123,6 +124,10 @@ class Timeline:
             """)
         if not any(r[1] == "sent_at" for r in self.db.execute("PRAGMA table_info(web_turns)")):
             self.db.execute("ALTER TABLE web_turns ADD COLUMN sent_at REAL")
+        if not any(r[1] == "attachments" for r in self.db.execute("PRAGMA table_info(web_turns)")):
+            self.db.execute(
+                "ALTER TABLE web_turns ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'"
+            )
         self.db.executescript("""
         CREATE INDEX IF NOT EXISTS conversation_seq ON web_turns(conversation,seq);
 
@@ -212,10 +217,12 @@ class Timeline:
         revoked = self.revoked()
         affected = self.affected(revoked | self.removed_advice())
 
+        generated = files.outputs(self.root, self.cid)
+
         def page(cursor, forward):
             clause = "seq>? ORDER BY seq" if forward else "seq<? ORDER BY seq DESC"
             rows = self.db.execute(
-                "SELECT seq,source,request,reply,day,status FROM web_turns WHERE conversation=? AND "
+                "SELECT seq,source,request,reply,day,status,attachments FROM web_turns WHERE conversation=? AND "
                 + clause,
                 (self.cid, cursor),
             )
@@ -235,6 +242,10 @@ class Timeline:
                 )
                 if item.pop("source") in affected:
                     item.update(reply=None, status="hidden")
+                item["attachments"] = json.loads(item["attachments"])
+                item["outputs"] = (
+                    generated.get(row["source"], []) if item["status"] != "hidden" else []
+                )
                 turns.append(item)
             return turns, None
 
@@ -267,7 +278,11 @@ class Timeline:
         row = self.db.execute("SELECT * FROM web_turns WHERE source=?", (source,)).fetchone()
         if row is None:
             return None
-        if row["conversation"] != self.cid or row["request"] != text:
+        if (
+            row["conversation"] != self.cid
+            or row["request"] != text
+            or json.loads(row["attachments"]) != self.attachments
+        ):
             raise Conflict("同一消息 ID 对应不同内容")
         if row["status"] != "done" or source in self.affected(
             self.revoked() | self.removed_advice()
@@ -276,12 +291,13 @@ class Timeline:
         return row["reply"]
 
     def begin(self, source, text, day):
+        self.source = source
         self.advice = {}
         self.objects = {}
         with self.db:
             self.db.execute(
-                "INSERT INTO web_turns(conversation,source,day,request,status,updated,sent_at) VALUES(?,?,?,?,'running',?,?)",
-                (self.cid, source, day, text, time.time(), self.sent_at),
+                "INSERT INTO web_turns(conversation,source,day,request,status,updated,sent_at,attachments) VALUES(?,?,?,?,'running',?,?,?)",
+                (self.cid, source, day, text, time.time(), self.sent_at, dump(self.attachments)),
             )
             first = self.db.execute(
                 "UPDATE conversations SET title=?,title_source='fallback',updated=? WHERE id=? AND title_source='empty'",
@@ -430,6 +446,18 @@ class Timeline:
             messages.extend(
                 [HumanMessage(prefix + row["request"], id=source), AIMessage(row["reply"])]
             )
+        self.current_files = self.attachments
+        if not self.current_files and re.search(
+            "附件|图片|截图|图中|这张|那张|上张|这份文件", text
+        ):
+            allowed = set(self.window)
+            for r in reversed(rows):
+                if r["seq"] not in allowed:
+                    continue
+                self.current_files = json.loads(r["attachments"])
+                if self.current_files:
+                    self.links.add(r["source"])
+                    break
         self.digest = ""
         if self.cid == "main" and follow:
             latest = self.db.execute(
