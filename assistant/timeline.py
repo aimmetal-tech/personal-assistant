@@ -73,6 +73,7 @@ def reader(path):
 class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
+        self.on_first = None
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(root / "checkpoints.sqlite")
@@ -85,6 +86,7 @@ class Timeline:
           through_seq INTEGER NOT NULL DEFAULT 0,active TEXT NOT NULL DEFAULT '{}');
         INSERT OR IGNORE INTO conversations(id,title,title_source,created,updated)
           VALUES('main','主对话','fixed',0,0);
+        CREATE TABLE IF NOT EXISTS title_usage(conversation TEXT PRIMARY KEY,usage TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS web_turns(
           seq INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL DEFAULT 'main', source TEXT UNIQUE NOT NULL, day TEXT NOT NULL,
           request TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, updated REAL NOT NULL,
@@ -155,6 +157,7 @@ class Timeline:
                     "UPDATE conversations SET summary='',through_seq=0,active='{}' WHERE id='main'"
                 )
             else:
+                self.db.execute("DELETE FROM title_usage WHERE conversation=?", (self.cid,))
                 self.db.execute("DELETE FROM conversations WHERE id=?", (self.cid,))
 
     def close(self):
@@ -286,6 +289,12 @@ class Timeline:
                 "INSERT INTO web_turns(conversation,source,day,request,status,updated) VALUES(?,?,?,?,'running',?)",
                 (self.cid, source, day, text, time.time()),
             )
+            first = self.db.execute(
+                "UPDATE conversations SET title=?,title_source='fallback',updated=? WHERE id=? AND title_source='empty'",
+                (" ".join(text.split())[:20], time.time(), self.cid),
+            ).rowcount
+        if first and self.on_first:
+            self.on_first(text)
         return self.restore(text, day)
 
     def last_advice(self):

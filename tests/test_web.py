@@ -521,6 +521,11 @@ async def test_provider_key_rotation_and_redacted_reads(browser, saved_provider)
 async def test_parallel_conversations(browser, monkeypatch):
     path = "/api/conversations"
     cid = (await browser.post(path)).json()["id"]
+
+    async def title(*args):
+        return "主题", {}
+
+    monkeypatch.setattr(server.profile, "conversation_title", title)
     entered = set()
     both = asyncio.Event()
     release = asyncio.Event()
@@ -596,3 +601,49 @@ def test_stale_summary_during_generation(tmp_path, monkeypatch):
             }
         )
         assert t.restore("继续", server.today())["summary"] == ""
+
+
+@pytest.mark.parametrize("action", ["success", "rename", "delete", "failure"])
+async def test_side_title(browser, monkeypatch, action):
+    path = "/api/conversations"
+    cid = (await browser.post(path)).json()["id"]
+    release = asyncio.Event()
+    calls = []
+
+    async def title(settings, text):
+        calls.append(text)
+        await release.wait()
+        if action == "failure":
+            raise httpx.ConnectError("offline")
+        return "模型标题", {"stage": "title", "input": 7}
+
+    async def chat(timeline, source, text, *args):
+        timeline.begin(source, text, server.today())
+        timeline.recover()
+        return server.JSONResponse({})
+
+    monkeypatch.setattr(server.profile, "conversation_title", title)
+    monkeypatch.setattr(server, "chat", chat)
+    for text in ["首条消息", "第二条"]:
+        async with asyncio.timeout(2):
+            assert (
+                await browser.post(
+                    "/api/chat",
+                    json={"conversation_id": cid, "request_id": str(uuid4()), "text": text},
+                )
+            ).is_success
+    assert calls == ["首条消息"]
+    if action == "rename":
+        await browser.patch(path + "/" + cid, json={"title": "手动"})
+    if action == "delete":
+        await browser.delete(path + "/" + cid)
+    release.set()
+    await asyncio.sleep(0)
+    rows = (await browser.get(path)).json()
+    if action == "delete":
+        assert len(rows) == 1
+    else:
+        assert (
+            rows[1]["title"]
+            == {"success": "模型标题", "failure": "首条消息", "rename": "手动"}[action]
+        )

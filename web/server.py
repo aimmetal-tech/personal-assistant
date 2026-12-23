@@ -200,6 +200,32 @@ def create_app(host, *, root=None):
     pending = {}
     changing = set()
 
+    titles = {}
+    title_slots = asyncio.Semaphore(4)
+
+    async def generate(directory, cid, settings, text):
+        try:
+            async with title_slots:
+                title, usage = await profile.conversation_title(settings, text)
+        except SERVICE_ERRORS:
+            return
+        with closing(sqlite3.connect(directory / "checkpoints.sqlite")) as db, db:
+            db.execute(
+                "INSERT INTO title_usage SELECT id,? FROM conversations WHERE id=?",
+                (json.dumps(usage), cid),
+            )
+            if title:
+                db.execute(
+                    "UPDATE conversations SET title=?,title_source='model' WHERE id=? AND title_source='fallback'",
+                    (title, cid),
+                )
+
+    def schedule_title(directory, cid, settings, text):
+        key = (directory, cid)
+        task = asyncio.create_task(generate(directory, cid, settings, text))
+        titles[key] = task
+        task.add_done_callback(lambda _: titles.pop(key))
+
     writers = {}
 
     @contextmanager
@@ -226,6 +252,17 @@ def create_app(host, *, root=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        try:
+            async with storage(app):
+                yield
+        finally:
+            tasks = list(titles.values())
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    @asynccontextmanager
+    async def storage(app):
         if root is not None:
             with exclusive(root, "web"):
                 yield
@@ -270,7 +307,11 @@ def create_app(host, *, root=None):
                     if request.method == "GET":
                         return JSONResponse(
                             [
-                                {**dict(row), "pending": busy(row["id"])}
+                                {
+                                    **dict(row),
+                                    "pending": busy(row["id"]),
+                                    "titling": (directory, row["id"]) in titles,
+                                }
                                 for row in t.db.execute(
                                     "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
                                 )
@@ -431,6 +472,9 @@ def create_app(host, *, root=None):
                             closing(Timeline(directory, cid)) as timeline,
                         ):
                             timeline.recover()
+                            timeline.on_first = lambda text: schedule_title(
+                                directory, cid, settings, text
+                            )
                             opening = timeline.opening()
                             if (
                                 "naming" in data

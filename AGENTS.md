@@ -19,7 +19,7 @@ digital-assistant/
 |           `-- settings/                  个人资料、模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览与模拟对话连接测试（跳过公网 IP 判定）与千轮合成资料
 |-- assistant/outbound.py         公网地址校验及连接固定，Messages 使用 httpx2，其他服务使用 httpx
-|-- web/profile.py                个人资料、引导进度、连接测试、开场与命名回复生成、命名识别
+|-- web/profile.py                个人资料、引导进度、连接测试、旁聊自动标题、开场与命名回复生成、命名识别
 |-- web/providers.py              服务商库与模型列表
 |-- tests/test_providers.py       密钥、绑定、双客户端出站验证与 Messages SDK 回归
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
@@ -59,7 +59,7 @@ digital-assistant/
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
-|   |-- __init__.py, server.py    对话管理、并发调度、请求去重、待处理状态和独立的模型配置锁
+|   |-- __init__.py, server.py    对话管理、标题任务、并发调度、请求去重、待处理状态和独立的模型配置锁
 |   `-- dist/                     哈希静态资源和 React 入口，测试前执行前端构建
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
