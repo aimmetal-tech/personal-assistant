@@ -38,6 +38,7 @@ type Turn = {
 };
 type Page = {
   turns: Turn[];
+  pending?: boolean;
   next_before?: number | null;
   next_after?: number | null;
 };
@@ -236,15 +237,15 @@ export function Chat({
       }
     };
     const timer =
-      turns.some((t) => t.status === "running") && !sending
-        ? setTimeout(refresh, 1500)
+      (page.pending || turns.some((t) => t.status === "running")) && !sending
+        ? setInterval(refresh, 1500)
         : undefined;
     window.addEventListener("focus", refresh);
     return () => {
-      clearTimeout(timer);
+      clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [turns, sending, away, latest, archive]);
+  }, [page.pending, turns, sending, away, latest, archive]);
   useLayoutEffect(() => {
     if (pending || target.current === -1) {
       list.scrollToEnd();
@@ -294,15 +295,8 @@ export function Chat({
   async function submit() {
     const value = text.trim();
     if (!value || sending || !ready) return;
-    const { LLM, EMBEDDING } = config.settings;
-    if (!LLM.keySet || (!EMBEDDING.keySet && !EMBEDDING.local)) {
-      open(
-        !config.catalog.providers.length
-          ? "providers"
-          : !LLM.keySet
-            ? "LLM"
-            : "EMBEDDING",
-      );
+    if (!config.settings.LLM.keySet) {
+      open(config.catalog.providers.length ? "LLM" : "providers");
       return;
     }
     send(true);
@@ -518,7 +512,8 @@ export function Chat({
             empty && "my-auto overflow-y-auto pt-3 sm:pb-24",
           )}
         >
-          {empty && ready && <Welcome />}
+          {empty && ready && !page.pending && <Welcome />}
+          {empty && page.pending && <span>正在处理…</span>}
           {away && !empty && !sending && (
             <Button
               variant="outline"

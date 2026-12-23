@@ -254,7 +254,7 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
     ):
         gate = asyncio.Barrier(2)
 
-        async def chat(timeline, source, text, account):
+        async def chat(timeline, source, text, settings, account):
             await asyncio.wait_for(gate.wait(), timeout=5)
             assert timeline.root == tmp_path / "users" / account.uid
             return JSONResponse({"reply": account.uid})
@@ -273,3 +273,60 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
             )
         results = await asyncio.gather(*(client.send(request) for request in requests))
         assert [result.json()["reply"] for result in results] == uids
+
+
+async def test_llm_only_switch_and_refresh_during_reply(tmp_path, monkeypatch):
+    import asyncio
+    from uuid import uuid4
+
+    from langchain_core.messages import AIMessage
+
+    from web import server
+    from web.accounts import ENDPOINTS
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Model:
+        def __init__(self, *, settings, **kwargs):
+            self.settings = settings
+
+        def bind_tools(self, specs, **kwargs):
+            return self
+
+        async def ainvoke(self, messages):
+            started.set()
+            await release.wait()
+            return AIMessage(
+                self.settings["LLM_MODEL"],
+                usage_metadata={"input_tokens": 5, "output_tokens": 1, "total_tokens": 6},
+            )
+
+    monkeypatch.setattr("assistant.graph.chat_model", Model)
+    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+        client,
+        sent,
+        _db,
+    ):
+        await register(client, sent, "switch@example.org")
+        client.headers["X-Account"] = (await client.get("/api/auth/me")).json()["uid"]
+        data = {"model": "first", "url": ENDPOINTS["LLM"][0], "key": "test-only"}
+        assert (await client.post("/api/settings/LLM", json=data)).is_success
+        req = {"text": "你好", "request_id": str(uuid4())}
+        task = asyncio.create_task(client.post("/api/chat", json=req))
+        try:
+            async with asyncio.timeout(15):
+                await started.wait()
+            async with asyncio.timeout(2):
+                catalog = (await client.get("/api/providers")).json()
+                selection = {"provider": catalog["bindings"]["LLM"], "model": "second"}
+                assert (await client.post("/api/settings/LLM", json=selection)).is_success
+                assert (await client.get("/api/settings")).json()["LLM"]["model"] == "second"
+                turns = (await client.get("/api/history")).json()["turns"]
+                assert turns[0]["status"] == "running"
+                assert (await client.post("/api/chat", json=req)).status_code == 409
+        finally:
+            release.set()
+            first = await task
+        assert first.json()["reply"] == "first"
+        req["request_id"] = str(uuid4())
+        assert (await client.post("/api/chat", json=req)).json()["reply"] == "second"

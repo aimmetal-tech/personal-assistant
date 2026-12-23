@@ -197,7 +197,7 @@ labels 是涉及的专名、课程或活动。明确要求忘记时仅返回 for
 
 
 class Memory:
-    def __init__(self, path: Path, client: Embeddings):
+    def __init__(self, path: Path, client: Embeddings | None):
         self.client = client
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
@@ -216,9 +216,12 @@ class Memory:
         CREATE TABLE IF NOT EXISTS repetitions(
           source TEXT NOT NULL, fact_id INTEGER NOT NULL, PRIMARY KEY(source,fact_id));
         """)
-        if self.db.execute(
-            "SELECT 1 FROM facts WHERE model<>?", (self.client.identity,)
-        ).fetchone():
+        if (
+            client is not None
+            and self.db.execute(
+                "SELECT 1 FROM facts WHERE model<>?", (self.client.identity,)
+            ).fetchone()
+        ):
             self.db.close()
             raise AssistantError("记忆库嵌入服务或模型已变更，请恢复原配置或使用独立数据目录")
 

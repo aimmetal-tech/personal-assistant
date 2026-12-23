@@ -8,7 +8,7 @@ import socket
 import sqlite3
 import subprocess
 import webbrowser
-from contextlib import asynccontextmanager, closing, suppress
+from contextlib import asynccontextmanager, closing, nullcontext, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -137,13 +137,12 @@ async def change_settings(group, data, account=None):
     return public_settings()
 
 
-async def chat(timeline, source, text, account=None):
+async def chat(timeline, source, text, settings, account=None):
     reply = timeline.receipt(source, text)
     if reply is None:
         day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-        settings = account.load() if account else read_settings()
-        if account and not (settings.get("LLM_API_KEY") and settings.get("EMBEDDING_API_KEY")):
-            raise AssistantError("请先配置大模型和嵌入模型")
+        if account and not settings.get("LLM_API_KEY"):
+            raise AssistantError("请先配置大模型")
         async with assistant(
             account.root if account else PROFILE, settings=settings, timeline=timeline
         ) as app:
@@ -171,6 +170,7 @@ async def chat(timeline, source, text, account=None):
 
 def create_app(host, *, root=None):
     locks = WeakValueDictionary()
+    config_locks = WeakValueDictionary()
     slots = asyncio.Semaphore(4)
     pending = set()
 
@@ -199,11 +199,12 @@ def create_app(host, *, root=None):
                 return JSONResponse({"error": "登录账号已变更，请刷新"}, status_code=401)
             account = Account(root, request.state.accounts, uid)
         lock = locks.setdefault(uid, asyncio.Lock())
+        config_lock = config_locks.setdefault(uid, asyncio.Lock())
         try:
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
             if request.url.path.startswith("/api/providers"):
-                async with lock:
+                async with config_lock:
                     saved = account.load() if account else read_settings()
                     if request.method == "GET":
                         return JSONResponse(providers.listing(saved))
@@ -253,7 +254,9 @@ def create_app(host, *, root=None):
                             ):
                                 raise AssistantError("无效的历史游标")
                             cursors[field] = int(value)
-                    return JSONResponse(timeline.history(**cursors))
+                    result = timeline.history(**cursors)
+                    result["pending"] = any(owner == uid for owner, _ in pending)
+                    return JSONResponse(result)
 
                 if account:
                     with closing(Timeline(account.root)) as timeline:
@@ -279,17 +282,28 @@ def create_app(host, *, root=None):
                     raise AssistantError("请求 ID 无效") from None
                 if (uid, source) in pending:
                     return JSONResponse({"error": "消息正在处理", "pending": True}, status_code=409)
+                settings = account.load() if account else read_settings()
+                queued = lock.locked()
                 pending.add((uid, source))
                 try:
                     async with lock, slots:
+                        if queued:
+                            # A queued embedding change may have switched the memory index.
+                            current = account.load() if account else read_settings()
+                            for name in GROUPS["EMBEDDING"]:
+                                settings.pop(name, None)
+                                if name in current:
+                                    settings[name] = current[name]
                         if account:
                             with (
                                 exclusive(account.root, "web"),
                                 closing(Timeline(account.root)) as timeline,
                             ):
                                 timeline.recover()
-                                return await chat(timeline, source, text.strip(), account)
-                        return await chat(request.app.state.timeline, source, text.strip())
+                                return await chat(timeline, source, text.strip(), settings, account)
+                        return await chat(
+                            request.app.state.timeline, source, text.strip(), settings
+                        )
                 finally:
                     pending.remove((uid, source))
             group = request.path_params["group"]
@@ -303,7 +317,8 @@ def create_app(host, *, root=None):
                 return JSONResponse({"enabled": data["enabled"]})
             if group not in DAILY:
                 raise AssistantError("未知服务")
-            async with lock:
+            # Changing embedding space must wait for any facts being written by this turn.
+            async with lock if group == "EMBEDDING" else nullcontext(), config_lock:
                 return JSONResponse(await change_settings(group, data, account))
         except (json.JSONDecodeError, UnicodeError):
             return JSONResponse({"error": "请求格式无效"}, status_code=400)

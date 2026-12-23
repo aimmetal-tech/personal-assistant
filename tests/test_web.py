@@ -313,7 +313,7 @@ async def test_parallel_read_and_duplicate(browser, monkeypatch):
     await asyncio.wait_for(started.wait(), 2)
     try:
         async with asyncio.timeout(2):
-            assert (await browser.get("/api/history")).is_success
+            assert (await browser.get("/api/history")).json()["pending"] is True
             assert (await browser.post("/api/chat", json=data)).status_code == 409
     finally:
         release.set()

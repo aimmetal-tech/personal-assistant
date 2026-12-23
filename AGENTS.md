@@ -12,7 +12,7 @@ digital-assistant/
 |       `-- components/
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
-|           |-- chat/                      日期导航及虚拟滚动
+|           |-- chat/                      日期导航、虚拟滚动和刷新后跟踪待处理消息
 |           `-- settings/                  模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览与千轮合成资料
 |-- assistant/outbound.py         公网地址校验及连接固定
@@ -55,13 +55,13 @@ digital-assistant/
 |   `-- figures/                  架构图和上下文流程 SVG
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
-|   |-- __init__.py, server.py    本机时间线、请求去重和日常模型接口
+|   |-- __init__.py, server.py    时间线、请求去重、待处理状态和独立的模型配置锁
 |   `-- dist/                     哈希静态资源和 React 入口，测试前执行前端构建
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
 |   |-- settings.py               用户配置、环境变量、意图识别 .env 和三裁判名单校验
-|   |-- graph.py                  LangGraph 节点、状态和工具循环
+|   |-- graph.py                  LangGraph 节点、工具循环和无嵌入模型的线上对话
 |   |-- timeline.py               网页时间线、上轮建议向量、来源依赖、业务版本与中断恢复
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages API 和分步用量

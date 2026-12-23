@@ -68,6 +68,37 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await page.keyboard.press("Escape");
   await page.reload();
   await expect(page.getByText("test-model")).toBeVisible();
+  let running = false;
+  let starting = true;
+  await page.route("**/api/history", (route) => {
+    if (starting) return route.fulfill({ json: { turns: [], pending: true } });
+    return route.fulfill({
+      json: {
+        turns: [
+          {
+            seq: 1,
+            day: "2026-12-23",
+            request: "你好",
+            status: running ? "running" : "done",
+            reply: running ? null : "你好呀",
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/chat", (route) => {
+    running = true;
+    return route.fulfill({ json: { seq: 1 } });
+  });
+  await page.getByPlaceholder("给夸夸发消息…").fill("你好");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect.poll(() => running).toBe(true);
+  await page.reload();
+  await expect(page.getByText("正在处理…")).toBeVisible();
+  starting = false;
+  await expect(page.getByText("你好", { exact: true })).toBeVisible();
+  running = false;
+  await expect(page.getByText("你好呀")).toBeVisible();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await panel.getByRole("button", { name: "账号" }).click();
   await panel.getByRole("button", { name: "退出登录" }).click();

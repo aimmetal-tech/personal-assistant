@@ -27,6 +27,7 @@ from assistant.memory import Memory
 from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http
 from assistant.retrieval import eligible, rank
+from assistant.settings import UserSettings
 from assistant.tools import local_tools
 
 
@@ -232,6 +233,7 @@ class Assistant:
             compress=self.compress and not full and (not self.timeline or not state["batches"]),
             rolling=self.timeline is not None,
             supports=supports,
+            memory_enabled=self.memory.client is not None,
             full=full,
         )
         self.prompt = ctx.messages
@@ -363,7 +365,8 @@ class Assistant:
         async with self.turn_lock:
             start = time.perf_counter()
             first = len(self.usage.calls)
-            first_embed = len(self.memory.client.calls)
+            embedding_calls = self.memory.client.calls if self.memory.client is not None else []
+            first_embed = len(embedding_calls)
             self.trace = {"contexts": [], "tools": []}
             request = {"request": text, "source": source or uuid4().hex, "day": day}
             if history is not None:
@@ -388,7 +391,7 @@ class Assistant:
             finally:
                 self.trace.update(
                     calls=self.usage.calls[first:],
-                    embeddings=self.memory.client.calls[first_embed:],
+                    embeddings=embedding_calls[first_embed:],
                     elapsed=round(time.perf_counter() - start, 3),
                 )
             return result["messages"][-1].text
@@ -397,7 +400,9 @@ class Assistant:
 @asynccontextmanager
 async def assistant(root: Path, *, deepseek=False, settings=None, timeline=None):
     root.mkdir(parents=True, exist_ok=True)
-    async with chat_http(settings) as http, embedding_client(settings=settings) as client:
+    chat_only = isinstance(settings, UserSettings) and not settings.get("EMBEDDING_API_KEY")
+    embeddings = nullcontext() if chat_only else embedding_client(settings=settings)
+    async with chat_http(settings) as http, embeddings as client:
         model = chat_model(deepseek=deepseek, settings=settings, http=http)
         # Check the saved embedding space before launching the MCP process.
         with closing(Memory(root / "memory.sqlite", client)) as memory:
@@ -409,4 +414,12 @@ async def assistant(root: Path, *, deepseek=False, settings=None, timeline=None)
                     else AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite"))
                 ) as cp,
             ):
-                yield Assistant(model, memory, tools, cp, timeline=timeline, settings=settings)
+                yield Assistant(
+                    model,
+                    memory,
+                    tools,
+                    cp,
+                    variant="A" if chat_only else "C",
+                    timeline=timeline,
+                    settings=settings,
+                )
