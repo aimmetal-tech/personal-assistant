@@ -910,7 +910,7 @@ function Pane({
           </div>
         </aside>
       </motion.div>
-      <main className="relative flex flex-col flex-1 min-w-0">
+      <main className="@container relative flex flex-col flex-1 min-w-0">
         <header className="relative grid grid-cols-2 items-start px-3 h-[120px] sm:h-32 shrink-0">
           <div className="flex items-center h-16 min-w-0 pr-[60px] sm:pr-16">
             <motion.div
@@ -968,7 +968,10 @@ function Pane({
           ref={scroller}
           aria-label="对话记录"
           role="log"
-          className={cn("overflow-y-auto min-h-0", empty ? "h-0" : "flex-1")}
+          className={cn(
+            "overflow-y-auto min-h-0 [scrollbar-gutter:stable_both-edges]",
+            empty ? "h-0" : "flex-1",
+          )}
           onScroll={(e) => {
             const el = e.currentTarget,
               remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -979,7 +982,7 @@ function Pane({
         >
           <div
             style={{ height: list.getTotalSize() }}
-            className="max-w-3xl mx-auto relative"
+            className="chat-column mx-auto relative"
           >
             {items.map(({ index, key, start }) => {
               const t = turns[index];
@@ -989,7 +992,7 @@ function Pane({
                   ref={list.measureElement}
                   data-index={index}
                   data-seq={t?.seq}
-                  className="absolute inset-x-0 top-0 px-4 pb-7"
+                  className="absolute inset-x-0 top-0 pb-7"
                   style={{ transform: "translateY(" + start + "px)" }}
                 >
                   {t && turns[index - 1]?.day !== t.day && (
@@ -1097,8 +1100,10 @@ function Pane({
         </div>
         <div
           className={cn(
-            "w-full max-w-3xl mx-auto px-4 pb-6 relative",
-            empty && "my-auto overflow-y-auto pt-3 sm:pb-24",
+            "mx-auto pb-6 relative",
+            empty
+              ? "w-full max-w-3xl px-4 my-auto overflow-y-auto pt-3 sm:pb-24"
+              : "chat-column",
           )}
         >
           {greeting && (

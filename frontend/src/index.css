@@ -93,6 +93,11 @@
     var(--soft);
 }
 
+/* Measure both columns against the pane, including the history scrollbar gutters. */
+.chat-column {
+  width: min(46rem, 100cqi - 2rem);
+}
+
 .reply-markdown {
   width: fit-content;
   max-width: min(100%, var(--reply-width));

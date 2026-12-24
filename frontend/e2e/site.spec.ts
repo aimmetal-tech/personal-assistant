@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
 const password = "local e2e passphrase";
 
 async function register(
@@ -263,6 +265,40 @@ test("navigate a thousand real turns without mounting the full timeline", async 
   await page.reload();
   await page.getByLabel("跳转到引用消息").click();
   await expect(older).toBeInViewport();
+  await test.step("messages and composer share both edges with a native scrollbar", async () => {
+    for (const width of [1700, 1040, 780, 375]) {
+      await page.setViewportSize({ width, height: 640 });
+      if (width === 780) await page.getByLabel("收起侧栏").click();
+      await expect(page.locator("main")).toHaveCSS(
+        "width",
+        (width >= 1040 ? width - 264 : width) + "px",
+      );
+      const edges = await log.evaluate((el) => {
+        const form = el
+          .closest("main")!
+          .querySelector("form")!
+          .getBoundingClientRect();
+        const left = el
+          .querySelector(".reply-markdown")!
+          .getBoundingClientRect().left;
+        const right = el
+          .querySelector('[data-message-role="user"]')!
+          .getBoundingClientRect().right;
+        return {
+          scrolls: el.scrollHeight > el.clientHeight,
+          gutter: el.getBoundingClientRect().width - el.clientWidth,
+          left: left - form.left,
+          right: right - form.right,
+          overflow: el.scrollWidth - el.clientWidth,
+        };
+      });
+      expect(edges.scrolls).toBe(true);
+      expect(edges.gutter).toBeGreaterThan(0);
+      expect.soft(edges.left, JSON.stringify({ width, ...edges })).toBe(0);
+      expect.soft(edges.right, JSON.stringify({ width, ...edges })).toBe(0);
+      expect.soft(edges.overflow).toBe(0);
+    }
+  });
 });
 
 test("mobile navigation, themes and draft warning", async ({ page }) => {
