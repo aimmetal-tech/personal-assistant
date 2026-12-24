@@ -10,6 +10,7 @@ export type PreviewLocation = {
 export type PageContext = {
   visible_messages: Location[];
   last_preview?: PreviewLocation;
+  quoted_message?: Location;
   sidebar: boolean;
   activity: string;
   at_latest: boolean;

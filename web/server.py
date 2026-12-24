@@ -752,7 +752,7 @@ def create_app(host, *, root=None):
                             ):
                                 raise AssistantError("无效的历史游标")
                             cursors[field] = int(value)
-                    result = timeline.history(**cursors)
+                    result = timeline.history(day=today(), **cursors)
                     refs = {
                         r["source"]: r["id"] for r in inspector.groups(directory, cid=timeline.cid)
                     }
@@ -834,7 +834,7 @@ def create_app(host, *, root=None):
                             timeline.attachments = [files.get(directory, cid, i) for i in ids]
                             if "page_context" in data:
                                 timeline.page_context = PageContext.parse(data["page_context"])
-                            opening = None if ids else timeline.opening()
+                            opening = None if ids or timeline.quote else timeline.opening()
                             if (
                                 "naming" in data
                                 and not opening

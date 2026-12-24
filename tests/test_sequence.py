@@ -274,6 +274,36 @@ def test_forgotten_side_title(tmp_path):
         assert not side.page_snapshot["title"]
 
 
+def test_quoted_side_and_role_are_checked_and_replayed(tmp_path):
+    from assistant.page import PageContext
+
+    with closing(Timeline(tmp_path)) as t:
+        seq = t.add_exchange("orig", "day", "用户的原文", "回复的原文")
+        args = {"quoted_message": {"seq": seq, "role": "assistant"}}
+        t.page_context = PageContext.parse(args)
+        with closing(Timeline(tmp_path, t.create_side())) as side:
+            side.page_context = t.page_context
+            with pytest.raises(Conflict):
+                side.begin("other", "引用", "day")
+            assert not side.history()["turns"]
+        state = t.begin("q", "解释", "day")
+        assert t.page_snapshot["quoted_message"]["excerpt"] == "回复的原文"
+        t.finish({**state, "messages": [AIMessage("答")], "source": "q", "dependencies": {}})
+        assert t.receipt("q", "解释") == "答"
+        t.page_context = PageContext.parse({"quoted_message": {"seq": seq, "role": "user"}})
+        with pytest.raises(Conflict):
+            t.receipt("q", "解释")
+    with closing(Timeline(tmp_path)) as t:
+        quote = t.history()["turns"][-1]["quote"]
+        assert quote == {**args["quoted_message"], "excerpt": "回复的原文"}
+        assert "回复的原文" in t.restore("继续", "day")["messages"][-2].text
+        assert "回复的原文" not in t.sequence("q")[0].text
+        assert "q" in t.affected({"orig"})
+        with t.db:
+            t.db.execute("INSERT INTO web_stale VALUES('orig')")
+        assert "quote" not in t.history()["turns"][-1]
+
+
 async def test_digest_waits_for_inflight_main_turn(tmp_path):
     import asyncio
 

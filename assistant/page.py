@@ -34,6 +34,7 @@ class PageContext(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     visible_messages: list[Location] = Field(default_factory=list, max_length=32)
     last_preview: Preview | None = None
+    quoted_message: Location | None = None
     activity: str = Field(default="", max_length=16)
     sidebar: bool = False
     at_latest: bool = True
@@ -128,6 +129,11 @@ def snapshot(t, invalid, outputs):
         "at_latest": page.at_latest,
         "available_actions": actions,
     }
+    if page.quoted_message:
+        row = locate(t, page.quoted_message, invalid)
+        if row:
+            result["quoted_message"] = describe(t, page.quoted_message, row, outputs)
+            t.links.add(row["source"])
     if page.welcome:
         result["welcome"] = "今天想做些什么？"
     if page.last_preview:
@@ -135,6 +141,8 @@ def snapshot(t, invalid, outputs):
     visible = []
     sources = set()
     for location in dict.fromkeys(page.visible_messages):
+        if location == page.quoted_message:
+            continue
         row = locate(t, location, invalid)
         if row:
             ref = describe(t, location, row, outputs)

@@ -253,6 +253,16 @@ test("navigate a thousand real turns without mounting the full timeline", async 
   });
   await expect(older).toBeInViewport();
   expect(await log.locator("article").count()).toBeLessThan(35);
+  await older.getByLabel("引用我的消息", { exact: true }).click();
+  const context = await askAboutPage(page, "复述引用");
+  expect(context.quoted_message).toEqual({ seq: 951, role: "user" });
+  expect(context.at_latest).toBe(false);
+  expect(
+    context.visible_messages.every((m: { seq: number }) => m.seq < 1000),
+  ).toBeTruthy();
+  await page.reload();
+  await page.getByLabel("跳转到引用消息").click();
+  await expect(older).toBeInViewport();
 });
 
 test("mobile navigation, themes and draft warning", async ({ page }) => {
@@ -592,6 +602,34 @@ async function askAboutPage(page: Page, text: string) {
   ).toBeVisible();
   return data.page_context;
 }
+
+test("quote individual messages, cancel, reload, jump and use mobile menu", async ({
+  page,
+}) => {
+  await register(page);
+  await askAboutPage(page, "来源");
+  const source = page.getByRole("log").locator("article").last();
+  await source.getByLabel("引用我的消息", { exact: true }).focus();
+  await source.getByLabel("引用我的消息", { exact: true }).press("Enter");
+  await expect(page.locator("form")).toContainText("来源");
+  await page.getByLabel("取消引用").click();
+  await source.hover();
+  await source.getByLabel("引用助理消息", { exact: true }).click();
+  await expect(page.locator("form")).toContainText("收到：来源");
+  const seq = Number(await source.getAttribute("data-seq"));
+  const state = await askAboutPage(page, "解释一下");
+  expect(state.quoted_message).toEqual({ seq, role: "assistant" });
+  await page.reload();
+  await page.getByLabel("跳转到引用消息").click();
+  await expect(
+    page.locator(`[data-seq="${seq}"] [data-message-role=assistant]`),
+  ).toBeInViewport();
+  await page.setViewportSize({ width: 375, height: 760 });
+  await page.getByLabel("收起侧栏").click();
+  await page.getByLabel("消息操作", { exact: true }).last().click();
+  await page.getByRole("button", { name: "引用", exact: true }).click();
+  await expect(page.locator("form")).toContainText("解释一下");
+});
 
 test("image upload and preview", async ({ page }) => {
   await register(page);

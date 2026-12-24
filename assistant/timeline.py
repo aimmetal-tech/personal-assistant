@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from assistant import AssistantError, files, inspector
 from assistant.context import dump
 from assistant.memory import topic_keys
-from assistant.page import snapshot
+from assistant.page import Location, describe, locate, snapshot
 from assistant.presentation import present
 
 
@@ -236,13 +236,16 @@ class Timeline:
             if any(excluded.get(t, 0) > boundary for t in json.loads(tags))
         }
 
-    def history(self, before=None, *, after=None, anchor=None):
+    def history(self, before=None, *, after=None, anchor=None, day=None):
         revoked = self.revoked()
         affected = self.affected(revoked | self.removed_advice())
 
         generated = files.outputs(self.root, self.cid)
 
+        invalid = None
+
         def page(cursor, forward):
+            nonlocal invalid
             clause = "seq>? ORDER BY seq" if forward else "seq<? ORDER BY seq DESC"
             rows = self.db.execute(
                 "SELECT seq,source,request,reply,day,status,attachments,presentation FROM web_turns WHERE conversation=? AND "
@@ -266,6 +269,14 @@ class Timeline:
                 if item.pop("source") in affected:
                     item.update(reply=None, status="hidden")
                 presentation = json.loads(item.pop("presentation"))
+                if presentation.get("quote") and item["status"] == "done":
+                    if invalid is None:
+                        invalid = self.refresh(day or row["day"])
+                    location = Location.model_validate(presentation["quote"])
+                    original = locate(self, location, invalid)
+                    if original:
+                        text = original["request" if location.role == "user" else "reply"]
+                        item["quote"] = {**location.model_dump(), "excerpt": text[:100]}
                 if item["kind"] == "greeting" and item["status"] == "done":
                     item["choices"] = presentation.get("choices")
                 item["attachments"] = json.loads(item["attachments"])
@@ -300,6 +311,10 @@ class Timeline:
         if row and row["source"].startswith("greeting:"):
             return row
 
+    @property
+    def quote(self):
+        return self.page_context.quoted_message if self.page_context else None
+
     def receipt(self, source, text):
         row = self.db.execute("SELECT * FROM web_turns WHERE source=?", (source,)).fetchone()
         if row is None:
@@ -308,6 +323,8 @@ class Timeline:
             row["conversation"] != self.cid
             or row["request"] != text
             or json.loads(row["attachments"]) != self.attachments
+            or json.loads(row["presentation"]).get("quote")
+            != (self.quote.model_dump() if self.quote else None)
         ):
             raise Conflict("同一消息 ID 对应不同内容")
         if row["status"] != "done" or source in self.affected(
@@ -322,12 +339,26 @@ class Timeline:
             self.page_title = self.db.execute(
                 "SELECT title FROM conversations WHERE id=?", (self.cid,)
             ).fetchone()[0]
+        presentation = {}
+        if self.quote:
+            if not locate(self, self.quote, self.refresh(day)):
+                raise Conflict("引用的消息已失效，请取消引用或重新选择")
+            presentation["quote"] = self.quote.model_dump()
         self.advice = {}
         self.objects = {}
         with self.db:
             self.db.execute(
-                "INSERT INTO web_turns(conversation,source,day,request,status,updated,sent_at,attachments) VALUES(?,?,?,?,'running',?,?,?)",
-                (self.cid, source, day, text, time.time(), self.sent_at, dump(self.attachments)),
+                "INSERT INTO web_turns(conversation,source,day,request,status,updated,sent_at,attachments,presentation) VALUES(?,?,?,?,'running',?,?,?,?)",
+                (
+                    self.cid,
+                    source,
+                    day,
+                    text,
+                    time.time(),
+                    self.sent_at,
+                    dump(self.attachments),
+                    dump(presentation),
+                ),
             )
             first = self.db.execute(
                 "UPDATE conversations SET title=?,title_source='fallback',updated=? WHERE id=? AND title_source='empty'",
@@ -489,6 +520,11 @@ class Timeline:
             self.window.append(row["seq"])
             group = self.sequence(source)
             present(group, row, outputs.get(source), day)
+            if quoted := json.loads(row["presentation"]).get("quote"):
+                location = Location.model_validate(quoted)
+                if original := locate(self, location, invalid):
+                    ref = describe(self, location, original, outputs)
+                    group[0].content = "引用消息：" + dump(ref) + "\n" + group[0].text
             if source in self.changed:
                 group[0].content = "【历史状态已变化，操作前重新查询】" + group[0].text
                 messages.extend(group)

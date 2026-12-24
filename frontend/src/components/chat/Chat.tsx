@@ -1,4 +1,5 @@
 import { Trace } from "./Inspector";
+import { Message, Quoted, type Quote } from "./Quote";
 import {
   visibleMessages,
   type PageContext,
@@ -52,6 +53,7 @@ import type { Tab } from "../settings/Settings";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 type Turn = {
+  quote?: Quote;
   choices?: string[] | null;
   trace_id?: number;
   attachments?: Attachment[];
@@ -156,6 +158,7 @@ type Saved = {
   files?: File[];
   retry?: Retry | null;
   preview?: PreviewLocation;
+  quote?: Quote;
   draft: string;
   anchor?: number;
   offset: number;
@@ -477,6 +480,8 @@ function Pane({
   const cid = row.id;
   const query = cid === "main" ? "" : "?conversation_id=" + cid;
   const initial = useRef(saved);
+  const [quote, setQuote] = useState<Quote | undefined>(saved?.quote);
+  const jumpTarget = useRef<Quote | null>(null);
   const lastPreview = useRef(saved?.preview);
   const rememberPreview = useCallback((location: PreviewLocation) => {
     lastPreview.current = location;
@@ -634,12 +639,37 @@ function Pane({
         align: "start",
         onSettled: () => {
           if (i >= 0 && offset > 0) list.scrollBy(offset);
+          const dest = jumpTarget.current;
+          if (dest && i >= 0 && turns[i].seq === dest.seq) {
+            const node = scroller.current?.querySelector<HTMLElement>(
+              `[data-seq="${dest.seq}"] [data-message-role="${dest.role}"]`,
+            );
+            node?.scrollIntoView({ block: "center" });
+            if (!reduced)
+              node?.animate(
+                [
+                  { backgroundColor: "var(--accent)" },
+                  { backgroundColor: "transparent" },
+                ],
+                { duration: 900 },
+              );
+            jumpTarget.current = null;
+          }
         },
       });
       detach(true);
     }
     target.current = null;
-  }, [page, list, pending, turns]);
+  }, [page, list, pending, turns, reduced]);
+  function jumpToQuote(item: Quote) {
+    jumpTarget.current = item;
+    void latest(item.seq);
+  }
+  function selectQuote(item?: Quote) {
+    retry.current = null;
+    setQuote(item);
+    input.current?.focus();
+  }
   async function extend(back: boolean) {
     const cursor = back ? page.next_before : page.next_after;
     if (!cursor || loading.current || sending) return;
@@ -687,6 +717,8 @@ function Pane({
     const log = scroller.current!;
     const pageContext: PageContext = {
       visible_messages: visibleMessages(log),
+      quoted_message:
+        !choice && quote ? { seq: quote.seq, role: quote.role } : undefined,
       last_preview: lastPreview.current,
       activity:
         log.closest("main")!.querySelector<HTMLElement>("[data-activity]")
@@ -703,7 +735,10 @@ function Pane({
     if (!choice) type("");
     ++ticket.current;
     const data =
-      retry.current?.text === value
+      !choice &&
+      retry.current?.text === value &&
+      retry.current.page_context.quoted_message?.seq === quote?.seq &&
+      retry.current.page_context.quoted_message?.role === quote?.role
         ? retry.current
         : {
             text: value,
@@ -735,7 +770,10 @@ function Pane({
       });
       if (lastPreview.current === data.page_context.last_preview)
         lastPreview.current = undefined;
-      if (!choice) attach([]);
+      if (!choice) {
+        attach([]);
+        setQuote((current) => (current === quote ? undefined : current));
+      }
       if (answer.profile) setProfile(answer.profile);
       if (answer.forgotten) {
         setPage({ turns: [] });
@@ -774,6 +812,7 @@ function Pane({
       retry: retry.current,
       files,
       draft: text,
+      quote,
       anchor: away && first ? turns[first.index]?.seq : undefined,
       offset: away && first ? pos - first.start : 0,
     };
@@ -948,72 +987,99 @@ function Pane({
                       {t.day}
                     </div>
                   )}
-                  {t?.attachments?.map((f) => (
-                    <FileCard
-                      key={f.id}
-                      file={f}
-                      origin="user"
-                      remember={rememberPreview}
-                    />
-                  ))}
-                  {(t?.request ?? pending) && (
-                    <motion.div
-                      data-message-role={
-                        t?.status === "done" ? "user" : undefined
-                      }
-                      initial={t || reduced ? false : { opacity: 0, y: 5 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="ml-auto w-fit max-w-[85%] rounded-[20px] rounded-br-md bg-accent px-5 py-3 whitespace-pre-wrap break-words leading-7 text-[15px]"
-                    >
-                      {t?.request ?? pending}
-                    </motion.div>
-                  )}
-                  {(!t || t.reply || t.status === "running") && (
-                    <div
-                      data-message-role={
-                        t?.status === "done" ? "assistant" : undefined
-                      }
-                      className="mt-6 text-[15px] leading-7 min-w-0"
-                    >
-                      {t?.reply ? (
-                        <Reply text={t.reply} fresh={t.seq === reveal}>
+                  {t?.quote && <Quoted item={t.quote} jump={jumpToQuote} />}
+                  <Message
+                    select={selectQuote}
+                    quote={
+                      t?.status === "done" && t.request
+                        ? {
+                            seq: t.seq,
+                            role: "user",
+                            excerpt: t.request.slice(0, 100),
+                          }
+                        : undefined
+                    }
+                  >
+                    {t?.attachments?.map((f) => (
+                      <FileCard
+                        key={f.id}
+                        file={f}
+                        origin="user"
+                        remember={rememberPreview}
+                      />
+                    ))}
+                    {(t?.request ?? pending) && (
+                      <motion.div
+                        data-message-role={
+                          t?.status === "done" ? "user" : undefined
+                        }
+                        initial={t || reduced ? false : { opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="ml-auto w-fit max-w-[85%] rounded-[20px] rounded-br-md bg-accent px-5 py-3 whitespace-pre-wrap break-words leading-7 text-[15px]"
+                      >
+                        {t?.request ?? pending}
+                      </motion.div>
+                    )}
+                  </Message>
+                  <Message
+                    select={selectQuote}
+                    quote={
+                      t?.status === "done" && t.reply
+                        ? {
+                            seq: t.seq,
+                            role: "assistant",
+                            excerpt: t.reply.slice(0, 100),
+                          }
+                        : undefined
+                    }
+                  >
+                    {(!t || t.reply || t.status === "running") && (
+                      <div
+                        data-message-role={
+                          t?.status === "done" ? "assistant" : undefined
+                        }
+                        className="mt-6 text-[15px] leading-7 min-w-0"
+                      >
+                        {t?.reply ? (
+                          <Reply text={t.reply} fresh={t.seq === reveal}>
+                            <TypingBubble />
+                          </Reply>
+                        ) : (
                           <TypingBubble />
-                        </Reply>
-                      ) : (
-                        <TypingBubble />
-                      )}
-                      {t?.kind === "greeting" &&
-                        index === turns.length - 1 &&
-                        !page.next_after &&
-                        !sending &&
-                        !page.pending && (
-                          <NameChoices
-                            options={
-                              t.choices ?? [
-                                ...new Set([name, "夸夸", "小满", "小舟"]),
-                              ]
-                            }
-                            choose={(v) => void submit(v)}
-                          />
                         )}
-                    </div>
-                  )}
-                  {t?.trace_id && (
-                    <button
-                      className="text-xs text-muted-foreground mt-2 hover:underline"
-                      onClick={() => inspect(t.trace_id)}
-                    >
-                      查看上下文
-                    </button>
-                  )}
-                  {t?.outputs?.map((f) => (
-                    <FileCard
-                      key={f.id}
-                      file={f}
-                      origin="assistant"
-                      remember={rememberPreview}
-                    />
-                  ))}
+                        {t?.kind === "greeting" &&
+                          index === turns.length - 1 &&
+                          !page.next_after &&
+                          !sending &&
+                          !page.pending && (
+                            <NameChoices
+                              options={
+                                t.choices ?? [
+                                  ...new Set([name, "夸夸", "小满", "小舟"]),
+                                ]
+                              }
+                              choose={(v) => void submit(v)}
+                            />
+                          )}
+                      </div>
+                    )}
+                    {t?.trace_id && (
+                      <button
+                        className="text-xs text-muted-foreground mt-2 hover:underline"
+                        onClick={() => inspect(t.trace_id)}
+                      >
+                        查看上下文
+                      </button>
+                    )}
+                    {t?.outputs?.map((f) => (
+                      <FileCard
+                        key={f.id}
+                        file={f}
+                        origin="assistant"
+                        remember={rememberPreview}
+                      />
+                    ))}
+                  </Message>
                 </article>
               );
             })}
@@ -1110,6 +1176,9 @@ function Pane({
             }}
             className="rounded-[24px] border bg-background p-3 shadow-[0_6px_30px_rgba(33,44,92,.07)] focus-within:border-indigo-400/70"
           >
+            {quote && !sending && (
+              <Quoted item={quote} cancel={() => selectQuote()} />
+            )}
             <input
               hidden
               type="file"
