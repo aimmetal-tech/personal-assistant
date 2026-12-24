@@ -167,6 +167,8 @@ const toolbarIcon =
   "size-11 md:size-9 md:mx-1 rounded-xl text-muted-foreground hover:text-foreground";
 const navRow =
   "flex items-center h-11 w-full gap-3 px-3 text-left text-sm rounded-xl hover:bg-accent";
+// Extend the scrollport under both controls while keeping its logical viewport unchanged.
+const overlap = 112;
 const main = { id: "main", title: "主对话", pending: false, titling: false };
 type Action = { kind: "rename" | "delete"; row: Conversation };
 export function Chat(props: Props) {
@@ -554,13 +556,34 @@ function Pane({
     overscan: 4,
     getItemKey: (i) => turns[i]?.seq ?? "pending",
     anchorTo: "end",
+    paddingStart: overlap,
+    paddingEnd: overlap,
+    scrollPaddingStart: overlap,
+    scrollPaddingEnd: overlap,
   });
   const relative = useRef(0);
+  useLayoutEffect(() => {
+    const log = scroller.current!;
+    let previousHeight = log.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const height = log.clientHeight;
+      if (
+        height &&
+        height < previousHeight &&
+        log.scrollHeight - log.scrollTop <= previousHeight + 1
+      ) {
+        list.scrollToEnd();
+      }
+      previousHeight = height;
+    });
+    resize.observe(log);
+    return () => resize.disconnect();
+  }, [list]);
   const latest = useCallback(
     async (anchor?: number, preserve = false, sent = false) => {
       let offset = !ready ? (initial.current?.offset ?? 0) : 0;
       if (preserve) {
-        const position = list.scrollOffset ?? 0;
+        const position = (list.scrollOffset ?? 0) + overlap;
         const row = list.getVirtualItems().find((v) => v.end > position);
         if (
           row &&
@@ -724,7 +747,7 @@ function Pane({
     }
     const log = scroller.current!;
     const pageContext: PageContext = {
-      visible_messages: visibleMessages(log),
+      visible_messages: visibleMessages(log, overlap),
       quoted_message:
         !choice && quote ? { seq: quote.seq, role: quote.role } : undefined,
       last_preview: lastPreview.current,
@@ -814,7 +837,7 @@ function Pane({
   const items = list.getVirtualItems();
   const snapshot = useRef<Saved>({ draft: "", offset: 0 });
   useLayoutEffect(() => {
-    const pos = list.scrollOffset ?? 0;
+    const pos = (list.scrollOffset ?? 0) + overlap;
     const first = list.getVirtualItems().find((i) => i.end > pos);
     snapshot.current = {
       retry: retry.current,
@@ -910,7 +933,13 @@ function Pane({
           </div>
         </aside>
       </motion.div>
-      <main className="@container relative flex flex-col flex-1 min-w-0">
+      <main
+        className={cn(
+          "@container relative flex flex-col flex-1 min-w-0",
+          !empty && "chat-timeline",
+        )}
+        style={{ "--overlap": overlap + "px" } as React.CSSProperties}
+      >
         <header className="relative grid grid-cols-2 items-start px-3 h-[120px] sm:h-32 shrink-0">
           <div className="flex items-center h-16 min-w-0 pr-[60px] sm:pr-16">
             <motion.div
@@ -1103,7 +1132,7 @@ function Pane({
             "mx-auto pb-6 relative",
             empty
               ? "w-full max-w-3xl px-4 my-auto overflow-y-auto pt-3 sm:pb-24"
-              : "chat-column",
+              : "chat-column chat-composer",
           )}
         >
           {greeting && (
@@ -1189,7 +1218,7 @@ function Pane({
               e.preventDefault();
               void submit();
             }}
-            className="rounded-[24px] border bg-background p-3 shadow-[0_6px_30px_rgba(33,44,92,.07)] focus-within:border-indigo-400/70"
+            className="rounded-[26px] border bg-background p-3 shadow-[0_4px_20px_rgba(33,44,92,.09)] focus-within:border-indigo-400/70"
           >
             {quote && !sending && (
               <Quoted item={quote} cancel={() => selectQuote()} />

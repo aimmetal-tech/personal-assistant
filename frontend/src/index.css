@@ -98,6 +98,80 @@
   width: min(46rem, 100cqi - 2rem);
 }
 
+/* Keep the list in normal flow as the composer grows. Blur only the two
+   overlapping strips, leaving the controls and the reading area sharp. */
+.chat-timeline > [role="log"] {
+  margin-block: calc(-1 * var(--overlap));
+  scroll-padding-block: var(--overlap);
+  isolation: isolate;
+}
+/* Catch pointer hits over obscured messages without intercepting scrolling. */
+.chat-timeline > [role="log"]::before,
+.chat-timeline > [role="log"]::after {
+  content: "";
+  display: block;
+  position: sticky;
+  z-index: 1;
+  height: var(--overlap);
+}
+.chat-timeline > [role="log"]::before {
+  top: 0;
+  margin-bottom: calc(-1 * var(--overlap));
+}
+.chat-timeline > [role="log"]::after {
+  bottom: 0;
+  margin-top: calc(-1 * var(--overlap));
+}
+.chat-timeline > header,
+.chat-composer {
+  z-index: 1;
+  pointer-events: none;
+}
+.chat-timeline > header button,
+.chat-composer > * {
+  pointer-events: auto;
+}
+.chat-timeline > header::before,
+.chat-composer::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset-inline: 0;
+  backdrop-filter: blur(6px);
+  background: linear-gradient(
+    var(--fade-direction),
+    var(--bg),
+    color-mix(in srgb, var(--bg) 50%, transparent) 45%,
+    transparent
+  );
+}
+.chat-timeline > header::before {
+  --fade-direction: to bottom;
+  bottom: 0;
+  height: var(--overlap);
+  mask-image: linear-gradient(to bottom, black, #000a 32%, transparent 100%);
+}
+.chat-composer::before {
+  --fade-direction: to top;
+  left: 50%;
+  translate: -50%;
+  width: 100cqi;
+  top: -32px;
+  height: calc(var(--overlap) + 32px);
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #0004 22%,
+    #000e 65%,
+    black 95%
+  );
+}
+.chat-composer > form {
+  background: color-mix(in srgb, var(--bg) 95%, transparent);
+  backdrop-filter: blur(14px);
+}
+
 .reply-markdown {
   width: fit-content;
   max-width: min(100%, var(--reply-width));

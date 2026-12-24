@@ -249,6 +249,42 @@ test("navigate a thousand real turns without mounting the full timeline", async 
   // The new greeting follows the 1,000 seeded exchanges.
   const older = log.locator('[data-seq="951"]');
   await expect(older).toBeAttached();
+  const composer = page.locator(".chat-composer");
+  const header = page.locator("main header");
+  for (const layer of [header, composer]) {
+    const overlay = await layer.evaluate((el) => {
+      const style = getComputedStyle(el, "::before");
+      const box = el.getBoundingClientRect();
+      const list = el
+        .closest("main")!
+        .querySelector('[role="log"]')!
+        .getBoundingClientRect();
+      return {
+        blur: style.backdropFilter,
+        mask: style.maskImage,
+        overlap:
+          Math.min(box.bottom, list.bottom) - Math.max(box.top, list.top),
+      };
+    });
+    expect(overlay.blur).toContain("blur(");
+    expect(overlay.mask).toContain("linear-gradient");
+    expect(overlay.overlap).toBeGreaterThan(80);
+  }
+  expect(
+    await log.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return (
+        document.elementFromPoint(
+          rect.left + rect.width / 2 - 180,
+          rect.top + 32,
+        ) === el
+      );
+    }),
+  ).toBe(true);
+  await page.screenshot({
+    path: test.info().outputPath("timeline-edges.png"),
+    animations: "disabled",
+  });
   await expect(log.locator('[data-seq="952"]')).toBeInViewport();
   await log.evaluate((el) => {
     el.scrollBy(0, -180);
@@ -696,6 +732,20 @@ test("sidebar reflows continuously and new replies fade into safe Markdown", asy
   await expect(body.locator("script,img")).toHaveCount(0);
   await expect(log.getByText(/## 周末计划/)).toHaveCount(1);
   await expect(body.locator("..")).toHaveCSS("opacity", "1");
+  await input.fill("第一行\n第二行\n第三行");
+  await expect
+    .poll(async () =>
+      body.evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom <=
+          el
+            .closest("main")!
+            .querySelector(".chat-composer form")!
+            .getBoundingClientRect().top,
+      ),
+    )
+    .toBe(true);
+  await input.clear();
   expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );

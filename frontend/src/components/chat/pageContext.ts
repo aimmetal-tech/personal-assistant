@@ -19,7 +19,7 @@ export type PageContext = {
   shortcuts: boolean;
 };
 
-export function visibleMessages(log: HTMLElement) {
+export function visibleMessages(log: HTMLElement, overlap: number) {
   const { top, bottom } = log.getBoundingClientRect();
   const seen = new Map<string, Location>();
   for (const element of log.querySelectorAll<HTMLElement>(
@@ -27,7 +27,13 @@ export function visibleMessages(log: HTMLElement) {
   )) {
     const seq = Number(element.closest<HTMLElement>("[data-seq]")?.dataset.seq);
     const box = element.getBoundingClientRect();
-    if (!seq || !box.height || box.bottom <= top || box.top >= bottom) continue;
+    if (
+      !seq ||
+      !box.height ||
+      box.bottom <= top + overlap ||
+      box.top >= bottom - overlap
+    )
+      continue;
     const role = element.dataset.messageRole as Location["role"];
     seen.set(seq + role, { seq, role });
   }
