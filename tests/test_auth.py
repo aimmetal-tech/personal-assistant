@@ -373,9 +373,26 @@ async def test_reset_isolated_per_account(tmp_path, monkeypatch):
             assert (await client.post("/api/conversations", json={})).is_success
             (account.root / "memory.sqlite").write_bytes(b"personal")
         first, second = accounts
+        models = {
+            "LLM_API_KEY": "second-key",
+            "LLM_BASE_URL": "https://example.org",
+            "LLM_MODEL": "chat",
+            "EMBEDDING_API_KEY": "embed-key",
+            "DASHSCOPE_INTENT_MODEL": "intent",
+            "PROVIDERS": {
+                "p": {"name": "model", "url": "https://example.org", "key": "second-key"}
+            },
+            "BINDINGS": {"LLM": "p"},
+        }
+        second.save({**models, "WEB_PROFILE": {"version": 1}, "TAVILY_API_KEY": "search"})
+        with db:
+            db.execute("UPDATE users SET enabled=0 WHERE id=?", (second.uid,))
         assert (await client.post("/api/assistant/reset", json={"confirm": True})).is_success
         assert (await client.get("/api/auth/me")).json()["uid"] == second.uid
-        assert set(second.load()) == {"WEB_INSTANCE"}
+        fresh = second.load()
+        assert fresh.pop("WEB_INSTANCE")
+        assert fresh == models
+        assert not fresh.enabled
         assert not (second.root / "memory.sqlite").exists()
         assert not (second.root / "checkpoints.sqlite").exists()
         assert first.load()["LLM_API_KEY"] == "private"

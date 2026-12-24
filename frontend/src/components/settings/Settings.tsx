@@ -699,10 +699,11 @@ export function Settings({
                     <DialogContent className="sm:max-w-sm">
                       <DialogTitle>重置夸夸？</DialogTitle>
                       <DialogDescription>
-                        将永久删除主对话、所有旁聊、个人资料、长期记忆、后台归纳、日程、待办、笔记和已保存的服务商、模型及密钥。
+                        将永久删除所有对话、附件、记忆、个人资料、日程、待办、笔记、订阅和
+                        Tavily 配置，重置夸夸的名字和沟通偏好。
                         {!c.user && "本机终端共用的助理资料也会删除。"}
-                        此操作无法撤销。{c.user && "登录账号保留。"}
-                        重置后将重新进入引导。
+                        此操作无法撤销。{c.user && "登录账号、"}
+                        模型配置、服务商和模型密钥会保留。重置后将重新进入引导。
                       </DialogDescription>
                       {error && (
                         <p role="alert" className="text-destructive">

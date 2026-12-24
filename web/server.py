@@ -197,12 +197,16 @@ async def chat(timeline, source, text, settings, account=None):
     return JSONResponse({"reply": reply, "seq": seq})
 
 
-def reset_assistant(directory, account, instance):
+def reset_assistant(directory, account, instance, saved):
     # Persist the reset intent before deleting files so interrupted resets can finish on reload.
     save = account.save if account else write_settings
     try:
         with exclusive(directory, "memory-worker"), exclusive(directory, "cli"):
-            fresh = {"WEB_INSTANCE": instance}
+            model_keys = {"PROVIDERS", "BINDINGS"}.union(*GROUPS.values())
+            fresh = {key: saved[key] for key in model_keys if key in saved}
+            fresh["WEB_INSTANCE"] = instance
+            if profile.view(saved)["tested"]:
+                fresh["WEB_PROFILE"] = {"tested": saved["WEB_PROFILE"]["tested"]}
             save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
             for name in (
                 "checkpoints",
@@ -217,9 +221,6 @@ def reset_assistant(directory, account, instance):
                     (directory / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
             if (directory / "files").is_dir():
                 shutil.rmtree(directory / "files")
-            if account:
-                with account.db:
-                    account.db.execute("UPDATE users SET enabled=1 WHERE id=?", (account.uid,))
             save(fresh)
     except (OSError, sqlite3.Error) as error:
         raise AssistantError("重置未完成，请关闭占用资料的程序并刷新重试") from error
@@ -454,7 +455,7 @@ def create_app(host, *, root=None):
             if saved.get("RESETTING"):
                 if saved["RESETTING"] != (account.uid if account else str(directory.resolve())):
                     raise AssistantError("请先在原资料目录完成夸夸重置")
-                reset_assistant(directory, account, instance)
+                reset_assistant(directory, account, instance, saved)
             if (
                 not (path == "/api/profile" and request.method == "GET")
                 and request.headers.get("x-kuakua-instance", "") != instance
@@ -469,7 +470,7 @@ def create_app(host, *, root=None):
                     or any(folder == directory for folder, _ in titles)
                 ):
                     raise Conflict("夸夸正在处理请求，请稍后重试")
-                reset_assistant(directory, account, uuid4().hex)
+                reset_assistant(directory, account, uuid4().hex, saved)
                 publish(directory, {"type": "reset"})
                 return JSONResponse({})
             if "thread" in request.query_params:

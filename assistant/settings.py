@@ -60,7 +60,11 @@ class UserSettings(dict):
 
     @property
     def ready(self):
-        return self.enabled and bool(self.get("LLM_API_KEY") and self.get("EMBEDDING_API_KEY"))
+        return (
+            self.enabled
+            and not self.get("RESETTING")
+            and bool(self.get("LLM_API_KEY") and self.get("EMBEDDING_API_KEY"))
+        )
 
 
 def service(group, *, saved=None):

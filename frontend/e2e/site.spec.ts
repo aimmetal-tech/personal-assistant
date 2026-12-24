@@ -31,7 +31,7 @@ async function register(
   await expect(page).toHaveURL("/");
   await guide(page);
 }
-async function guide(page: Page) {
+async function guide(page: Page, reuseModel = false) {
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await expect(
@@ -73,16 +73,20 @@ async function guide(page: Page) {
   await click("跳过");
   await click("简洁直接");
   await click("继续");
-  await expect(page.getByRole("button", { name: "测试连接" })).toBeDisabled();
-  await click("配置对话模型");
-  await click("百炼");
-  await page.getByLabel("API 地址").fill("https://198.18.1.150");
-  await page.getByLabel("API Key").fill("preview-only");
-  await click("保存");
-  await page.getByRole("combobox", { name: "选择模型" }).click();
-  await page.getByPlaceholder("搜索或输入模型 ID…").fill("preview-chat");
-  await page.getByRole("option", { name: /preview-chat/ }).click();
-  await click("保存");
+  if (reuseModel) {
+    await expect(page.getByText("preview-chat", { exact: true })).toBeVisible();
+  } else {
+    await expect(page.getByRole("button", { name: "测试连接" })).toBeDisabled();
+    await click("配置对话模型");
+    await click("百炼");
+    await page.getByLabel("API 地址").fill("https://198.18.1.150");
+    await page.getByLabel("API Key").fill("preview-only");
+    await click("保存");
+    await page.getByRole("combobox", { name: "选择模型" }).click();
+    await page.getByPlaceholder("搜索或输入模型 ID…").fill("preview-chat");
+    await page.getByRole("option", { name: /preview-chat/ }).click();
+    await click("保存");
+  }
   await expect(page.getByRole("status")).toHaveText("连接成功");
   await click("继续");
   await click("稍后开启");
@@ -480,12 +484,13 @@ test("reset clears the account assistant and repeats onboarding once", async ({
   await click("设置");
   await click("个人资料");
   await click("重置夸夸");
+  await expect(page.getByText(/模型密钥会保留/)).toBeVisible();
   await click("取消");
   await expect(page.getByLabel("你的称呼")).toHaveValue("小明");
   await click("重置夸夸");
   await click("确认重置");
   await expect(page.getByLabel("你的称呼")).toHaveValue("");
-  await guide(page);
+  await guide(page, true);
   await expect(
     page.getByRole("button", { name: "新旁聊", exact: true }),
   ).toHaveCount(0);

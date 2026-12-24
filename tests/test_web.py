@@ -129,14 +129,13 @@ async def test_web_onboarding(browser, monkeypatch):
     assert (await browser.post(reset, json={})).status_code == 400
     assert (await browser.post(reset, json={"confirm": True})).is_success
     fresh = (await browser.get("/api/profile")).json()
-    assert fresh["step"] == 2 and not fresh["tested"] and not fresh["completed"]
+    assert fresh["step"] == 2 and fresh["tested"] and not fresh["completed"]
     assert fresh["fields"]["userName"] == "" and fresh["fields"]["assistantName"] == "夸夸"
     assert (await browser.put("/api/profile", json=profile)).status_code == 409
     browser.headers["X-Kuakua-Instance"] = fresh["instance"]
     assert not (await browser.get("/api/history")).json()["turns"]
     assert (await browser.put("/api/profile", json=profile)).is_success
-    assert (await browser.post("/api/settings/LLM", json=payload)).is_success
-    assert (await browser.post(check, json={})).is_success
+    assert settings.read_settings()["LLM_API_KEY"] == "new-key"
     assert (await browser.post(finish, json={})).json()["greeting"]
     Model.reply = ""
     assert (await browser.post(greeting, json={})).status_code == 400
@@ -707,6 +706,8 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
     args = {"confirm": True}
     for name in ("tools", "dreams", "memory"):
         (root / f"{name}.sqlite").write_bytes(b"old")
+    models = {"OLLAMA_MODEL": "local", "JUDGE_MODELS": ["a", "b", "c"], "LLM_API_KEY": "saved"}
+    settings.write_settings({**models, "WEB_PROFILE": {"tested": "stale"}})
     (root / "other.txt").write_text("keep")
     with server.exclusive(root, "memory-worker"):
         assert (await browser.post(reset, json=args)).status_code == 400
@@ -730,7 +731,9 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
         assert (await browser.get("/api/profile")).status_code == 400
         assert (other / "memory.sqlite").read_bytes() == b"keep"
     assert (await browser.get("/api/profile")).is_success
-    assert set(settings.read_settings()) == {"WEB_INSTANCE"}
+    saved = settings.read_settings()
+    assert saved.pop("WEB_INSTANCE")
+    assert saved == models
     assert (root / "other.txt").read_text() == "keep"
     for name in ("tools", "dreams", "memory", "checkpoints"):
         assert not list(root.glob(f"{name}.sqlite*"))
