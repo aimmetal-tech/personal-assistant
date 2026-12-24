@@ -374,7 +374,6 @@ class Timeline:
         revoked = self.revoked()
         outdated = set()
         self.changed = set()
-        private = set()
         self.excluded = set()
         self.boundary = 0
         path = self.root / "memory.sqlite"
@@ -383,12 +382,6 @@ class Timeline:
                 for n, tags in db.execute("SELECT id,topics FROM exclusions ORDER BY id"):
                     self.boundary = n
                     self.excluded.update(json.loads(tags))
-                private.update(
-                    s
-                    for (s,) in db.execute(
-                        "SELECT source FROM facts UNION SELECT source FROM repetitions"
-                    )
-                )
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='expiry'").fetchone():
                     outdated.update(
                         row[0]
@@ -446,15 +439,14 @@ class Timeline:
                     "UPDATE conversations SET summary='',revision=revision+1 WHERE id IN (SELECT conversation FROM web_turns WHERE source=?)",
                     [(v,) for v in invalid - already],
                 )
-        return self.affected(private), already | invalid
+        return already | invalid
 
     def restore(self, text, day):
-        private, invalid = self.refresh(day)
+        invalid = self.refresh(day)
         self.day = day
         self.viewed = []
         outputs = files.outputs(self.root, self.cid)
         self.links = set()
-        self.private_replies = {}
         self.calendar_candidates = {}
         state = self.db.execute("SELECT * FROM conversations WHERE id=?", (self.cid,)).fetchone()
         self.revision = state["revision"]
@@ -471,8 +463,6 @@ class Timeline:
                 topic_keys(row["request"] + row["reply"])
             ):
                 continue
-            if source in private and row["reply"]:
-                self.private_replies.setdefault(row["reply"], set()).add(source)
             self.window.append(row["seq"])
             group = self.sequence(source)
             if not row["request"]:
@@ -592,7 +582,6 @@ class Timeline:
     def finish(self, result):
         source = result["source"]
         through = result["through"]
-        self.links.update(self.private_replies.get(result["messages"][-1].text, ()))
         last = self.window[through - 1] if through else self.through
         with self.db:
             self.db.execute(

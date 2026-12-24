@@ -78,3 +78,67 @@ async def test_read_compressed_tools(tmp_path):
             side.restore("test", "today")
             with pytest.raises(ToolException):
                 await web_tools(side, {})["history_read"].ainvoke(args)
+
+
+async def test_digest_waits_for_inflight_main_turn(tmp_path):
+    import asyncio
+
+    from assistant import feeds
+    from web.digests import report
+
+    gate = asyncio.Lock()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Model:
+        calls = ()
+
+        async def ask(self, *args):
+            started.set()
+            await release.wait()
+            return AIMessage('[{"n":1,"summary":"今日摘要"}]')
+
+    with closing(Timeline(tmp_path)) as t, closing(feeds.database(tmp_path)) as db:
+        feeds.schedule(db, True, "00:00", "")
+        with db:
+            db.execute(
+                "INSERT INTO feeds(id,title,url,enabled) VALUES('x','test','https://example.org',1)"
+            )
+            feeds.record(db, "x", {"x": ("news", "https://example.org", "update")})
+        task = asyncio.create_task(report(db, t, Model(), {}, main_lock=gate))
+        await asyncio.wait_for(started.wait(), 2)
+        async with gate:
+            state = t.begin("chat", "hi", "2026-12-24")
+            release.set()
+            await asyncio.sleep(0)
+            assert not task.done()
+            t.finish(
+                {**state, "messages": [AIMessage("hello")], "source": "chat", "dependencies": {}}
+            )
+        assert await task
+        assert [r["kind"] for r in t.history()["turns"]] == ["chat", "digest"]
+
+
+def test_migrate_legacy_then_continue_with_old_writer(tmp_path):
+    import sqlite3
+
+    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as db:
+        db.executescript("""
+        CREATE TABLE web_turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,conversation TEXT DEFAULT 'main',source TEXT UNIQUE,day TEXT,request TEXT,reply TEXT,status TEXT,updated REAL,operations TEXT DEFAULT '[]',sent_at REAL,attachments TEXT DEFAULT '[]');
+        INSERT INTO web_turns(source,day,request,reply,status) VALUES('greeting:old','2026-12-23','','你好','done'),('digest:old','2026-12-23','','日报','done'),('chat','2026-12-23','展开第二条','好的','done');
+        """)
+    for _ in range(2):
+        with closing(Timeline(tmp_path)) as t:
+            assert [m.type for m in t.restore("继续", "2026-12-23")["messages"]] == [
+                "ai",
+                "ai",
+                "human",
+                "ai",
+            ]
+    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as db, db:
+        db.execute(
+            "INSERT INTO web_turns(source,day,request,status) VALUES('rollback','2026-12-23','旧版请求','running')"
+        )
+        db.execute("UPDATE web_turns SET reply='旧版回复',status='done' WHERE source='rollback'")
+    with closing(Timeline(tmp_path)) as t:
+        assert [m.text for m in t.sequence("rollback")] == ["旧版请求", "旧版回复"]

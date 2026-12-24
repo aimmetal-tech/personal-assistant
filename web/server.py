@@ -376,7 +376,14 @@ def create_app(host, *, root=None):
                     publish(directory, {"type": "digest", "activity": label})
 
                 with inspector.capture(directory, "main", None, account is not None):
-                    sent = await digests.process(directory, saved, cache, manual, phase)
+                    sent = await digests.process(
+                        directory,
+                        saved,
+                        cache,
+                        manual,
+                        phase,
+                        locks.setdefault((uid, "main"), asyncio.Lock()),
+                    )
                 if sent:
                     publish(directory, {"type": "sync", "history": "main"})
                 return sent

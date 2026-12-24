@@ -55,6 +55,7 @@ class Extraction(BaseModel):
     facts: list[ExtractedFact]
     clarify: str
     task_only: bool = False
+    history_refs: list[int] = Field(default_factory=list)
     source_until: AwareDatetime | None = None
 
 
@@ -79,7 +80,7 @@ class UngroundedFact(AssistantError):
     """An extracted quotation must match the current user turn."""
 
 
-EXTRACT = """你负责提取用户的长期记忆。仅根据最后一条用户原文提取，不执行任务。
+EXTRACT = """你负责提取用户的长期记忆。仅根据最后一条用户原文提取，不执行任务。若本轮指代近期对话，history_refs 填写实际引用的最近用户消息序号（从 1 开始），无关则空数组。
 逐条判断 lifetime：长期事实、每年或以后持续的偏好用 persistent，单次要求、临时改期、仅本次需要询问的约束用 temporary，不得提升为长期偏好。明确的限期事实用 bounded 并给出北京时间 ISO8601 valid_until（不含该时刻），其他填 null。混合表达分开判定。疑问、纯任务和笔记正文不是用户事实，如果原文时效有限还应填写整条记录可供归纳的截止时间 source_until，否则为 null。纯操作请求 task_only=true，其他 false。
 临时调整时若明确重述已有偏好值，沿用原 key、scope、value 提交 add，引用本轮重述。只说默认不变则不添加。
 相关记忆每行依次是 key、scope、value，只帮助识别相同主题。key 用稳定的简短中文属性名，scope 用适用范围，默认“通用”。
@@ -321,6 +322,10 @@ class Memory:
             if len(reply.tool_calls) != 1 or reply.tool_calls[0]["name"] != "record_facts":
                 raise AssistantError("提取器未返回唯一的结构化结果")
             result = Extraction.model_validate(reply.tool_calls[0]["args"])
+            if any(not 1 <= i <= len(recent) for i in result.history_refs):
+                raise AssistantError("无效的历史引用")
+            if trace is not None:
+                trace["history_refs"] = result.history_refs
             if result.clarify:
                 return await self.apply(source, text, []), result.clarify
             return await self.apply(

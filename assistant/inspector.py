@@ -89,6 +89,13 @@ def capture(root, cid, source, production):
         current.reset(token)
 
 
+def bind_source(source):
+    ctx = current.get()
+    if ctx:
+        root, cid, _, epoch, production = ctx
+        current.set((root, cid, source, epoch, production))
+
+
 def record(event):
     context = current.get()
     if not context:

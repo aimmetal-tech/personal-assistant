@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from assistant import AssistantError, feeds
+from assistant import AssistantError, feeds, inspector
 from assistant.__main__ import SERVICE_ERRORS
 from assistant.memory import Memory, topic_keys
 from assistant.model import Usage, chat_model
@@ -61,7 +61,7 @@ async def refresh(db, cache):
                 )
 
 
-async def report(db, timeline, usage, fields, manual=False):
+async def report(db, timeline, usage, fields, manual=False, main_lock=None):
     now = datetime.now(feeds.TZ)
     day = now.date().isoformat()
     prefs = db.execute("SELECT * FROM prefs").fetchone()
@@ -90,6 +90,7 @@ async def report(db, timeline, usage, fields, manual=False):
         for r in items
     }
     source = "digest:" + key
+    inspector.bind_source(source)
     with db:
         if not db.execute(
             "INSERT OR IGNORE INTO reports VALUES(?,'running',NULL,NULL)", (key,)
@@ -119,15 +120,23 @@ async def report(db, timeline, usage, fields, manual=False):
             link = item["link"].replace(")", "%29").replace("(", "%28")
             lines.append(f"**[{title}]({link})** · {item['source']}\n{selected[item['n']]}")
         body = "\n\n".join(lines)
-        if prefs != db.execute("SELECT * FROM prefs").fetchone() or any(
-            not db.execute(
-                "SELECT 1 FROM articles a JOIN feeds f ON f.id=a.feed WHERE a.feed=? AND guid=? AND seen=? AND f.enabled=1",
-                identities[r["n"]],
-            ).fetchone()
-            for r in included
-        ):
-            return False
-        timeline.add_exchange(source, day, "", body)
+        async with main_lock or asyncio.Lock():
+            if (
+                timeline.opening()
+                or timeline.db.execute(
+                    "SELECT 1 FROM web_turns WHERE conversation='main' AND status='running'"
+                ).fetchone()
+            ):
+                return False
+            if prefs != db.execute("SELECT * FROM prefs").fetchone() or any(
+                not db.execute(
+                    "SELECT 1 FROM articles a JOIN feeds f ON f.id=a.feed WHERE a.feed=? AND guid=? AND seen=? AND f.enabled=1",
+                    identities[r["n"]],
+                ).fetchone()
+                for r in included
+            ):
+                return False
+            timeline.add_exchange(source, day, "", body)
         with db:
             if not manual:
                 db.executemany(
@@ -166,7 +175,7 @@ def interests(root, fields, focus):
     return {**fields, "interests": matches[:4]} if matches else fields
 
 
-async def process(root, saved, cache, manual, phase):
+async def process(root, saved, cache, manual, phase, main_lock=None):
     profile = saved["WEB_PROFILE"]
     with closing(feeds.database(root)) as db, closing(Timeline(root)) as timeline:
         prefs = db.execute("SELECT * FROM prefs").fetchone()
@@ -196,7 +205,12 @@ async def process(root, saved, cache, manual, phase):
             ):
                 phase("digest")
                 return await report(
-                    db, timeline, usage, interests(root, profile["fields"], prefs["focus"]), manual
+                    db,
+                    timeline,
+                    usage,
+                    interests(root, profile["fields"], prefs["focus"]),
+                    manual,
+                    main_lock,
                 )
             return False
 

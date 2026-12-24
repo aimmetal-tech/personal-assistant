@@ -149,9 +149,9 @@ async def test_explicit_followup_rule_and_later_forgetting_are_preserved(embeddi
         "从下周一起，若缺地点请先询问我。",
     ],
 )
-def test_explicit_instruction_survives_other_dated_tasks(text):
+async def test_explicit_instruction_survives_other_dated_tasks(text, embeddings):
     rule = change("若缺地点请先询问我")
-    assert rule.lifetime == "persistent"
+    await check_scope(embeddings, text, rule, False)
 
 
 @pytest.mark.parametrize(
@@ -425,9 +425,9 @@ async def test_single_dated_change_never_promoted(when, embeddings):
         store.close()
 
 
-def test_yearly_schedule_is_standing():
+async def test_yearly_schedule_is_standing(embeddings):
     pref = change("复习算法90分钟").model_copy(update={"evidence": "90分钟"})
-    assert pref.lifetime == "persistent"
+    await check_scope(embeddings, "请记住，我每年12月22日都复习算法90分钟。", pref, False)
 
 
 async def check_scope(embeddings, text, fact, temporary):

@@ -9,7 +9,7 @@ from assistant.memory import topic_keys
 
 def install_history(register, t):
     def matches(query="", mid=None):
-        _, invalid = t.refresh(t.day)
+        invalid = t.refresh(t.day)
         for r in t.db.execute(
             """SELECT m.id,m.role,m.content,m.meta,t.source,t.day,t.request,t.reply,t.attachments
             FROM web_turns t JOIN web_messages m USING(source)

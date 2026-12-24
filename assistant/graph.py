@@ -146,7 +146,8 @@ class Assistant:
             if self.timeline:
                 self.timeline.set_activity("memory")
             self.vector = (await self.memory.client.embed([text]))[0]
-            recent = [m.text for m in history if isinstance(m, HumanMessage)][-2:]
+            related = [m for m in history if isinstance(m, HumanMessage)][-6:]
+            recent = [m.text for m in related]
             before = len(self.usage.calls)
             updates, self.clarify = await self.memory.observe(
                 self.usage,
@@ -157,6 +158,13 @@ class Assistant:
                 trace=self.trace,
                 day=state["day"],
             )
+            if self.timeline:
+                dependencies = {
+                    **dependencies,
+                    state["source"]: [
+                        related[i - 1].id for i in self.trace.get("history_refs", [])
+                    ],
+                }
             self.trace["extracted"] = len(self.usage.calls) != before
         if self.timeline and updates:
             state.update(self.timeline.restore(text, state["day"]))

@@ -109,6 +109,7 @@ digital-assistant/
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
+|   |-- sequence_probe.py         v0.0.5 与新版消息回放和检查器对照
 |   |-- timeline_probe.py         持续对话离线回放、新旧存储与遗忘对照
 |   |-- always_on.py              隔离合成演练和原记录离线复核
 |   |-- always_on_bench.py        同盘长对话和后台归纳开关配对量化
@@ -166,3 +167,5 @@ digital-assistant/
 - `uv run --locked python -m evals.judge` 提供 `check`、`run --preset calibration`、`run --preset dual-178`、`report --run`。先用开发样例校准，正式运行前加 `--dry-run` 核验来源。只向专用裁判服务发送必要的合成证据，保留原评分。用 `uv run --locked python -m pytest -q tests/test_judge_evidence.py` 离线复算发布表。
 - docs/results/judge/ 保留原始自动判定和分歧标记。docs/JUDGE_EVALUATION.md 按模型、题号另列复核依据与结论，区分泄露已撤销信息和主动提及无关记忆。
 - 每轮完成后通过测试、Lint、格式和 Codex 子智能体代码审核。检查状态、工作区及暂存差异，只提交本轮文件，采用 Conventional Commits。
+
+- 运行 `uv run --locked python -m evals.sequence_probe` 进行本机合成消息对照，需本地 v0.0.5 标签。设置 → 开发者选项可开启后续 Web 请求检查。

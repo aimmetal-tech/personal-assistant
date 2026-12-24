@@ -192,7 +192,7 @@ async def test_web_forget_and_repetition_across_restart(tmp_path, embeddings):
         await mem.apply("echo", "七点", [pref])
         for source, text, refs in [
             ("answer", "几点", ["pref"]),
-            ("repeat", "再说一遍", []),
+            ("repeat", "再说一遍", ["answer"]),
             ("other", "明天英语课", []),
         ]:
             state = tl.begin(source, text, DAY)
@@ -200,7 +200,15 @@ async def test_web_forget_and_repetition_across_restart(tmp_path, embeddings):
                 {
                     **state,
                     "source": source,
-                    "messages": [AIMessage("七点" if source != "other" else "有课")],
+                    "messages": [
+                        AIMessage(
+                            "早晨七时"
+                            if source == "repeat"
+                            else "七点"
+                            if source == "answer"
+                            else "有课"
+                        )
+                    ],
                     "dependencies": {source: refs},
                 }
             )
