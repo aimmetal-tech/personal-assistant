@@ -475,6 +475,97 @@ test("chat icon grid and header alignment at four viewport sizes", async ({
   }
 });
 
+test("assistant bubbles fit short replies and cap long Markdown without clipping", async ({
+  page,
+}) => {
+  await register(page);
+  const text = [
+    "我会先讲清楚一个关键选择，再用结果说明它为什么值得做。这样面试官看简历时能迅速找到重点，追问时你也有细节可以展开。",
+    "",
+    "**简历上留三件事**",
+    "",
+    "- **场景**，团队遇到了什么具体问题？",
+    "- **行动**，你做了哪个关键决定？当时还有哪些可选方案？",
+    "- **结果**，用能核实的数据说明变化。没有数据时，可以写清楚验收方式。",
+    "",
+    "举个例子，介绍最近做的消息引用功能时，可以先说用户翻到旧消息后遇到的困难，再解释如何定位原文，最后讲一讲你如何验证它在长对话里仍然可用。",
+  ].join("\n");
+  await page.route("**/api/history*", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.turns = [
+      {
+        seq: 1,
+        kind: "chat",
+        day: "2026-12-24",
+        request: "可以帮我看看简历吗？",
+        reply: "当然可以。",
+        status: "done",
+      },
+      {
+        seq: 2,
+        kind: "chat",
+        day: "2026-12-24",
+        request: "项目经历怎么写才清楚？",
+        reply: text,
+        status: "done",
+      },
+    ];
+    await route.fulfill({ response, json });
+  });
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.reload();
+  const log = page.getByRole("log"),
+    replies = log.locator(".reply-markdown");
+  await expect(replies).toHaveCount(2);
+  const short = replies.first(),
+    long = replies.last();
+  const width = async (el: typeof short) =>
+    el.evaluate((node) => node.getBoundingClientRect().width);
+  expect(await width(long)).toBeLessThanOrEqual(612);
+  expect(await width(long)).toBeGreaterThan(580);
+  expect(await width(short)).toBeLessThan(140);
+  for (const bubble of [short, long]) {
+    await expect(bubble).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await bubble.hover();
+    const distance = await bubble.evaluate(
+      (node) =>
+        node
+          .closest("article")!
+          .querySelector('[aria-label="引用助理消息"]')!
+          .getBoundingClientRect().left - node.getBoundingClientRect().right,
+    );
+    expect(distance).toBeGreaterThanOrEqual(-1);
+    expect(distance).toBeLessThanOrEqual(8);
+  }
+  await page.mouse.move(1, 1);
+  await page.screenshot({
+    path: test.info().outputPath("bubbles-light.png"),
+    animations: "disabled",
+  });
+  const light = await long.evaluate(
+    (node) => getComputedStyle(node).backgroundColor,
+  );
+  await page.getByLabel("切换主题").click();
+  await expect(long).not.toHaveCSS("background-color", light);
+  await page.getByLabel("收起侧栏").click();
+  await expect(page.locator("main header")).toHaveCSS("width", "1920px");
+  await expect(long).toHaveCSS("width", "612px");
+  await page.screenshot({
+    path: test.info().outputPath("bubbles-dark.png"),
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await width(long)).toBeLessThanOrEqual(300);
+  expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.screenshot({
+    path: test.info().outputPath("bubbles-mobile.png"),
+    animations: "disabled",
+  });
+});
+
 test("sidebar reflows continuously and new replies fade into safe Markdown", async ({
   page,
 }) => {

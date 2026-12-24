@@ -26,7 +26,7 @@ export function Message({
         quote &&
           (user
             ? "pl-11 sm:pl-9 ml-auto w-fit max-w-[94%] [&>div[data-message-role=user]]:max-w-full"
-            : "pr-11 sm:pr-9"),
+            : "w-fit max-w-[min(100%,calc(var(--reply-width)+var(--action)))] pr-[var(--action)] [--action:2.75rem] sm:[--action:2.25rem]"),
       )}
     >
       {children}
@@ -34,7 +34,7 @@ export function Message({
         <div
           className={cn(
             "absolute",
-            user ? "left-0 top-1 sm:top-2" : "right-0 -top-2 sm:-top-1",
+            user ? "left-0 top-1 sm:top-2" : "right-0 top-0 sm:top-1",
           )}
         >
           <Button

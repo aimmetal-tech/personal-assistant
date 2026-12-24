@@ -30,6 +30,8 @@
   --brand: #505de0;
   --on-brand: white;
   --soft: #f6f7fb;
+  --reply: #ebedef;
+  --reply-width: 38.25rem;
   --line: #e2e5ee;
   --hover: #ebedfa;
   color-scheme: light;
@@ -41,6 +43,7 @@
   --dim: #a6aec4;
   --brand: #535ecd;
   --soft: #1e212d;
+  --reply: #252a36;
   --line: #34394a;
   --hover: #2b3044;
   color-scheme: dark;
@@ -91,14 +94,20 @@
 }
 
 .reply-markdown {
+  width: fit-content;
+  max-width: min(100%, var(--reply-width));
+  padding: 10px 15px;
+  border-radius: 22px;
+  background: var(--reply);
+  line-height: 1.5;
   overflow-wrap: anywhere;
   & > * + * {
-    margin-top: 0.8em;
+    margin-top: 0.65em;
   }
   & :is(h1, h2, h3, h4, h5, h6) {
     font-weight: 650;
     line-height: 1.45;
-    margin-top: 1.2em;
+    margin-top: 0.9em;
   }
   & > :first-child {
     margin-top: 0;
@@ -135,7 +144,7 @@
   }
   & blockquote {
     border-left: 3px solid var(--brand);
-    color: var(--dim);
+    color: color-mix(in srgb, var(--dim) 75%, var(--fg));
     padding-left: 1em;
   }
   & a {
@@ -166,7 +175,7 @@
   }
   & th,
   & td {
-    border: 1px solid var(--line);
+    border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent);
     padding: 0.4em 0.75em;
   }
   & th {

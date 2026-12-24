@@ -80,7 +80,7 @@ function TypingBubble() {
     <span
       role="status"
       aria-label="正在输入"
-      className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-2xl rounded-tl-sm bg-muted text-muted-foreground align-middle"
+      className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full bg-[var(--reply)] text-muted-foreground align-middle"
     >
       {[0, 1, 2].map((i) => (
         <span
@@ -1031,24 +1031,24 @@ function Pane({
                       </motion.div>
                     )}
                   </Message>
-                  <Message
-                    select={selectQuote}
-                    quote={
-                      t?.status === "done" && t.reply
-                        ? {
-                            seq: t.seq,
-                            role: "assistant",
-                            excerpt: t.reply.slice(0, 100),
-                          }
-                        : undefined
-                    }
-                  >
-                    {(!t || t.reply || t.status === "running") && (
-                      <div
-                        data-message-role={
-                          t?.status === "done" ? "assistant" : undefined
+                  {(!t || t.reply || t.status === "running") && (
+                    <div
+                      data-message-role={
+                        t?.status === "done" ? "assistant" : undefined
+                      }
+                      className="mt-4 text-[15px] min-w-0"
+                    >
+                      <Message
+                        select={selectQuote}
+                        quote={
+                          t?.status === "done" && t.reply
+                            ? {
+                                seq: t.seq,
+                                role: "assistant",
+                                excerpt: t.reply.slice(0, 100),
+                              }
+                            : undefined
                         }
-                        className="mt-6 text-[15px] leading-7 min-w-0"
                       >
                         {t?.reply ? (
                           <Reply text={t.reply} fresh={t.seq === reveal}>
@@ -1057,39 +1057,39 @@ function Pane({
                         ) : (
                           <TypingBubble />
                         )}
-                        {t?.kind === "greeting" &&
-                          index === turns.length - 1 &&
-                          !page.next_after &&
-                          !sending &&
-                          !page.pending && (
-                            <NameChoices
-                              options={
-                                t.choices ?? [
-                                  ...new Set([name, "夸夸", "小满", "小舟"]),
-                                ]
-                              }
-                              choose={(v) => void submit(v)}
-                            />
-                          )}
-                      </div>
-                    )}
-                    {t?.trace_id && (
-                      <button
-                        className="text-xs text-muted-foreground mt-2 hover:underline"
-                        onClick={() => inspect(t.trace_id)}
-                      >
-                        查看上下文
-                      </button>
-                    )}
-                    {t?.outputs?.map((f) => (
-                      <FileCard
-                        key={f.id}
-                        file={f}
-                        origin="assistant"
-                        remember={rememberPreview}
-                      />
-                    ))}
-                  </Message>
+                      </Message>
+                      {t?.kind === "greeting" &&
+                        index === turns.length - 1 &&
+                        !page.next_after &&
+                        !sending &&
+                        !page.pending && (
+                          <NameChoices
+                            options={
+                              t.choices ?? [
+                                ...new Set([name, "夸夸", "小满", "小舟"]),
+                              ]
+                            }
+                            choose={(v) => void submit(v)}
+                          />
+                        )}
+                    </div>
+                  )}
+                  {t?.trace_id && (
+                    <button
+                      className="text-xs text-muted-foreground mt-2 hover:underline"
+                      onClick={() => inspect(t.trace_id)}
+                    >
+                      查看上下文
+                    </button>
+                  )}
+                  {t?.outputs?.map((f) => (
+                    <FileCard
+                      key={f.id}
+                      file={f}
+                      origin="assistant"
+                      remember={rememberPreview}
+                    />
+                  ))}
                 </article>
               );
             })}
