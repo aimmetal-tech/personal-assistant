@@ -12,7 +12,7 @@ from assistant.webtools import web_tools
 @pytest.fixture
 def office(tmp_path):
     with closing(Timeline(tmp_path)) as timeline:
-        timeline.source = "source"
+        timeline.begin("source", "创建文档", "2026-12-24")
         tools = web_tools(timeline, {})
 
         async def call(name, **kwargs):
@@ -142,8 +142,16 @@ async def test_renderer(office, tmp_path):
         assert data["check"]["layout"]["pages"] == 1, data
         row = files.get(tmp_path, "main", data["file_id"])
         assert preview.render(tmp_path, row, 0).startswith(bytes.fromhex("ffd8"))
+        ref = {"file_id": row["id"], "version": 1}
+        assert (await office("preview_read", **ref, page=1))["page"] == 1
         if skill == "excel":
             assert preview.grid(tmp_path, row, 0, 0, 0)["rows"][1] == ["3"]
+            cells = await office("preview_read", **ref, sheet=1, start=2)
+            assert json.loads(cells["text"])[0] == ["3"]
+            with pytest.raises(ToolException):
+                await office("preview_read", **ref, sheet=2)
+        with pytest.raises(ToolException):
+            await office("preview_read", **ref, page=2)
 
 
 async def test_bad_preview_not_cached(office, tmp_path, monkeypatch):

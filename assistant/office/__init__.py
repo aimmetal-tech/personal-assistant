@@ -10,6 +10,7 @@ from zipfile import BadZipFile
 from lxml.etree import XMLSyntaxError
 
 from assistant import AssistantError, files
+from assistant.history import linked_file
 from assistant.office import excel, powerpoint, preview, word
 
 SKILLS = {"word": word, "powerpoint": powerpoint, "excel": excel}
@@ -33,9 +34,28 @@ def install(register, timeline):
         async def invoke(file_id: str = "", name: str = "", params: dict | None = None):
             if module.PREFIX not in timeline.skills:
                 raise AssistantError("请先加载对应文档技能")
-            return await asyncio.to_thread(
-                execute, timeline, module, action, file_id, name, params or {}
+            params = params or {}
+            links = set()
+            parent = linked_file(timeline, file_id, links) if action != "create" else None
+            images = {}
+            if module in (word, powerpoint) and action not in ("read", "validate"):
+                parts = params.get("blocks" if module is word else "slides", [])
+                if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
+                    raise AssistantError("请提供段落或幻灯片列表")
+                for part in parts:
+                    if module is word and part.get("type") == "image":
+                        fid = part.get("id")
+                    elif module is powerpoint and "image" in part:
+                        fid = part["image"]
+                    else:
+                        continue
+                    row = linked_file(timeline, fid, links)
+                    images[fid] = row
+            result = await asyncio.to_thread(
+                execute, timeline, module, action, parent, name, params, images
             )
+            timeline.links.update(links)
+            return result
 
         invoke.__name__ = module.PREFIX + "_" + action
         invoke.__doc__ = module.ACTIONS[action]
@@ -46,16 +66,13 @@ def install(register, timeline):
             bind(module, action)
 
 
-def execute(timeline, module, action, file_id, name, params):
+def execute(timeline, module, action, parent, name, params, images):
     root, cid = timeline.root, timeline.cid
-    parent = None
-    if action != "create":
-        parent = files.get(root, cid, file_id)
-        if parent["kind"] != module.KIND:
-            raise AssistantError("文件格式与技能不符")
+    if parent and parent["kind"] != module.KIND:
+        raise AssistantError("文件格式与技能不符")
 
     def image(fid):
-        row = files.get(root, cid, fid)
+        row = images[fid]
         if row["kind"] != "image":
             raise AssistantError("请指定图片附件")
         path = files.path(root, row)

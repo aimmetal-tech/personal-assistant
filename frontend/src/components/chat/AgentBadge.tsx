@@ -50,6 +50,7 @@ const work = {
   excel: [FileText, "处理表格"],
   ppt: [FileText, "制作幻灯片"],
   history: [Glasses, "回查历史"],
+  preview: [Glasses, "查看预览"],
   attachment: [Glasses, "查看附件"],
   word: [FileText, "处理文档"],
   web: [Glasses, "联网检索"],

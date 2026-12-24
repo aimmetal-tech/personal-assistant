@@ -31,7 +31,7 @@ def digest_ref(row, message_id):
     ref = {
         "type": "daily_digest",
         "date": row["day"],
-        "tool_name": "history_read",
+        "tool_name": "digest_read",
         "arguments": {"message_id": message_id},
     }
     if entries:

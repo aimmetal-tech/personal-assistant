@@ -63,6 +63,7 @@ def reader(path):
 class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
+        self.source = ""
         self.attachments = []
         self.sent_at = time.time()
         self.on_first = None
@@ -459,6 +460,7 @@ class Timeline:
         invalid = self.refresh(day)
         self.day = day
         self.viewed = []
+        self.preview_pages = []
         outputs = files.outputs(self.root, self.cid)
         self.links = set()
         self.calendar_candidates = {}

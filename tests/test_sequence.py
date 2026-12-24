@@ -103,6 +103,117 @@ async def test_read_compressed_tools(tmp_path):
                 await web_tools(side, {})["history_read"].ainvoke(args)
 
 
+async def test_published_digest_read(tmp_path):
+    from langchain_core.tools import ToolException
+
+    from assistant.webtools import web_tools
+
+    with closing(Timeline(tmp_path)) as t:
+        t.add_exchange("digest:legacy", "day", "", "旧" * 3400)
+        t.add_exchange(
+            "digest:new",
+            "day",
+            "",
+            "全文",
+            presentation={
+                "entries": [{"title": "甲", "summary": "A"}, {"title": "乙", "summary": "B"}]
+            },
+        )
+        t.add_exchange("chat", "day", "问", "答")
+        old, new, _, chat = t.restore("哪条", "day")["messages"]
+        tools = web_tools(t, {})
+        ref = json.loads(new.text)
+        read = tools[ref["tool_name"]]
+        args = ref["arguments"]
+        assert (
+            json.loads(json.loads(await read.ainvoke({**args, "item": 2}))["text"])["summary"]
+            == "B"
+        )
+        assert "digest:new" in t.links
+        old_args = json.loads(old.text)["arguments"]
+        page = json.loads(await read.ainvoke(old_args))
+        assert page["next_offset"] == 3200
+        assert json.loads(await read.ainvoke({**old_args, "offset": 3200}))["text"] == "旧" * 200
+        for bad in [{**args, "item": 3}, {"message_id": chat.additional_kwargs["message_id"]}]:
+            with pytest.raises(ToolException):
+                await read.ainvoke(bad)
+        with closing(Timeline(tmp_path, t.create_side())) as side:
+            side.restore("看一下", "day")
+            with pytest.raises(ToolException):
+                await web_tools(side, {})["digest_read"].ainvoke(args)
+
+
+async def test_read_preview_is_scoped_and_versioned(tmp_path, monkeypatch):
+    from langchain_core.tools import ToolException
+
+    from assistant.office import preview
+    from assistant.webtools import web_tools
+
+    monkeypatch.delenv("OFFICE_RENDER_URL", raising=False)
+    monkeypatch.setattr(preview, "render", lambda root, row, index: b"preview" + bytes([index]))
+    with closing(Timeline(tmp_path)) as t:
+        state = t.begin("made", "制作", "day")
+        tools = web_tools(t, {})
+        await tools["load_skill"].ainvoke({"skill": "powerpoint"})
+        doc = json.loads(
+            await tools["ppt_create"].ainvoke(
+                {"params": {"slides": [{"title": "A"}, {"title": "B"}]}}
+            )
+        )
+        t.finish({**state, "messages": [AIMessage("文件")], "source": "made", "dependencies": {}})
+        t.begin("read", "看一看", "day")
+        args = {"file_id": doc["file_id"], "version": 1, "page": 2}
+        with pytest.raises(ToolException):
+            await tools["preview_read"].ainvoke({**args, "version": 2})
+        assert not t.links
+        await tools["preview_read"].ainvoke(args)
+        assert t.preview_pages == [(args["file_id"], 2, b"preview\x01")]
+        assert t.links == {"made"}
+        with closing(Timeline(tmp_path, t.create_side())) as side:
+            side.restore("同名文件", "day")
+            with pytest.raises(ToolException):
+                await web_tools(side, {})["preview_read"].ainvoke(args)
+        with t.db:
+            t.db.execute("INSERT INTO web_stale VALUES('made')")
+        with pytest.raises(ToolException):
+            await tools["preview_read"].ainvoke(args)
+        with pytest.raises(ToolException):
+            await tools["ppt_read"].ainvoke({"file_id": args["file_id"]})
+
+
+async def test_document_images_require_published_source(tmp_path, monkeypatch):
+    import base64
+
+    from langchain_core.tools import ToolException
+
+    from assistant import files
+    from assistant.webtools import web_tools
+    from web.profile import challenge
+
+    monkeypatch.delenv("OFFICE_RENDER_URL", raising=False)
+    raw = base64.b64decode(challenge()[0][0]["source"]["data"])
+    with closing(Timeline(tmp_path)) as t:
+        img = files.store(tmp_path, "main", "photo.png", raw)
+        t.attachments = [img]
+        state = t.begin("photo", "图片", "day")
+        t.finish({**state, "messages": [AIMessage("收到")], "source": "photo", "dependencies": {}})
+        t.attachments = []
+        t.begin("doc", "制作", "day")
+        tools = web_tools(t, {})
+        await tools["load_skill"].ainvoke({"skill": "word"})
+        await tools["word_create"].ainvoke(
+            {"params": {"blocks": [{"type": "image", "id": img["id"]}]}}
+        )
+        assert t.links == {"photo"}
+        with t.db:
+            t.db.execute("INSERT INTO web_stale VALUES('photo')")
+        await tools["load_skill"].ainvoke({"skill": "powerpoint"})
+        with pytest.raises(ToolException):
+            await tools["ppt_create"].ainvoke(
+                {"params": {"slides": [{"title": "图", "image": img["id"]}]}}
+            )
+
+
 async def test_digest_waits_for_inflight_main_turn(tmp_path):
     import asyncio
 
