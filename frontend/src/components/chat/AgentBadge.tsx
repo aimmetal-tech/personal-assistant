@@ -115,6 +115,7 @@ export function AgentBadge({
       <DialogTrigger asChild>
         <button
           type="button"
+          data-activity={label}
           aria-label={"查看" + name + "的简介"}
           className="group absolute left-1/2 -translate-x-1/2 flex flex-col items-center rounded-3xl"
         >

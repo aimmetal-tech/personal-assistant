@@ -54,6 +54,8 @@ digital-assistant/
 |-- assistant/office/preview.py    LibreOffice 转换、PDF 分页、只读表格与版面检查
 |-- tests/test_sequence.py         消息迁移、工具配对、主动消息回放
 |-- assistant/presentation.py       已发布日报、取名选项和用户/助理文件的上下文占位符
+|-- assistant/page.py               发送时页面位置校验、当前对话可见消息与预览快照
+|-- frontend/src/components/chat/pageContext.ts  可见区域、预览位置和发送快照
 |-- assistant/history.py            当前会话消息、工具记录、已发布日报、图片与 Office 预览回查和文件来源校验
 |-- assistant/inspector.py           请求与工具脱敏、生产加密、清理与保留限制
 |-- frontend/src/components/chat/Inspector.tsx  开发者设置与上下文详情

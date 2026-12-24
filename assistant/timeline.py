@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from assistant import AssistantError, files, inspector
 from assistant.context import dump
 from assistant.memory import topic_keys
+from assistant.page import snapshot
 from assistant.presentation import present
 
 
@@ -64,6 +65,8 @@ class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
         self.source = ""
+        self.page_context = None
+        self.page_snapshot = None
         self.attachments = []
         self.sent_at = time.time()
         self.on_first = None
@@ -315,6 +318,10 @@ class Timeline:
 
     def begin(self, source, text, day):
         self.source = source
+        if self.page_context:
+            self.page_title = self.db.execute(
+                "SELECT title FROM conversations WHERE id=?", (self.cid,)
+            ).fetchone()[0]
         self.advice = {}
         self.objects = {}
         with self.db:
@@ -497,6 +504,8 @@ class Timeline:
                         if event["day"] >= day:
                             self.calendar_candidates[event["id"]] = event
             messages.extend(group)
+        if self.page_context:
+            self.page_snapshot = snapshot(self, invalid, outputs)
         self.current_files = self.attachments
         active = self.live_objects(day, json.loads(state["active"]))
         return {

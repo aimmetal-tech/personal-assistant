@@ -44,6 +44,8 @@ def digest_ref(row, message_id):
 def present(group, row, outputs, day):
     """Decorate only replay copies. Tool messages stay paired, unmodified and in place."""
     first, last = group[0], group[-1]
+    if row["request"]:
+        first.additional_kwargs["original_request"] = row["request"]
     if row["source"].startswith("digest:"):
         first.content = dump(digest_ref(row, first.additional_kwargs["message_id"]))
     elif not row["request"]:

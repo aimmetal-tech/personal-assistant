@@ -1,5 +1,10 @@
 import { Trace } from "./Inspector";
 import {
+  visibleMessages,
+  type PageContext,
+  type PreviewLocation,
+} from "./pageContext";
+import {
   useRef,
   useState,
   useEffect,
@@ -141,10 +146,16 @@ type ChatEvent =
   | { type: "phase"; id: string; activity: Activity }
   | { type: "digest"; activity: Activity | null }
   | { type: "reset" };
-type Retry = { attachments: string[]; text: string; request_id: string };
+type Retry = {
+  attachments: string[];
+  text: string;
+  request_id: string;
+  page_context: PageContext;
+};
 type Saved = {
   files?: File[];
   retry?: Retry | null;
+  preview?: PreviewLocation;
   draft: string;
   anchor?: number;
   offset: number;
@@ -466,6 +477,10 @@ function Pane({
   const cid = row.id;
   const query = cid === "main" ? "" : "?conversation_id=" + cid;
   const initial = useRef(saved);
+  const lastPreview = useRef(saved?.preview);
+  const rememberPreview = useCallback((location: PreviewLocation) => {
+    lastPreview.current = location;
+  }, []);
   const [trace, inspect] = useState<number>();
   const [page, setPage] = useState<Page>({ turns: [] });
   const picker = useRef<HTMLInputElement>(null);
@@ -669,6 +684,19 @@ function Pane({
       open(config.catalog.providers.length ? "LLM" : "providers");
       return;
     }
+    const log = scroller.current!;
+    const pageContext: PageContext = {
+      visible_messages: visibleMessages(log),
+      last_preview: lastPreview.current,
+      activity:
+        log.closest("main")!.querySelector<HTMLElement>("[data-activity]")
+          ?.dataset.activity ?? "",
+      at_latest: !page.next_after && list.isAtEnd(90),
+      sidebar,
+      welcome: empty && ready && !page.pending,
+      shortcuts: empty,
+      naming: !!invitation,
+    };
     onSend(true);
     send(true);
     notify("");
@@ -680,6 +708,7 @@ function Pane({
         : {
             text: value,
             request_id: crypto.randomUUID(),
+            page_context: pageContext,
             attachments: [] as string[],
           };
     if (page.next_after) await latest();
@@ -704,6 +733,8 @@ function Pane({
         conversation_id: cid,
         ...(choice ? { naming: invitation?.seq } : {}),
       });
+      if (lastPreview.current === data.page_context.last_preview)
+        lastPreview.current = undefined;
       if (!choice) attach([]);
       if (answer.profile) setProfile(answer.profile);
       if (answer.forgotten) {
@@ -748,7 +779,11 @@ function Pane({
     };
   });
   const persist = useRef(save);
-  useLayoutEffect(() => () => persist.current(snapshot.current), []);
+  useLayoutEffect(
+    () => () =>
+      persist.current({ ...snapshot.current, preview: lastPreview.current }),
+    [],
+  );
   const empty = !turns.length && !pending;
   const llm = config.settings.LLM;
   const name = config.profile.fields.assistantName;
@@ -914,10 +949,18 @@ function Pane({
                     </div>
                   )}
                   {t?.attachments?.map((f) => (
-                    <FileCard key={f.id} file={f} />
+                    <FileCard
+                      key={f.id}
+                      file={f}
+                      origin="user"
+                      remember={rememberPreview}
+                    />
                   ))}
                   {(t?.request ?? pending) && (
                     <motion.div
+                      data-message-role={
+                        t?.status === "done" ? "user" : undefined
+                      }
                       initial={t || reduced ? false : { opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
                       className="ml-auto w-fit max-w-[85%] rounded-[20px] rounded-br-md bg-accent px-5 py-3 whitespace-pre-wrap break-words leading-7 text-[15px]"
@@ -926,7 +969,12 @@ function Pane({
                     </motion.div>
                   )}
                   {(!t || t.reply || t.status === "running") && (
-                    <div className="mt-6 text-[15px] leading-7 min-w-0">
+                    <div
+                      data-message-role={
+                        t?.status === "done" ? "assistant" : undefined
+                      }
+                      className="mt-6 text-[15px] leading-7 min-w-0"
+                    >
                       {t?.reply ? (
                         <Reply text={t.reply} fresh={t.seq === reveal}>
                           <TypingBubble />
@@ -959,7 +1007,12 @@ function Pane({
                     </button>
                   )}
                   {t?.outputs?.map((f) => (
-                    <FileCard key={f.id} file={f} />
+                    <FileCard
+                      key={f.id}
+                      file={f}
+                      origin="assistant"
+                      remember={rememberPreview}
+                    />
                   ))}
                 </article>
               );

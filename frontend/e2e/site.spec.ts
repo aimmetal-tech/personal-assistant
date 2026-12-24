@@ -582,6 +582,17 @@ test("subscription time persists", async ({ page }) => {
   await expect(page.getByLabel("推送时间")).toHaveValue("18:15");
 });
 
+async function askAboutPage(page: Page, text: string) {
+  const sent = page.waitForRequest((req) => req.url().endsWith("/api/chat"));
+  await page.getByRole("textbox", { name: "消息" }).fill(text);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const data = (await sent).postDataJSON();
+  await expect(
+    page.getByRole("log").getByText("收到：" + text, { exact: true }),
+  ).toBeVisible();
+  return data.page_context;
+}
+
 test("image upload and preview", async ({ page }) => {
   await register(page);
   await page.getByLabel("上传附件").setInputFiles("src/kuakua.webp");
@@ -595,6 +606,15 @@ test("image upload and preview", async ({ page }) => {
         .evaluate((el) => (el as HTMLImageElement).naturalWidth),
     )
     .toBe(288);
+  await page.keyboard.press("Escape");
+  const state = await askAboutPage(page, "上张图片");
+  expect(state.last_preview.version).toBe(1);
+  expect(state.last_preview.file_id).toBeTruthy();
+  expect(
+    state.visible_messages.some((r: { role: string }) => r.role === "user"),
+  ).toBeTruthy();
+  expect(state.activity).toBeTruthy();
+  expect((await askAboutPage(page, "继续")).last_preview).toBeUndefined();
 });
 
 test("Office previews, sheets and editable downloads", async ({ page }) => {
@@ -627,7 +647,20 @@ test("Office previews, sheets and editable downloads", async ({ page }) => {
       /\.(docx|pptx|xlsx)$/,
     );
     await page.keyboard.press("Escape");
+    const view = await askAboutPage(page, "看第" + n + "个文件");
+    expect(view.last_preview.page).toBe(n === 1 ? 2 : 1);
   }
+  await previews.nth(2).click();
+  const panel = page.getByRole("dialog");
+  if (await panel.getByText("工作表", { exact: true }).isVisible())
+    await panel.getByText("工作表", { exact: true }).click();
+  await expect(panel.getByText("一月")).toBeVisible();
+  await page.keyboard.press("Escape");
+  expect((await askAboutPage(page, "表格")).last_preview).toMatchObject({
+    sheet: 1,
+    start: 1,
+    col: 1,
+  });
 });
 
 test("inspect only opt-in requests", async ({ page }) => {

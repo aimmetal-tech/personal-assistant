@@ -2,6 +2,8 @@ import { useEffect, useState, useRef } from "react";
 import { Download, FileText, ImageIcon, Maximize } from "lucide-react";
 import { api, headers, message, ApiError } from "@/lib/api";
 import { Button } from "../ui/button";
+import { visiblePage, type PreviewLocation } from "./pageContext";
+type Remember = (location: PreviewLocation) => void;
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 
 export type Attachment = {
@@ -79,6 +81,7 @@ function Page({
     <div ref={el} className={thumb ? "min-h-12" : "min-h-32 mx-auto"}>
       {url ? (
         <img
+          data-page={thumb ? undefined : index + 1}
           src={url}
           alt={file.kind === "image" ? file.name : "第 " + (index + 1) + " 页"}
           className="mx-auto object-contain max-w-full"
@@ -89,7 +92,7 @@ function Page({
     </div>
   );
 }
-function Sheet({ file }: { file: Attachment }) {
+function Sheet({ file, remember }: { file: Attachment; remember: Remember }) {
   const [sheet, select] = useState(0),
     [start, scroll] = useState(0),
     [col, move] = useState(0);
@@ -107,7 +110,16 @@ function Sheet({ file }: { file: Attachment }) {
         col,
     )
       .then((r) => {
-        if (active) set(r);
+        if (active) {
+          set(r);
+          remember({
+            file_id: file.id,
+            version: file.version,
+            sheet: sheet + 1,
+            start: start + 1,
+            col: col + 1,
+          });
+        }
       })
       .catch((e) => {
         if (active) fail(message(e));
@@ -115,7 +127,7 @@ function Sheet({ file }: { file: Attachment }) {
     return () => {
       active = false;
     };
-  }, [file, sheet, start, col]);
+  }, [file, sheet, start, col, remember]);
   if (error) return <p role="alert">{error}</p>;
   if (!grid) return <p>读取表格…</p>;
   return (
@@ -192,7 +204,15 @@ function Sheet({ file }: { file: Attachment }) {
     </div>
   );
 }
-export function FileCard({ file }: { file: Attachment }) {
+export function FileCard({
+  file,
+  remember,
+  origin,
+}: {
+  file: Attachment;
+  remember: Remember;
+  origin: "user" | "assistant";
+}) {
   const [open, show] = useState(false),
     [error, fail] = useState(""),
     [versions, setVersions] = useState([file]);
@@ -203,6 +223,16 @@ export function FileCard({ file }: { file: Attachment }) {
   const image = file.kind === "image";
   const slides = file.kind === "pptx";
   const panel = useRef<HTMLDivElement>(null);
+  function rememberPage() {
+    if (!panel.current || table) return;
+    const page = visiblePage(panel.current);
+    if (page)
+      remember({
+        file_id: selected.id,
+        version: selected.version,
+        ...(image ? {} : { page }),
+      });
+  }
   useEffect(() => {
     if (!open || image) return;
     let active = true;
@@ -238,7 +268,10 @@ export function FileCard({ file }: { file: Attachment }) {
     }
   }
   return (
-    <div className="rounded-2xl border p-3 my-2 max-w-sm">
+    <div
+      data-message-role={origin}
+      className="rounded-2xl border p-3 my-2 max-w-sm"
+    >
       <div className="flex gap-2 items-center">
         {image ? (
           <ImageIcon className="size-5 shrink-0" />
@@ -274,7 +307,13 @@ export function FileCard({ file }: { file: Attachment }) {
         </Button>
       </div>
       {error && !open && <p role="alert">{error}</p>}
-      <Dialog open={open} onOpenChange={show}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) rememberPage();
+          show(next);
+        }}
+      >
         <DialogContent className="sm:max-w-5xl max-h-[94dvh] overflow-auto min-w-0">
           <DialogTitle className="truncate pr-7">{selected.name}</DialogTitle>
           <div className="flex gap-2 flex-wrap">
@@ -323,11 +362,13 @@ export function FileCard({ file }: { file: Attachment }) {
           {error && <p role="alert">{error}</p>}
           <div
             ref={panel}
+            onLoadCapture={rememberPage}
+            onScroll={rememberPage}
             className="min-w-0 overflow-auto max-h-[70dvh] bg-muted rounded-xl p-2 fullscreen:max-h-screen"
             key={selected.id}
           >
             {table ? (
-              <Sheet file={selected} />
+              <Sheet file={selected} remember={remember} />
             ) : image ? (
               <Page file={file} index={0} />
             ) : slides ? (

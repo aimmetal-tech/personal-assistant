@@ -39,6 +39,7 @@ from assistant.graph import assistant
 from assistant.intent import endpoint as intent_endpoint
 from assistant.model import chat_model
 from assistant.office import preview
+from assistant.page import PageContext
 from assistant.settings import GROUPS, read_settings, service, write_settings
 from assistant.timeline import Conflict, Timeline, exclusive, reader
 from web import digests, profile, providers
@@ -831,6 +832,8 @@ def create_app(host, *, root=None):
                             ):
                                 raise AssistantError("请先在设置中完成识图测试")
                             timeline.attachments = [files.get(directory, cid, i) for i in ids]
+                            if "page_context" in data:
+                                timeline.page_context = PageContext.parse(data["page_context"])
                             opening = None if ids else timeline.opening()
                             if (
                                 "naming" in data

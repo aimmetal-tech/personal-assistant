@@ -214,6 +214,66 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
             )
 
 
+async def test_visible_locations_stay_scoped_after_compression(tmp_path):
+    from assistant import AssistantError
+    from assistant.graph import Assistant
+    from assistant.memory import Memory
+    from assistant.page import PageContext
+    from tests.test_timeline import CalendarModel
+
+    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
+        with closing(Timeline(tmp_path, t.create_side())) as other:
+            wrong = other.add_exchange("other", "day", "其他对话", "私密")
+        seq = t.add_exchange("a", "day", "用户内容", "可见回答")
+        with t.db:
+            t.db.execute(
+                "UPDATE conversations SET through_seq=?,summary='略' WHERE id='main'", (seq,)
+            )
+        with pytest.raises(AssistantError):
+            PageContext.parse(
+                {"visible_messages": [{"seq": seq, "role": "assistant", "text": "伪造内容"}]}
+            )
+        t.page_context = PageContext.parse(
+            {
+                "activity": "晒晒太阳",
+                "sidebar": True,
+                "at_latest": False,
+                "visible_messages": [{"seq": i, "role": "assistant"} for i in (seq, wrong, seq)],
+            }
+        )
+        model = CalendarModel(["done"])
+        app = Assistant(model, mem, {}, None, variant="A", timeline=t)
+        await app.turn("刚才这条呢", "main", "day", source="b")
+        header = model.prompts[0][0].text
+        assert "可见回答" in header and "晒晒太阳" in header and "回到最新" in header
+        assert "私密" not in header and "用户内容" not in header
+        assert len(t.page_snapshot["visible_messages"]) == 1
+        assert t.history()["turns"][-1]["request"] == "刚才这条呢"
+        assert "晒晒太阳" not in str(t.sequence("b"))
+        assert "b" in t.affected({"a"})
+
+
+def test_forgotten_side_title(tmp_path):
+    from assistant.memory import Memory, topic_keys
+    from assistant.page import PageContext
+
+    with (
+        closing(Timeline(tmp_path)) as main,
+        closing(Timeline(tmp_path, main.create_side())) as side,
+        closing(Memory(tmp_path / "memory.sqlite", None)) as mem,
+    ):
+        with side.db:
+            side.db.execute("UPDATE conversations SET title='练琴记录' WHERE id=?", (side.cid,))
+        with mem.db:
+            mem.db.execute(
+                "INSERT INTO exclusions(key,scope,topics,source,boundary) VALUES('k','s',?,'forget',1)",
+                (json.dumps(list(topic_keys("练琴"))),),
+            )
+        side.page_context = PageContext()
+        side.begin("next", "继续", "day")
+        assert not side.page_snapshot["title"]
+
+
 async def test_digest_waits_for_inflight_main_turn(tmp_path):
     import asyncio
 
