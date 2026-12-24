@@ -1,3 +1,4 @@
+import json
 from contextlib import closing
 
 import pytest
@@ -36,7 +37,9 @@ async def test_proactive_sequence(tmp_path):
     from assistant.context import compose, turns
 
     with closing(Timeline(tmp_path)) as t:
-        t.add_exchange("greeting:test", "day", "", "你好")
+        t.add_exchange(
+            "greeting:test", "day", "", "你好", presentation={"choices": ["小舟", "夸夸"]}
+        )
         t.add_exchange("digest:1", "day", "", "甲" * 1700 + "结尾")
         t.add_exchange("digest:2", "day", "", "第二份")
         for q in [
@@ -48,12 +51,32 @@ async def test_proactive_sequence(tmp_path):
             state = t.restore(q, "day")
             ctx = await compose(None, [*state["messages"], HumanMessage(q)], [], "", 0, "", 0)
             assert [m.type for m in ctx.messages] == ["system", "ai", "ai", "ai", "human"]
-            assert "结尾" in ctx.messages[2].text and "最近日报" not in ctx.messages[0].text
+            assert "小舟" in ctx.messages[1].text and t.history()["turns"][0]["choices"] == [
+                "小舟",
+                "夸夸",
+            ]
+            ref = json.loads(ctx.messages[2].text)
+            assert ref["type"] == "daily_digest" and len(ref["excerpt"]) == 160
+            assert t.sequence("digest:1")[0].text.endswith("结尾")
+            assert not ctx.messages[2].tool_calls and "最近日报" not in ctx.messages[0].text
             assert len(turns(ctx.messages[1:])) == 4
 
 
+def test_forgotten_name_only_in_choices(tmp_path):
+    from assistant.memory import Memory, topic_keys
+
+    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
+        t.add_exchange("greeting:1", "day", "", "你好", presentation={"choices": ["星星", "小满"]})
+        assert "星星" in t.restore("名字", "day")["messages"][0].text
+        with mem.db:
+            mem.db.execute(
+                "INSERT INTO exclusions(key,scope,topics,source,boundary) VALUES('k','s',?,'forget',1)",
+                (json.dumps(list(topic_keys("星星"))),),
+            )
+        assert not t.restore("名字", "day")["messages"]
+
+
 async def test_read_compressed_tools(tmp_path):
-    import json
 
     from langchain_core.tools import ToolException
 
@@ -117,6 +140,27 @@ async def test_digest_waits_for_inflight_main_turn(tmp_path):
             )
         assert await task
         assert [r["kind"] for r in t.history()["turns"]] == ["chat", "digest"]
+        ref = json.loads(t.restore("这条", "2026-12-24")["messages"][-1].text)
+        assert ref["titles"] == ["news"] and ref["count"] == 1
+        assert "今日摘要" not in str(ref)
+        assert "今日摘要" in t.history()["turns"][-1]["reply"]
+
+
+def test_file_cards_stay_on_their_own_messages(tmp_path, monkeypatch):
+    from assistant import files
+
+    def card(fid, kind):
+        return {"id": fid, "name": "报告." + kind, "version": 1, "kind": kind}
+
+    with closing(Timeline(tmp_path)) as t:
+        t.attachments = [card("in", "image")]
+        state = t.begin("a", "写报告", "day")
+        t.finish({**state, "messages": [AIMessage("已生成")], "source": "a", "dependencies": {}})
+        monkeypatch.setattr(files, "outputs", lambda *args: {"a": [card("out", "pptx")]})
+        user, answer = t.restore("看一下", "day")["messages"]
+        assert "attachment_view" in user.text and "ppt_read" not in user.text
+        assert "ppt_read" in answer.text and '"origin":"assistant"' in answer.text
+        assert [m.text for m in t.sequence("a")] == ["写报告", "已生成"]
 
 
 def test_migrate_legacy_then_continue_with_old_writer(tmp_path):

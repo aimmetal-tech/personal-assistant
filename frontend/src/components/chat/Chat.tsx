@@ -47,6 +47,7 @@ import type { Tab } from "../settings/Settings";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 type Turn = {
+  choices?: string[] | null;
   trace_id?: number;
   attachments?: Attachment[];
   outputs?: Attachment[];
@@ -939,7 +940,11 @@ function Pane({
                         !sending &&
                         !page.pending && (
                           <NameChoices
-                            name={name}
+                            options={
+                              t.choices ?? [
+                                ...new Set([name, "夸夸", "小满", "小舟"]),
+                              ]
+                            }
                             choose={(v) => void submit(v)}
                           />
                         )}

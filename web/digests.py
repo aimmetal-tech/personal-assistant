@@ -136,7 +136,14 @@ async def report(db, timeline, usage, fields, manual=False, main_lock=None):
                 for r in included
             ):
                 return False
-            timeline.add_exchange(source, day, "", body)
+            entries = [
+                {
+                    **{k: item[k] for k in ("title", "source", "link")},
+                    "summary": selected[item["n"]],
+                }
+                for item in included
+            ]
+            timeline.add_exchange(source, day, "", body, presentation={"entries": entries})
         with db:
             if not manual:
                 db.executemany(

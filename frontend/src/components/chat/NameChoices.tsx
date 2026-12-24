@@ -4,10 +4,10 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
 export function NameChoices({
-  name,
+  options,
   choose,
 }: {
-  name: string;
+  options: string[];
   choose: (value: string) => void;
 }) {
   const [custom, edit] = useState(false);
@@ -56,7 +56,7 @@ export function NameChoices({
         </form>
       ) : (
         <div className="flex flex-wrap gap-2">
-          {[...new Set([name, "夸夸", "小满", "小舟"])].map((option) => (
+          {options.map((option) => (
             <Button
               type="button"
               key={option}

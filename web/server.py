@@ -661,7 +661,11 @@ def create_app(host, *, root=None):
                                     directory, "main", source, account is not None
                                 ):
                                     reply = await profile.onboarding_reply(saved)
-                                timeline.add_exchange(source, today(), "", reply)
+                                name = profile.view(saved)["fields"]["assistantName"]
+                                choices = list(dict.fromkeys([name, "夸夸", "小满", "小舟"]))
+                                timeline.add_exchange(
+                                    source, today(), "", reply, presentation={"choices": choices}
+                                )
                     del saved["WEB_PROFILE"]["greeting"]
                     if account:
                         account.save(saved)

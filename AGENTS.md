@@ -53,6 +53,7 @@ digital-assistant/
 |-- assistant/skills/excel/SKILL.md  工作簿、公式、分析与图表规范
 |-- assistant/office/preview.py    LibreOffice 转换、PDF 分页、只读表格与版面检查
 |-- tests/test_sequence.py         消息迁移、工具配对、主动消息回放
+|-- assistant/presentation.py       已发布日报、取名选项和用户/助理文件的上下文占位符
 |-- assistant/history.py            当前会话只读消息、工具记录和图片回查
 |-- assistant/inspector.py           请求与工具脱敏、生产加密、清理与保留限制
 |-- frontend/src/components/chat/Inspector.tsx  开发者设置与上下文详情

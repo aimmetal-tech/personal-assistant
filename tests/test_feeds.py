@@ -107,7 +107,9 @@ async def test_digest_is_single_and_not_a_greeting(tmp_path):
         assert main.history()["turns"][0]["kind"] == "digest"
         assert not feeds.articles(db)
         main.restore("刚才那条", "2026-12-23")
-        assert "新版本" in main.restore("展开第二条", "2026-12-23")["messages"][-1].text
+        card = main.restore("展开第二条", "2026-12-23")["messages"][-1].text
+        assert "news" in card and "新版本" not in card
+        assert "新版本" in main.history()["turns"][0]["reply"]
 
 
 async def test_no_unrequested_model_selection(tmp_path, monkeypatch):

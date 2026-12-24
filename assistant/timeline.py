@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from assistant import AssistantError, files, inspector
 from assistant.context import dump
 from assistant.memory import topic_keys
+from assistant.presentation import present
 
 
 def version(value):
@@ -116,6 +117,10 @@ class Timeline:
         if not any(r[1] == "attachments" for r in self.db.execute("PRAGMA table_info(web_turns)")):
             self.db.execute(
                 "ALTER TABLE web_turns ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'"
+            )
+        if not any(r[1] == "presentation" for r in self.db.execute("PRAGMA table_info(web_turns)")):
+            self.db.execute(
+                "ALTER TABLE web_turns ADD COLUMN presentation TEXT NOT NULL DEFAULT '{}'"
             )
         self.db.executescript("""
         CREATE INDEX IF NOT EXISTS conversation_seq ON web_turns(conversation,seq);
@@ -236,7 +241,7 @@ class Timeline:
         def page(cursor, forward):
             clause = "seq>? ORDER BY seq" if forward else "seq<? ORDER BY seq DESC"
             rows = self.db.execute(
-                "SELECT seq,source,request,reply,day,status,attachments FROM web_turns WHERE conversation=? AND "
+                "SELECT seq,source,request,reply,day,status,attachments,presentation FROM web_turns WHERE conversation=? AND "
                 + clause,
                 (self.cid, cursor),
             )
@@ -256,6 +261,9 @@ class Timeline:
                 )
                 if item.pop("source") in affected:
                     item.update(reply=None, status="hidden")
+                presentation = json.loads(item.pop("presentation"))
+                if item["kind"] == "greeting" and item["status"] == "done":
+                    item["choices"] = presentation.get("choices")
                 item["attachments"] = json.loads(item["attachments"])
                 item["outputs"] = (
                     generated.get(row["source"], []) if item["status"] != "hidden" else []
@@ -273,11 +281,11 @@ class Timeline:
         turns, prev = page(before if before is not None else 2**63 - 1, False)
         return {"turns": turns[::-1], "next_before": prev}
 
-    def add_exchange(self, source, day, request, reply):
+    def add_exchange(self, source, day, request, reply, *, presentation=None):
         with self.db:
             return self.db.execute(
-                "INSERT INTO web_turns(conversation,source,day,request,reply,status,updated) VALUES(?,?,?,?,?,'done',?)",
-                (self.cid, source, day, request, reply, time.time()),
+                "INSERT INTO web_turns(conversation,source,day,request,reply,status,updated,presentation) VALUES(?,?,?,?,?,'done',?,?)",
+                (self.cid, source, day, request, reply, time.time(), dump(presentation or {})),
             ).lastrowid
 
     def opening(self):
@@ -423,6 +431,12 @@ class Timeline:
                 s for (s,) in self.db.execute("SELECT source FROM web_advice") if s in self.changed
             )
         if self.excluded:
+            for src, presentation, uploads in self.db.execute(
+                "SELECT source,presentation,attachments FROM web_turns WHERE presentation<>'{}' OR attachments<>'[]'"
+            ):
+                names = [f["name"] for f in json.loads(uploads)]
+                if self.excluded.intersection(topic_keys(presentation + dump(names))):
+                    outdated.add(src)
             for src, content, meta in self.db.execute(
                 "SELECT source,content,meta FROM web_messages WHERE role='tool' OR meta<>'{}'"
             ):
@@ -465,22 +479,7 @@ class Timeline:
                 continue
             self.window.append(row["seq"])
             group = self.sequence(source)
-            if not row["request"]:
-                kind = (
-                    "每日资讯"
-                    if source.startswith("digest:")
-                    else "开场问候"
-                    if source.startswith("greeting:")
-                    else "主动消息"
-                )
-                group[0].content = f"【{row['day']} {kind}】" + group[0].text
-            elif row["day"] != day:
-                group[0].content = f"（发于{row['day']}）" + group[0].text
-            refs = json.loads(row["attachments"]) + outputs.get(source, [])
-            if refs:
-                group[0].content += "\n附件引用：" + dump(
-                    [{k: f[k] for k in ("id", "name", "kind", "version")} for f in refs]
-                )
+            present(group, row, outputs.get(source), day)
             if source in self.changed:
                 group[0].content = "【历史状态已变化，操作前重新查询】" + group[0].text
                 messages.extend(group)
