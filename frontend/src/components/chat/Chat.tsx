@@ -26,7 +26,6 @@ import {
   LoaderCircle,
   MessagesSquare,
   MessageSquare,
-  Menu,
   Paperclip,
   PanelLeft,
   Settings as Gear,
@@ -163,6 +162,11 @@ type Saved = {
   anchor?: number;
   offset: number;
 };
+// A 44px slot keeps the same center for a 36px mouse or 44px touch target.
+const toolbarIcon =
+  "size-11 md:size-9 md:mx-1 rounded-xl text-muted-foreground hover:text-foreground";
+const navRow =
+  "flex items-center h-11 w-full gap-3 px-3 text-left text-sm rounded-xl hover:bg-accent";
 const main = { id: "main", title: "主对话", pending: false, titling: false };
 type Action = { kind: "rename" | "delete"; row: Conversation };
 export function Chat(props: Props) {
@@ -266,19 +270,19 @@ export function Chat(props: Props) {
       <div
         key={row.id}
         className={cn(
-          "flex items-center rounded-xl hover:bg-accent",
-          current === row.id && "bg-accent",
+          "flex h-11 items-center rounded-xl hover:bg-accent transition-colors",
+          current === row.id && "bg-accent font-medium text-primary",
         )}
       >
         <button
           aria-current={current === row.id ? "page" : undefined}
-          className="flex flex-1 min-w-0 gap-2.5 items-center px-3 py-3 text-sm"
+          className="flex flex-1 min-w-0 h-full gap-3 items-center pl-[13px] pr-2 text-sm rounded-xl"
           onClick={() => change(row.id)}
         >
           {primary ? (
-            <MessagesSquare size={17} />
+            <MessagesSquare className="size-[18px] shrink-0" />
           ) : (
-            <MessageSquare size={16} className="shrink-0" />
+            <MessageSquare className="size-[18px] shrink-0" />
           )}
           <span className="truncate">{row.title}</span>
           {busy && (
@@ -297,6 +301,7 @@ export function Chat(props: Props) {
               <Button
                 variant="ghost"
                 size="icon"
+                className={toolbarIcon}
                 aria-label={"管理" + row.title}
               >
                 <Ellipsis />
@@ -334,19 +339,22 @@ export function Chat(props: Props) {
   const navigation = (
     <nav className="px-3 flex flex-col flex-1 min-h-0" aria-label="对话导航">
       {item(rows[0])}
-      <div className="flex justify-between items-center mt-5 mb-1 pl-3 text-sm text-muted-foreground">
+      <div className="flex justify-between items-center mt-4 pl-3 h-11 shrink-0 text-xs font-medium text-muted-foreground">
         旁聊
         <Button
           disabled={working || props.config.profile.greeting}
           variant="ghost"
           size="icon"
+          className={toolbarIcon}
           aria-label="新建旁聊"
           onClick={create}
         >
           <Plus />
         </Button>
       </div>
-      <div className="overflow-y-auto">{rows.slice(1).map(item)}</div>
+      <div className="overflow-y-auto -mr-3">
+        <div className="w-[240px] space-y-0.5">{rows.slice(1).map(item)}</div>
+      </div>
     </nav>
   );
   return (
@@ -857,43 +865,43 @@ function Pane({
         />
         <aside
           inert={!sidebar}
-          className="absolute right-0 inset-y-0 w-[264px] bg-muted border-r flex flex-col"
+          className="absolute right-0 inset-y-0 w-[264px] bg-muted shadow-[inset_-1px_0_var(--line)] flex flex-col"
         >
-          <div className="flex items-center justify-between p-5">
-            <div className="flex items-center gap-2 text-xl font-semibold">
+          <div className="flex h-16 shrink-0 items-center justify-between pl-6 pr-3">
+            <div className="flex items-center text-lg font-semibold tracking-tight">
               <span className="max-w-36 truncate">{name}</span>
             </div>
             <Button
               variant="ghost"
               size="icon"
+              className={toolbarIcon}
               aria-label="收起侧栏"
               onClick={() => toggle(false)}
             >
-              <PanelLeft />
+              <PanelLeft className="size-[18px]" />
             </Button>
           </div>
           {activePane && navigation}
-          <div className="border-t p-3 space-y-1">
-            <Button
-              variant="ghost"
-              className="w-full justify-start"
+          <div className="border-t mx-3 py-3">
+            <button
+              className={cn(navRow, "pl-[13px]")}
               onClick={() => {
                 mobileClose();
                 open("providers");
               }}
             >
-              <Gear />
+              <Gear className="size-[18px] shrink-0" />
               设置
-            </Button>
+            </button>
             <button
-              className="flex gap-2.5 w-full items-center text-left p-2 hover:bg-accent rounded-xl"
+              className={cn(navRow, "pl-1.5 gap-[5px]")}
               onClick={() => {
                 mobileClose();
                 open(config.user ? "account" : "theme");
               }}
             >
               <span className="grid place-items-center rounded-full size-8 bg-accent shrink-0">
-                <UserRound size={16} />
+                <UserRound size={18} />
               </span>
               <span className="truncate">
                 {config.user?.email || "本机模式"}
@@ -903,11 +911,11 @@ function Pane({
         </aside>
       </motion.div>
       <main className="relative flex flex-col flex-1 min-w-0">
-        <header className="relative grid grid-cols-2 items-center px-3 sm:px-7 h-28 sm:h-32 shrink-0">
-          <div className="flex items-center min-w-0 pr-[60px] sm:pr-16">
+        <header className="relative grid grid-cols-2 items-start px-3 h-[120px] sm:h-32 shrink-0">
+          <div className="flex items-center h-16 min-w-0 pr-[60px] sm:pr-16">
             <motion.div
               aria-hidden={sidebar}
-              className="shrink-0 overflow-clip"
+              className="flex items-center h-16 shrink-0 overflow-clip"
               initial={false}
               animate={{ width: sidebar ? 0 : 44, opacity: sidebar ? 0 : 1 }}
               transition={slide}
@@ -915,15 +923,16 @@ function Pane({
               <Button
                 variant="ghost"
                 size="icon"
+                className={toolbarIcon}
                 disabled={sidebar}
                 aria-label="打开侧栏"
                 onClick={() => toggle(true)}
               >
-                <Menu />
+                <PanelLeft className="size-[18px]" />
               </Button>
             </motion.div>
             <span
-              className="font-semibold text-base truncate"
+              className="font-semibold text-base truncate pl-3 leading-6"
               title={row.title}
             >
               {row.title}
@@ -936,10 +945,11 @@ function Pane({
               edit={() => open("profile")}
             />
           )}
-          <div className="flex items-center justify-end sm:gap-2">
+          <div className="flex h-16 items-center justify-end">
             <Button
               variant="ghost"
               size="icon"
+              className={toolbarIcon}
               aria-label="切换主题"
               onClick={() =>
                 setTheme(
@@ -949,8 +959,8 @@ function Pane({
                 )
               }
             >
-              <Sun className="dark:hidden" />
-              <Moon className="hidden dark:block" />
+              <Sun className="size-[18px] dark:hidden" />
+              <Moon className="hidden size-[18px] dark:block" />
             </Button>
           </div>
         </header>
@@ -979,11 +989,11 @@ function Pane({
                   ref={list.measureElement}
                   data-index={index}
                   data-seq={t?.seq}
-                  className="absolute inset-x-0 top-0 px-5 pb-7"
+                  className="absolute inset-x-0 top-0 px-4 pb-7"
                   style={{ transform: "translateY(" + start + "px)" }}
                 >
                   {t && turns[index - 1]?.day !== t.day && (
-                    <div className="text-center mb-6 text-xs text-muted-foreground">
+                    <div className="text-center pt-2 mb-6 text-xs tabular-nums text-muted-foreground">
                       {t.day}
                     </div>
                   )}
@@ -1229,17 +1239,18 @@ function Pane({
                 type="button"
                 size="icon"
                 variant="ghost"
+                className="size-11 md:size-9 rounded-xl text-muted-foreground"
                 aria-label="添加附件"
                 disabled={sending}
                 onClick={() => picker.current?.click()}
               >
-                <Paperclip />
+                <Paperclip className="size-[18px]" />
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="min-w-0 mr-auto text-muted-foreground"
+                className="min-w-0 h-11 md:h-9 mr-auto rounded-xl text-muted-foreground"
                 onClick={() => open("LLM")}
               >
                 <span className="truncate">{llm.model || "配置大模型"}</span>
@@ -1255,7 +1266,7 @@ function Pane({
                   page.pending ||
                   (!files.length && !text.trim())
                 }
-                className="rounded-full size-10"
+                className="rounded-full size-11 md:size-9"
               >
                 <ArrowUp className="size-5" />
               </Button>

@@ -117,7 +117,7 @@ export function AgentBadge({
           type="button"
           data-activity={label}
           aria-label={"查看" + name + "的简介"}
-          className="group absolute left-1/2 -translate-x-1/2 flex flex-col items-center rounded-3xl"
+          className="group absolute top-2 left-1/2 -translate-x-1/2 flex flex-col items-center rounded-3xl"
         >
           <motion.div
             className="rounded-full bg-gradient-to-b from-indigo-100/70 to-muted dark:from-indigo-400/15 ring-2 ring-background"

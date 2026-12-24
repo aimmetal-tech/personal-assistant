@@ -382,6 +382,99 @@ test("independent side conversations and retry", async ({ page }) => {
   await expect(page.getByRole("button", { name: "旅行" })).toHaveCount(0);
 });
 
+test("chat icon grid and header alignment at four viewport sizes", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  await register(page);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("新建旁聊").click();
+  await button("管理新旁聊").click();
+  await button("重命名").click();
+  const title = "讨论设计方案和接下来的项目规划";
+  await page.getByLabel("旁聊标题").fill(title);
+  await button("保存").click();
+  await expect(button(title)).toBeVisible();
+  const center = async (selector: string) => {
+    const box = await page.locator(selector).first().boundingBox();
+    expect(box).not.toBeNull();
+    return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+  };
+  const near = (actual: number, expected: number) =>
+    expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
+  for (const width of [1280, 1920, 768, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    const opened = 'aside [aria-label="收起侧栏"] svg';
+    const closed = 'header [aria-label="打开侧栏"] svg';
+    const theme = 'header [aria-label="切换主题"] svg:visible';
+    const header = page.locator("main header");
+    await expect(header).toHaveCSS(
+      "width",
+      (width < 768 ? width : width - 264) + "px",
+    );
+    near((await center(opened)).y, 32);
+    near((await center(theme)).y, 32);
+    near((await center("main header span[title]")).y, 32);
+    for (const selector of [
+      "aside nav button[aria-current] svg",
+      "aside nav button:not([aria-label]) svg",
+      "aside .lucide-settings",
+      "aside .lucide-user-round",
+    ]) {
+      near((await center(selector)).x, 34);
+    }
+    for (const selector of [
+      opened,
+      "aside [aria-label='新建旁聊'] svg",
+      "aside [aria-label^='管理'] svg",
+    ]) {
+      near((await center(selector)).x, 230);
+    }
+    await page.screenshot({
+      path: test.info().outputPath("expanded-" + width + ".png"),
+      animations: "disabled",
+    });
+    await button("收起侧栏").click();
+    await expect(header).toHaveCSS("width", width + "px");
+    await expect(page.locator("aside").locator("..")).toHaveCSS("width", "0px");
+    near((await center(closed)).y, 32);
+    near((await center(closed)).x, 34);
+    near((await center(theme)).y, 32);
+    near((await center(theme)).x, width - 34);
+    await button("切换主题").click();
+    near((await center(theme)).y, 32);
+    near((await center(theme)).x, width - 34);
+    near((await center("main header img")).x, width / 2);
+    const attachment = await center("form [aria-label='添加附件'] svg");
+    near(attachment.y, (await center("form [aria-label='发送'] svg")).y);
+    near(attachment.y, (await center("form .lucide-chevron-down")).y);
+    expect(
+      await page
+        .locator("main header span[title]")
+        .first()
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().right <=
+            el.closest("header")!.querySelector("img")!.getBoundingClientRect()
+              .left,
+        ),
+    ).toBeTruthy();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    await page.screenshot({
+      path: test.info().outputPath("collapsed-" + width + ".png"),
+      animations: "disabled",
+    });
+    await button("打开侧栏").click();
+    await expect(page.locator("aside").locator("..")).toHaveCSS(
+      "width",
+      "264px",
+    );
+  }
+});
+
 test("sidebar reflows continuously and new replies fade into safe Markdown", async ({
   page,
 }) => {
@@ -399,6 +492,13 @@ test("sidebar reflows continuously and new replies fade into safe Markdown", asy
         while (performance.now() - start < 450) {
           await new Promise(requestAnimationFrame);
           positions.push(left());
+          for (const icon of document.querySelectorAll(
+            "aside [aria-label=收起侧栏] svg, header [aria-label=打开侧栏] svg, header [aria-label=切换主题] svg",
+          )) {
+            const box = icon.getBoundingClientRect();
+            if (box.height && Math.abs(box.top + box.height / 2 - 32) > 1)
+              throw new Error("顶部图标偏离中心线");
+          }
         }
         return positions;
       });

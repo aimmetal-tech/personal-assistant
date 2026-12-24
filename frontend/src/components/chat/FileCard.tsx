@@ -274,9 +274,9 @@ export function FileCard({
     >
       <div className="flex gap-2 items-center">
         {image ? (
-          <ImageIcon className="size-5 shrink-0" />
+          <ImageIcon className="size-[18px] shrink-0" />
         ) : (
-          <FileText className="size-5 shrink-0" />
+          <FileText className="size-[18px] shrink-0" />
         )}
         <span className="min-w-0 flex-1 truncate" title={file.name}>
           {file.name}
@@ -287,6 +287,7 @@ export function FileCard({
         <Button
           variant="ghost"
           size="sm"
+          className="h-11 md:h-9 rounded-xl"
           onClick={() => {
             choose(file);
             jump(0);
@@ -300,6 +301,7 @@ export function FileCard({
         <Button
           variant="outline"
           size="icon"
+          className="size-11 md:size-9 rounded-xl"
           aria-label={"下载" + file.name}
           onClick={() => download(file)}
         >

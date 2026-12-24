@@ -15,7 +15,7 @@ digital-assistant/
 |           |-- Guide.tsx, ProfileFields.tsx  八步引导与可编辑个人资料
 |           |-- Plane.tsx, ui/             纸飞机和 shadcn/ui
 |           |-- auth/                      密码登录、邮箱验证和新密码二次确认
-|           |-- chat/                      主对话与旁聊导航、左栏联动过渡、历史分页、虚拟滚动、开场问候、三点等待气泡和待处理消息
+|           |-- chat/                      主对话与旁聊导航、左栏联动过渡、64px 顶部操作区与图标对齐、历史分页、虚拟滚动、开场问候、三点等待气泡和待处理消息
 |           |   |-- AgentBadge.tsx         头像、助理简介、模型流式阶段动画和空闲轮换
 |           |   |-- Reply.tsx              Agent Markdown 渲染与新回复渐入
 |           |   |-- Quote.tsx              按角色引用消息、移动操作菜单和引用预览

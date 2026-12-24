@@ -25,15 +25,20 @@ export function Message({
         "group/message relative",
         quote &&
           (user
-            ? "pl-9 ml-auto w-fit max-w-[94%] [&>div[data-message-role=user]]:max-w-full"
-            : "pr-9"),
+            ? "pl-11 sm:pl-9 ml-auto w-fit max-w-[94%] [&>div[data-message-role=user]]:max-w-full"
+            : "pr-11 sm:pr-9"),
       )}
     >
       {children}
       {quote && (
-        <div className={cn("absolute top-0", user ? "left-0" : "right-0")}>
+        <div
+          className={cn(
+            "absolute",
+            user ? "left-0 top-1 sm:top-2" : "right-0 -top-2 sm:-top-1",
+          )}
+        >
           <Button
-            size="icon-sm"
+            size="icon"
             variant="ghost"
             aria-label={label}
             title="引用"
@@ -45,7 +50,7 @@ export function Message({
           <Popover open={menu} onOpenChange={show}>
             <PopoverTrigger asChild>
               <Button
-                className="sm:hidden text-muted-foreground"
+                className="sm:hidden size-11 text-muted-foreground"
                 size="icon-sm"
                 variant="ghost"
                 aria-label="消息操作"
