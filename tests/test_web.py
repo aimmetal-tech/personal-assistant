@@ -370,6 +370,18 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
             )
 
         async def ainvoke(self, messages):
+            if "负责提取" in messages[0].text:
+                return AIMessage(
+                    "",
+                    tool_calls=[
+                        {
+                            "name": "record_facts",
+                            "id": "m",
+                            "args": {"facts": [], "clarify": "", "task_only": True},
+                        }
+                    ],
+                    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                )
             return AIMessage(
                 "暂无待办",
                 usage_metadata={"input_tokens": 5, "output_tokens": 4, "total_tokens": 9},

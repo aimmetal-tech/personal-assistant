@@ -17,10 +17,15 @@ DAY = "2026-12-20"
 
 class CalendarModel(FixedReply):
     def __init__(self, actions):
+        self.explicit = bool(
+            actions and isinstance(actions[0], tuple) and actions[0][0] == "record_facts"
+        )
         self.actions = iter(actions)
         self.prompts = []
 
     async def ainvoke(self, messages):
+        if "负责提取" in messages[0].text and not self.explicit:
+            return await super().ainvoke(messages)
         self.prompts.append(messages)
         action = next(self.actions)
         if action == "interrupt":
@@ -156,17 +161,17 @@ def test_revocation_sources_and_stale_business(tmp_path):
             db.execute("UPDATE todos SET done=1")
         data = tl.restore("把算法复习改成90分钟", DAY)
         assert not data["messages"] and not data["summary"]
-        assert data["active"]["calendar"]["id"] == 1
+        assert "calendar" not in data["active"]
         tl.restore("把它改成90分钟", DAY)
-        assert tl.question
+        assert not tl.calendar_candidates
         with db:
             db.execute(
                 "INSERT INTO events(title,day,start,minutes) VALUES('算法复习','2026-12-21','08:00',60)"
             )
         data = tl.restore("把2026-12-21的算法复习改成90分钟", DAY)
-        assert data["active"]["calendar"]["id"] == 3
+        assert "calendar" not in data["active"]
         tl.restore("把算法复习改到2026-12-21", DAY)
-        assert tl.question
+        assert not tl.calendar_candidates
         assert tl.history()["turns"][0]["reply"] == "待办未完成"
 
 

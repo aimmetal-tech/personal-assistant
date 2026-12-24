@@ -1,13 +1,12 @@
 """Read a profile's current, attributable evidence without opening a writer."""
 
 import json
-import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
-from assistant.memory import task_only, topic_keys
+from assistant.memory import topic_keys
 from assistant.retrieval import terms
 from assistant.timeline import reader, version
 
@@ -76,41 +75,6 @@ def connected(left, right):
     )
 
 
-def dated(text, day):
-    """Resolve relative times only with a known source day."""
-    match = re.search(r"\d{4}-\d{2}-\d{2}|今天|今晚|明天|明早|明晚|后天|昨天|下周|本周", text)
-    if not match:
-        return text, None
-    word = match[0]
-    if word[0].isdecimal():
-        try:
-            target = date.fromisoformat(word)
-        except ValueError:
-            return None, None
-    elif day is None:
-        return None, None
-    else:
-        base = date.fromisoformat(day)
-        days = {
-            "今天": 0,
-            "今晚": 0,
-            "明天": 1,
-            "明早": 1,
-            "明晚": 1,
-            "后天": 2,
-            "昨天": -1,
-            "下周": 13 - base.weekday(),
-            "本周": 6 - base.weekday(),
-        }
-        offset = days[word]
-        weekday = text[match.end() : match.end() + 1]
-        if word in ("下周", "本周") and weekday and weekday in "一二三四五六日天":
-            offset -= 6 - min(6, "一二三四五六日天".index(weekday))
-        target = base + timedelta(days=offset)
-    end = datetime.combine(target + timedelta(days=1), datetime.min.time(), BEIJING)
-    return (f"记录日期 {day}。{text}" if day else text), end.timestamp()
-
-
 def available(db, table):
     return (
         db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
@@ -120,6 +84,7 @@ def available(db, table):
 
 def snapshot(root, now, *, titles=None):
     result = {}
+    deadlines = {}
     excluded = set()
     origins = set()
 
@@ -145,11 +110,24 @@ def snapshot(root, now, *, titles=None):
                     for r in db.execute("""SELECT source FROM processed WHERE revoked=1
                     UNION SELECT source FROM facts UNION SELECT source FROM repetitions""")
                 }
+                if available(db, "source_expiry"):
+                    deadlines = dict(db.execute("SELECT source,until FROM source_expiry"))
+                if available(db, "task_sources"):
+                    origins.update(row[0] for row in db.execute("SELECT source FROM task_sources"))
+                expiry = (
+                    dict(db.execute("SELECT fact_id,until FROM expiry"))
+                    if available(db, "expiry")
+                    else {}
+                )
+                keys = set()
                 for r in db.execute("""SELECT id,key,scope,value,source FROM facts
-                      WHERE id IN (SELECT max(id) FROM facts GROUP BY key,scope)
-                      AND source NOT IN (SELECT source FROM processed WHERE revoked=1)"""):
+                      WHERE source NOT IN (SELECT source FROM processed WHERE revoked=1) ORDER BY id DESC"""):
+                    key = r["key"], r["scope"]
+                    if key in keys or (r["id"] in expiry and expiry[r["id"]] <= now):
+                        continue
+                    keys.add(key)
                     # A newly learned explicit value has its own independent evidence.
-                    text, until = dated(" ".join((r["key"], r["scope"], r["value"])), None)
+                    text, until = " ".join((r["key"], r["scope"], r["value"])), expiry.get(r["id"])
                     if text:
                         put(
                             Evidence(
@@ -172,9 +150,9 @@ def snapshot(root, now, *, titles=None):
                     AND operations='[]' ORDER BY seq""")
                 for r in rows:
                     raw = r["request"]
-                    if r["source"] in origins or task_only(raw) or excluded & topic_keys(raw):
+                    if r["source"] in origins or not raw or excluded & topic_keys(raw):
                         continue
-                    text, until = dated(raw, r["day"])
+                    text, until = f"记录日期 {r['day']}。{raw}", deadlines.get(r["source"])
                     if text:
                         put(
                             Evidence(
@@ -235,7 +213,7 @@ def snapshot(root, now, *, titles=None):
             label = f"笔记「{r['title']}」"
             rev = version(dict(r))
             for offset in range(0, len(r["body"]), 450):
-                text, until = dated(label + " " + r["body"][offset : offset + 450], None)
+                text, until = label + " " + r["body"][offset : offset + 450], None
                 if text:
                     put(Evidence(f"{origin}:{offset}", origin, rev, text, label, until))
     return result

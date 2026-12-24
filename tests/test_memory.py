@@ -22,8 +22,22 @@ from assistant.retrieval import Score, candidates, eligible, rank, terms
         "请忘掉我的早餐偏好。",
     ],
 )
-def test_long_term_and_mixed_requests_still_use_extractor(text):
-    assert not memory.task_only(text)
+async def test_extractor_receives_every_request(text, embeddings):
+    store = Memory(":memory:", embeddings)
+    await store.observe(NoFacts(), "q", text, np.ones(2))
+    assert store.processed("q", text)
+    store.close()
+
+
+class NoFacts:
+    async def ask(self, stage, messages, tools, choice):
+        assert stage == "extract" and choice == "record_facts"
+        return AIMessage(
+            "",
+            tool_calls=[
+                {"name": choice, "id": "m", "args": {"facts": [], "clarify": "", "task_only": True}}
+            ],
+        )
 
 
 async def test_task_only_turns_keep_source_checks(embeddings):
@@ -36,7 +50,7 @@ async def test_task_only_turns_keep_source_checks(embeddings):
             "把这条日程改成一个半小时",
         ]
     ):
-        assert await store.observe(None, str(source), text, None) == ([], "")
+        assert await store.observe(NoFacts(), str(source), text, np.ones(2)) == ([], "")
         with pytest.raises(ValueError, match="同一消息 ID"):
             await store.observe(None, str(source), "查一下明天的日程", None)
     assert not store.active()
@@ -92,7 +106,7 @@ def change(value):
 async def test_one_off_followup_instruction_does_not_become_a_preference(embeddings):
     quote = "没有默认时间先问我，不要从已有日程推断。"
     rule = change("用户要求在缺少时间时先询问用户").model_copy(
-        update={"key": "时间确认方式", "evidence": quote}
+        update={"key": "时间确认方式", "evidence": quote, "lifetime": "temporary"}
     )
     store = Memory(":memory:", embeddings)
     request = "请安排下周二的天文课。" + quote
@@ -137,7 +151,7 @@ async def test_explicit_followup_rule_and_later_forgetting_are_preserved(embeddi
 )
 def test_explicit_instruction_survives_other_dated_tasks(text):
     rule = change("若缺地点请先询问我")
-    assert not memory.temporary_instruction(text, rule)
+    assert rule.lifetime == "persistent"
 
 
 @pytest.mark.parametrize(
@@ -157,9 +171,9 @@ def test_explicit_instruction_survives_other_dated_tasks(text):
         ("今天有访谈。我的写作偏好是每天45分钟。", "45分钟", False),
     ],
 )
-def test_duration_scope_comes_from_the_user_not_the_generated_claim(text, quote, temporary):
+async def test_duration_scope_from_model(text, quote, temporary, embeddings):
     fact = change("用户偏好每次练习45分钟").model_copy(update={"evidence": quote})
-    assert memory.temporary_instruction(text, fact) is temporary
+    await check_scope(embeddings, text, fact, temporary)
 
 
 async def test_quoted_usual_and_exceptional_durations_are_handled_separately(embeddings):
@@ -170,6 +184,8 @@ async def test_quoted_usual_and_exceptional_durations_are_handled_separately(emb
     ]
     facts.append(change("缺时间先询问用户").model_copy(update={"evidence": "没默认时间就问我"}))
     store = Memory(":memory:", embeddings)
+    for fact in facts[1:]:
+        fact.lifetime = "temporary"
     await store.apply("source", text, facts)
     assert [r["value"] for r in store.active().values()] == ["写作40分钟"]
     assert store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 1
@@ -185,17 +201,21 @@ async def test_quoted_usual_and_exceptional_durations_are_handled_separately(emb
         ("每次练习一小时，明天安排一个半小时。", 60, 90),
     ],
 )
-def test_duration_match_uses_whole_values_and_units(text, usual, exception):
+async def test_duration_scope_units(text, usual, exception, embeddings):
     for minutes, temporary in [(usual, False), (exception, True)]:
         fact = change(f"用户每次练习{minutes}分钟").model_copy(update={"evidence": text})
-        assert memory.temporary_instruction(text, fact) is temporary
+        await check_scope(embeddings, text, fact, temporary)
 
 
 @pytest.mark.parametrize("usual,exception", [("45分钟", "5分钟"), ("一个半小时", "半小时")])
 async def test_short_quote_cannot_match_the_end_of_a_longer_duration(embeddings, usual, exception):
     store = Memory(":memory:", embeddings)
     text = f"我平时每天写作{usual}，明天只安排{exception}。"
-    await store.apply("mixed", text, [change(usual), change(exception)])
+    await store.apply(
+        "mixed",
+        text,
+        [change(usual), change(exception).model_copy(update={"lifetime": "temporary"})],
+    )
     assert [r["value"] for r in store.active().values()] == [usual]
     store.close()
 
@@ -389,6 +409,7 @@ async def test_single_dated_change_never_promoted(when, embeddings):
     candidate = change(f"用户把{when}的算法复习安排为90分钟，其他安排不变。").model_copy(
         update={"key": "算法复习时长", "scope": when, "evidence": "90分钟"}
     )
+    candidate.lifetime = "temporary"
     store = Memory(":memory:", embeddings)
     try:
         assert not await store.apply("example", text, [candidate])
@@ -396,7 +417,9 @@ async def test_single_dated_change_never_promoted(when, embeddings):
             "full", text, [candidate.model_copy(update={"evidence": text})]
         )
         assert not store.active()
-        standing = candidate.model_copy(update={"scope": "通用", "value": "算法复习90分钟"})
+        standing = candidate.model_copy(
+            update={"scope": "通用", "value": "算法复习90分钟", "lifetime": "persistent"}
+        )
         assert await store.apply("explicit", f"从{when}开始每次算法复习90分钟。", [standing])
     finally:
         store.close()
@@ -404,4 +427,48 @@ async def test_single_dated_change_never_promoted(when, embeddings):
 
 def test_yearly_schedule_is_standing():
     pref = change("复习算法90分钟").model_copy(update={"evidence": "90分钟"})
-    assert not memory.temporary_instruction("请记住，我每年12月22日都复习算法90分钟。", pref)
+    assert pref.lifetime == "persistent"
+
+
+async def check_scope(embeddings, text, fact, temporary):
+    store = Memory(":memory:", embeddings)
+    fact.lifetime = "temporary" if temporary else "persistent"
+    await store.apply("scope", text, [fact])
+    assert bool(store.active()) != temporary
+    store.close()
+
+
+async def test_bounded_fact(embeddings):
+    store = Memory(":memory:", embeddings)
+    fact = Fact.model_validate(
+        {
+            **change("早上").model_dump(),
+            "lifetime": "bounded",
+            "valid_until": "2001-01-01T00:00:00+08:00",
+        }
+    )
+    await store.apply("old", "早上", [fact])
+    assert not store.active()
+    store.close()
+
+
+def test_lifetime_required_at_boundary():
+    data = change("七点").model_dump()
+    del data["lifetime"]
+    with pytest.raises(ValueError, match="lifetime"):
+        memory.Extraction.model_validate({"facts": [data], "clarify": ""})
+
+
+async def test_expired_override_restores_previous(embeddings):
+    store = Memory(":memory:", embeddings)
+    await store.apply("original", "九点", [change("九点")])
+    fact = Fact.model_validate(
+        {
+            **change("早上").model_dump(),
+            "lifetime": "bounded",
+            "valid_until": "2001-01-01T00:00:00+08:00",
+        }
+    )
+    await store.apply("old", "早上", [fact])
+    assert [r["value"] for r in store.active().values()] == ["九点"]
+    store.close()

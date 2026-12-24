@@ -13,6 +13,9 @@ from assistant.tools import local_tools
 
 class ScriptedModel:
     def __init__(self, answers):
+        self.explicit = bool(
+            answers and isinstance(answers[0], tuple) and answers[0][0] == "record_facts"
+        )
         self.answers = iter(answers)
 
     def bind_tools(self, specs, **options):
@@ -20,6 +23,18 @@ class ScriptedModel:
         return self
 
     async def ainvoke(self, messages):
+        if "负责提取" in messages[0].text and not self.explicit:
+            return AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "name": "record_facts",
+                        "id": "m",
+                        "args": {"facts": [], "clarify": "", "task_only": True},
+                    }
+                ],
+                usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+            )
         item = next(self.answers)
         if isinstance(item, tuple):
             name, args = item
@@ -158,7 +173,7 @@ async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, emb
         await app.turn("这次临时改到晚上八点，默认时间不变。", "first", "2026-12-22")
         assert app.trace["tools"][0]["ok"]
         await app.turn("请查一下明天的日程。", "second", "2026-12-22")
-        assert [c["stage"] for c in app.usage.calls] == ["decision"] * 4
+        assert [c["stage"] for c in app.usage.calls] == ["extract", "decision", "decision"] * 2
         assert app.trace["contexts"][0]["selected"] == [1]
         assert [(r["source"], r["value"]) for r in store.active().values()] == [
             ("original", "早上七点")

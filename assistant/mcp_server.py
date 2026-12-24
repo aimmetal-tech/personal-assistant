@@ -121,6 +121,7 @@ def make_server(path: Path):
         day: str | None = None,
         start: str | None = None,
         minutes: Duration | None = None,
+        expected_event: dict | None = None,
     ) -> dict:
         """按日程 ID 改期或改时长，仅提供变化的字段，保留原日程。"""
 
@@ -129,6 +130,8 @@ def make_server(path: Path):
 
         def update():
             old = item(db, "events", event_id)
+            if expected_event is not None and expected_event != old:
+                raise ValueError("日程已变化，请重新查询后确认")
             return schedule(
                 old["title"],
                 day if day is not None else old["day"],

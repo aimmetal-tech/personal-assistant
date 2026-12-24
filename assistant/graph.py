@@ -72,6 +72,7 @@ def tool_specs(tools):
             if isinstance(tool.args_schema, dict)
             else tool.args_schema.model_json_schema()
         )
+        schema["properties"].pop("expected_event", None)
         if "operation_id" in schema["properties"]:
             del schema["properties"]["operation_id"]
             schema["required"].remove("operation_id")
@@ -148,7 +149,13 @@ class Assistant:
             recent = [m.text for m in history if isinstance(m, HumanMessage)][-2:]
             before = len(self.usage.calls)
             updates, self.clarify = await self.memory.observe(
-                self.usage, state["source"], text, self.vector, recent, trace=self.trace
+                self.usage,
+                state["source"],
+                text,
+                self.vector,
+                recent,
+                trace=self.trace,
+                day=state["day"],
             )
             self.trace["extracted"] = len(self.usage.calls) != before
         if self.timeline and updates:
@@ -164,12 +171,6 @@ class Assistant:
         self.previous_advice = None
         if self.timeline and self.variant == "C" and not updates and not self.clarify:
             await self.route_advice(text)
-        if (
-            self.timeline
-            and not self.clarify
-            and self.trace.get("intent") not in ("chat", "explain")
-        ):
-            self.clarify = self.timeline.question
         if self.clarify:
             # A clarification bypasses compose, but it can quote the extractor's context.
             dependencies = {
@@ -362,12 +363,12 @@ class Assistant:
                 )
             else:
                 reply = await self.usage.ask("decision", self.prompt, specs)
-            if (
-                self.timeline
-                and self.timeline.question
-                and any(call["name"] == "calendar_update" for call in reply.tool_calls)
+            if self.timeline and any(
+                c["name"] == "calendar_update"
+                and c["args"].get("event_id") not in self.timeline.calendar_candidates
+                for c in reply.tool_calls
             ):
-                reply = AIMessage(self.timeline.question)
+                reply = AIMessage("要修改哪条日程？请告诉我标题和日期。")
         if (
             self.timeline
             and not reply.tool_calls
@@ -382,15 +383,18 @@ class Assistant:
         records = []
         active = state["active"].copy()
         for call in reply.tool_calls:
-            args = {k: v for k, v in call["args"].items() if k != "operation_id" and v is not None}
+            args = {
+                k: v
+                for k, v in call["args"].items()
+                if k not in ("operation_id", "expected_event") and v is not None
+            }
             name = call["name"]
             if self.timeline and self.timeline.advice and name in self.external:
                 raise AssistantError("整理结果仅用于建议，本轮未执行外部操作")
             if (
                 self.timeline
                 and name == "calendar_update"
-                and self.timeline.calendar_id
-                and args.get("event_id") != self.timeline.calendar_id
+                and args.get("event_id") not in self.timeline.calendar_candidates
             ):
                 raise AssistantError("日程 ID 与指定的对象不一致，未修改。")
             if (
@@ -404,6 +408,8 @@ class Assistant:
                 args["operation_id"] = hashlib.sha256(key.encode()).hexdigest()
                 if self.timeline:
                     self.timeline.record_operation(state["source"], name, args["operation_id"])
+            if self.timeline and name == "calendar_update":
+                args["expected_event"] = self.timeline.calendar_candidates[args["event_id"]]
             msg = AIMessage(content="", tool_calls=[{**call, "args": args}])
             started = time.perf_counter()
             if self.timeline:

@@ -29,6 +29,18 @@ class FixedReply:
         return self
 
     async def ainvoke(self, messages):
+        if "负责提取" in messages[0].text:
+            return AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "name": "record_facts",
+                        "id": "m",
+                        "args": {"facts": [], "clarify": "", "task_only": True},
+                    }
+                ],
+                usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+            )
         answer = (
             "本轮没有新增待办，已核对。"
             if "只保留仍然有效的约束" in messages[0].text

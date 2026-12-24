@@ -89,12 +89,12 @@ digital-assistant/
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages 流式阶段、完整工具参数和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
 |   |-- context.py                完整执行组、Web 回复策略、滑动窗口和增量摘要
-|   |-- memory.py                 提取、临时指令及时长范围、用户事实、显式遗忘
+|   |-- memory.py                 模型语义提取、临时约束及结构化有效期、用户事实、显式遗忘
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
 |   |-- evidence.py               只读来源快照、独立性和有效时间
 |   |-- dreams.py                 独立记忆进程、证据校验、整理进度与向量
 |   |-- insights.py               Web 建议检索、业务对象消歧与现场复核
-|   |-- mcp_server.py             本地日程、待办和笔记，事务写入 SQLite
+|   |-- mcp_server.py             本地日程、待办和笔记，版本复核与事务写入 SQLite
 |   `-- tools.py                  stdio 客户端和工具发现
 |-- evals/
 |   |-- __init__.py

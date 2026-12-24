@@ -53,6 +53,7 @@ class Script(FixedReply):
             facts = []
             item = {
                 "action": "add",
+                "lifetime": "persistent",
                 "key": "算法复习时间",
                 "scope": "通用",
                 "value": "九点复习算法",
@@ -69,6 +70,7 @@ class Script(FixedReply):
                         "scope": self.day,
                         "value": text,
                         "evidence": "90分钟",
+                        "lifetime": "temporary",
                     }
                 ]
             elif "忘掉" in text:

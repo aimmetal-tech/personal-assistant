@@ -15,7 +15,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from assistant import AssistantError, files
 from assistant.context import dump
 from assistant.memory import topic_keys
-from assistant.retrieval import terms
 
 
 def version(value):
@@ -37,15 +36,6 @@ def business(db, key):
         ]
     row = db.execute(f"SELECT * FROM {table} WHERE id=?", (identifier,)).fetchone()
     return dict(row) if row else None
-
-
-def references(text):
-    return bool(
-        re.search(
-            "刚才|上次|之前|再说|继续|为什么|为啥|依据|怎么知道|来源|那[条个天]|[这那个它]个?|刚刚|还有呢|上面|前面",
-            text,
-        )
-    )
 
 
 class Conflict(AssistantError):
@@ -367,6 +357,7 @@ class Timeline:
 
     def observe_tool(self, name, args, value):
         if name == "calendar_list":
+            self.calendar_candidates.update({e["id"]: e for e in value["events"]})
             self.objects["events:" + args["day"]] = version(value["events"])
         elif name == "todo_list":
             self.objects["todos:*"] = version(value["todos"])
@@ -375,6 +366,8 @@ class Timeline:
             for note in value["notes"]:
                 self.objects[f"notes:{note['id']}"] = ""
         else:
+            if name.startswith("calendar_"):
+                self.calendar_candidates[value["id"]] = value
             table = {"calendar": "events", "todo": "todos", "note": "notes"}[name.split("_")[0]]
             self.objects[f"{table}:{value['id']}"] = version(value) if name != "note_save" else ""
 
@@ -396,6 +389,14 @@ class Timeline:
                         "SELECT source FROM facts UNION SELECT source FROM repetitions"
                     )
                 )
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='expiry'").fetchone():
+                    outdated.update(
+                        row[0]
+                        for row in db.execute(
+                            "SELECT source FROM facts JOIN expiry ON id=fact_id WHERE until<=?1 UNION SELECT source FROM repetitions JOIN expiry USING(fact_id) WHERE until<=?1",
+                            (time.time(),),
+                        )
+                    )
                 outdated.update(
                     s
                     for (s,) in db.execute(
@@ -444,8 +445,7 @@ class Timeline:
         private, invalid = self.refresh(day)
         self.links = set()
         self.private_replies = {}
-        self.question = ""
-        self.calendar_id = None
+        self.calendar_candidates = {}
         state = self.db.execute("SELECT * FROM conversations WHERE id=?", (self.cid,)).fetchone()
         self.revision = state["revision"]
         self.through = state["through_seq"]
@@ -476,6 +476,16 @@ class Timeline:
                 group[0].content = f"【{row['day']} {kind}】" + group[0].text
             elif row["day"] != day:
                 group[0].content = f"（发于{row['day']}）" + group[0].text
+            for msg in group:
+                if (
+                    isinstance(msg, ToolMessage)
+                    and msg.status == "success"
+                    and msg.name in ("calendar_create", "calendar_update", "calendar_list")
+                ):
+                    value = json.loads(msg.text)
+                    for event in value["events"] if msg.name == "calendar_list" else [value]:
+                        if event["day"] >= day:
+                            self.calendar_candidates[event["id"]] = event
             messages.extend(group)
         self.current_files = self.attachments
         if not self.current_files and re.search(
@@ -515,30 +525,8 @@ class Timeline:
                     and (kind != "calendar" or obj["day"] >= day)
                 ):
                     active[kind] = {k: v for k, v in obj.items() if k != "body"}
-            if re.search("改|调整|延长|缩短|挪", text) and re.search(
-                "日程|安排|事件|时长|分钟|小时|点|时间|改到|改期|挪到|调整到", text
-            ):
-                candidates = [
-                    dict(r) for r in db.execute("SELECT * FROM events WHERE day>=?", (day,))
-                ]
-                original = re.split(r"改[成到为]|调整[到为]|挪[到至]", text, 1)[0]
-                date = re.search(r"\d{4}-\d{2}-\d{2}", original)
-                identity = re.search(r"(?:ID|编号|#)\s*(\d+)", original, re.IGNORECASE)
-                if identity:
-                    candidates = [c for c in candidates if c["id"] == int(identity[1])]
-                elif date:
-                    candidates = [c for c in candidates if c["day"] == date[0]]
-                active.pop("calendar", None)
-                words = set(terms(original).split())
-                scores = [len(words.intersection(terms(c["title"]).split())) for c in candidates]
-                if scores:
-                    best = max(scores)
-                    matches = [c for c, s in zip(candidates, scores, strict=True) if s == best]
-                    if len(matches) == 1 and (best or identity or date or references(text)):
-                        active["calendar"] = matches[0]
-                        self.calendar_id = matches[0]["id"]
-                    elif not identity:
-                        self.question = "要修改哪条日程？请告诉我标题和日期。"
+        if "calendar" in active:
+            self.calendar_candidates[active["calendar"]["id"]] = active["calendar"]
         return active
 
     def record_operation(self, source, name, op):

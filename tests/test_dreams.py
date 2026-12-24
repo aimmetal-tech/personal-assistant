@@ -48,6 +48,8 @@ def test_sources_and_expiration(tmp_path):
     populate(tmp_path)
     with closing(Timeline(tmp_path)) as tl:
         message(tl, "web:2", "明天我要做课程设计")
+    with closing(Memory(tmp_path / "memory.sqlite", None)) as m, m.db:
+        m.db.execute("INSERT INTO source_expiry VALUES(?,?)", ("web:2", NOW + 86401))
     src = snapshot(tmp_path, NOW)
     assert set(src) == {"web:1", "web:2", "events:1", "todos:1", "notes:1:0"}
     assert "终端私密" not in str(src) and "不作为证据" not in str(src)
@@ -63,7 +65,7 @@ def test_sources_and_expiration(tmp_path):
         db.execute("insert into notes(title,body) values('安排','明天去学校')")
     changed = snapshot(tmp_path, NOW)
     assert "todos:1" not in changed
-    assert "notes:2:0" not in changed
+    assert changed["notes:2:0"].until is None
     assert changed["events:1"].revision != src["events:1"].revision
 
 
@@ -110,6 +112,8 @@ async def test_unlabelled_forget_and_independent_topics(tmp_path, embeddings):
         pref = Fact(
             action="add", key="饮品", scope="通用", value="咖啡", evidence="咖啡", labels=[]
         )
+        with mem.db:
+            mem.db.execute("INSERT INTO source_expiry VALUES(?,?)", ("web:1", NOW + 86401))
         await mem.apply("original", "咖啡", [pref])
         await mem.apply(
             "forget",
@@ -432,9 +436,10 @@ async def test_calendar_clarification_does_not_preempt_advice(tmp_path, model, e
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
         query = "我要不要调整一下周末安排？"
         assert "错题" in await app.turn(query, "web:main", DAY)
-        assert tl.question and app.trace["support"]
+        assert app.trace["support"]
         router.return_value = "task"
-        assert "要修改哪条日程" in await app.turn("调整一下周末安排", "web:main", DAY)
+        await app.turn("调整一下周末安排", "web:main", DAY)
+        assert not app.trace["tools"]
         router.return_value = "chat"
         embeddings.embed = AsyncMock(return_value=np.array([[0, 1]], dtype=np.float32))
         app.usage.ask = AsyncMock(
