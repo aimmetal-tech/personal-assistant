@@ -434,6 +434,8 @@ class Assistant:
                 entry["error"] = tool.text
             self.trace["tools"].append(entry)
             records.append(tool)
+        if self.timeline:
+            self.timeline.record_batch(state["source"], reply, records)
         return {
             "messages": [*state["messages"], *records],
             "active": active,

@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from assistant import AssistantError, files
 from assistant.context import dump
@@ -130,8 +130,33 @@ class Timeline:
             )
         self.db.executescript("""
         CREATE INDEX IF NOT EXISTS conversation_seq ON web_turns(conversation,seq);
-
+        CREATE TABLE IF NOT EXISTS web_messages(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,source TEXT NOT NULL,position INTEGER NOT NULL,
+          role TEXT NOT NULL,content TEXT NOT NULL,meta TEXT NOT NULL DEFAULT '{}',
+          UNIQUE(source,position));
+        CREATE TRIGGER IF NOT EXISTS mirror_new_turn AFTER INSERT ON web_turns BEGIN
+          INSERT INTO web_messages(source,position,role,content)
+            SELECT NEW.source,0,'human',NEW.request WHERE NEW.request<>'';
+          INSERT INTO web_messages(source,position,role,content)
+            SELECT NEW.source,1,'ai',NEW.reply WHERE NEW.status='done';
+        END;
+        CREATE TRIGGER IF NOT EXISTS mirror_final AFTER UPDATE OF status ON web_turns
+          WHEN NEW.status='done' AND OLD.status='running' BEGIN
+          INSERT INTO web_messages(source,position,role,content)
+            SELECT NEW.source,coalesce(max(position),0)+1,'ai',NEW.reply FROM web_messages WHERE source=NEW.source;
+        END;
+        CREATE TRIGGER IF NOT EXISTS erase_turn AFTER DELETE ON web_turns BEGIN
+          DELETE FROM web_messages WHERE source=OLD.source;
+        END;
+        CREATE TABLE IF NOT EXISTS web_migrations(name TEXT PRIMARY KEY);
         """)
+        if not self.db.execute("SELECT 1 FROM web_migrations WHERE name='messages'").fetchone():
+            with self.db:
+                self.db.execute("""INSERT OR IGNORE INTO web_messages(source,position,role,content)
+                SELECT source,0,'human',request FROM web_turns WHERE request<>''""")
+                self.db.execute("""INSERT OR IGNORE INTO web_messages(source,position,role,content)
+                SELECT source,1,'ai',reply FROM web_turns WHERE status='done'""")
+                self.db.execute("INSERT OR IGNORE INTO web_migrations VALUES('messages')")
         if not self.db.execute(
             "SELECT 1 FROM conversations WHERE id=?", (conversation,)
         ).fetchone():
@@ -523,6 +548,46 @@ class Timeline:
                 "UPDATE web_turns SET operations=json_insert(operations,'$[#]',json_array(?,?)) WHERE source=?",
                 (name, op, source),
             )
+
+    def record_batch(self, source, reply, results):
+        if [c["id"] for c in reply.tool_calls] != [m.tool_call_id for m in results]:
+            raise Conflict("工具调用与结果不匹配")
+        values = [("ai", reply.text, {"tool_calls": reply.tool_calls})]
+        values.extend(
+            ("tool", r.text, {"tool_call_id": r.tool_call_id, "name": r.name, "status": r.status})
+            for r in results
+        )
+        with self.db:
+            pos = self.db.execute(
+                "SELECT max(position) FROM web_messages JOIN web_turns USING(source) WHERE source=? AND conversation=? AND status='running'",
+                (source, self.cid),
+            ).fetchone()[0]
+            if pos is None:
+                raise Conflict("找不到当前对话的运行中请求")
+            self.db.executemany(
+                "INSERT INTO web_messages VALUES(NULL,?,?,?,?,?)",
+                [
+                    (source, pos + i, role, content, dump(meta))
+                    for i, (role, content, meta) in enumerate(values, 1)
+                ],
+            )
+
+    def sequence(self, source):
+        result = []
+        for r in self.db.execute(
+            "SELECT m.* FROM web_messages m JOIN web_turns USING(source) WHERE source=? AND conversation=? AND status='done' ORDER BY position",
+            (source, self.cid),
+        ):
+            cls = {"human": HumanMessage, "ai": AIMessage, "tool": ToolMessage}[r["role"]]
+            result.append(
+                cls(
+                    r["content"],
+                    id=source if not result else f"msg:{r['id']}",
+                    additional_kwargs={"group": source, "message_id": r["id"]},
+                    **json.loads(r["meta"]),
+                )
+            )
+        return result
 
     def finish(self, result):
         source = result["source"]

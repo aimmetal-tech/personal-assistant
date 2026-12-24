@@ -52,6 +52,7 @@ digital-assistant/
 |-- assistant/skills/powerpoint/SKILL.md  幻灯片内容、母版与布局规范
 |-- assistant/skills/excel/SKILL.md  工作簿、公式、分析与图表规范
 |-- assistant/office/preview.py    LibreOffice 转换、PDF 分页、只读表格与版面检查
+|-- tests/test_sequence.py         消息迁移、工具配对、主动消息回放
 |-- AGENTS.md
 |-- README.md
 |-- .gitignore                    排除本地配置、环境、运行数据和缓存
@@ -83,7 +84,7 @@ digital-assistant/
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
 |   |-- settings.py               用户配置、环境变量、意图识别 .env 和三裁判名单校验
 |   |-- graph.py                  LangGraph 节点、工具循环、Web 活动状态与资料注入和压缩后重新检索共享记忆
-|   |-- timeline.py               多对话迁移、独立时间线、上轮建议向量、来源依赖、业务版本与中断恢复
+|   |-- timeline.py               多对话迁移、完整消息序列和执行组、上轮建议向量、来源依赖、业务版本与中断恢复
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages 流式阶段、完整工具参数和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
