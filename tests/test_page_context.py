@@ -59,10 +59,12 @@ async def test_digest_source_in_model_and_inspector(tmp_path, compressed):
             with t.db:
                 t.db.execute("UPDATE conversations SET through_seq=?,summary='昨日有日报'", (seq,))
         t.page_context = PageContext.parse({"quoted_message": {"seq": seq, "role": "assistant"}})
-        t.on_activity = lambda stage: None
+        phases = []
+        t.on_activity = phases.append
         app = Assistant(Script(), mem, {}, None, variant="A", budget=16384, timeline=t, settings={})
         with inspector.capture(tmp_path, "main", "question", False):
             assert await app.turn("展开第二条", "main", "day", source="question") == "回答"
+        assert "history" in phases and "digest" not in phases
         events = inspector.detail(tmp_path, inspector.groups(tmp_path)[0]["id"], False)
         contexts = [e for e in events if e["stage"] == "context"]
         assert len(contexts) == 2
@@ -74,6 +76,60 @@ async def test_digest_source_in_model_and_inspector(tmp_path, compressed):
                 assert event["cards"][0]["items"][0]["tool_name"] == "digest_read"
         assert [e["name"] for e in events if e["stage"] == "tool"] == ["digest_read"]
         assert [m.type for m in t.sequence("question")] == ["human", "ai", "tool", "ai"]
+
+
+async def test_digest_wire_role_after_assistant_reply(tmp_path, monkeypatch):
+    import asyncio
+
+    import httpx2
+
+    from assistant.model import Usage, chat_model
+    from assistant.outbound import chat_http
+    from assistant.settings import UserSettings
+
+    config = UserSettings(
+        {"LLM_BASE_URL": "https://provider.test", "LLM_MODEL": "test", "LLM_API_KEY": "mock-key"}
+    )
+    captured = []
+
+    async def dns(*args, **kwargs):
+        return [(0, 0, 0, "", ("1.1.1.1", 443))]
+
+    async def send(self, request):
+        captured.append(json.loads(await request.aread()))
+        return httpx2.Response(
+            200,
+            json={
+                "id": "msg",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 5, "output_tokens": 1},
+            },
+        )
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", dns)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", send)
+    with closing(Timeline(tmp_path)) as t:
+        t.add_exchange("a", "today", "问题", "上一条回复")
+        t.add_exchange(
+            "digest:today",
+            "today",
+            "",
+            "日报原文",
+            presentation={"entries": [{"title": "新闻标题", "summary": "保留在库"}]},
+        )
+        history = t.restore("这条", "today")["messages"]
+        ctx = await compose(None, [*history, HumanMessage("这条")], [], "", 0, "", 0, web=True)
+        async with chat_http(config) as client:
+            await Usage(chat_model(settings=config, http=client)).ask("decision", ctx.messages)
+    messages = captured[0]["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "assistant", "user"]
+    assert "新闻标题" in str(messages[2]["content"])
+    assert "digest_read" in str(messages[2]["content"])
+    assert "日报原文" not in str(captured[0])
+    assert "tool_use" not in str(messages[2])
 
 
 async def test_page_budget_preserves_locator_and_active_request():

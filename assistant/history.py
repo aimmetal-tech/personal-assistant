@@ -56,8 +56,11 @@ def install_history(register, t):
             AND instr(lower(m.content),lower(?))>0 ORDER BY t.seq DESC,m.position""",
             (t.cid, mid, mid, digests_only, query),
         ):
-            if r["source"] not in invalid and not t.excluded.intersection(
-                topic_keys(r["request"] + r["reply"] + r["content"] + r["meta"])
+            if r["source"] not in invalid and not (
+                t.excluded
+                and t.excluded.intersection(
+                    topic_keys(r["request"] + r["reply"] + r["content"] + r["meta"])
+                )
             ):
                 yield r
 

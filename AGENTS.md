@@ -115,6 +115,7 @@ digital-assistant/
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
 |   |-- context_probe.py          长对话裁剪与增量摘要对比
 |   |-- sequence_probe.py         v0.0.5 与新版消息回放和检查器对照
+|   |-- page_probe.py             v0.0.6 与当前页面感知版普通聊天和日报混合千轮对照
 |   |-- timeline_probe.py         持续对话离线回放、新旧存储与遗忘对照
 |   |-- always_on.py              隔离合成演练和原记录离线复核
 |   |-- always_on_bench.py        同盘长对话和后台归纳开关配对量化
@@ -174,3 +175,4 @@ digital-assistant/
 - 每轮完成后通过测试、Lint、格式和 Codex 子智能体代码审核。检查状态、工作区及暂存差异，只提交本轮文件，采用 Conventional Commits。
 
 - 运行 `uv run --locked python -m evals.sequence_probe` 进行本机合成消息对照，需本地 v0.0.5 标签。设置 → 开发者选项可开启后续 Web 请求检查。
+- 运行 `uv run --locked python -m evals.page_probe` 使用本地 v0.0.6 标签进行两组千轮合成页面对照，使用离线脚本模型。

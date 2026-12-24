@@ -300,6 +300,30 @@ def router(monkeypatch):
     return classify
 
 
+async def test_quoted_digest_precedes_previous_advice(tmp_path, model, embeddings, router):
+    from assistant.page import PageContext
+
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW - 600)
+    with closing(Worker(tmp_path, lambda: NOW)) as worker:
+        await worker.tick()
+    with (
+        closing(Timeline(tmp_path)) as t,
+        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+    ):
+        seq = t.add_exchange("digest:early", DAY, "", "更早的日报")
+        daily = Daily()
+        app = Assistant(daily, mem, {}, None, timeline=t)
+        await app.turn("我接下来该复习什么？", "web:main", DAY, source="suggestion")
+        assert t.last_advice()
+        router.return_value = "explain"
+        t.page_context = PageContext.parse({"quoted_message": {"seq": seq, "role": "assistant"}})
+        await app.turn("这条依据是什么？", "web:main", DAY, source="explain")
+        assert not app.trace.get("explaining")
+        assert "更早的日报" in daily.prompts[-1] and "quoted_message" in daily.prompts[-1]
+        router.assert_awaited_once()
+
+
 async def test_live_supports_and_explanation(tmp_path, model, embeddings, router):
     populate(tmp_path)
     turn_clock(tmp_path, NOW - 600)

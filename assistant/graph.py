@@ -211,6 +211,17 @@ class Assistant:
         }
 
     async def route_advice(self, text):
+        page = self.timeline.page_context
+        if page and page.quoted_message:
+            quote = page.quoted_message
+            last = self.timeline.db.execute(
+                "SELECT max(seq) FROM web_turns WHERE conversation=? AND status='done'",
+                (self.timeline.cid,),
+            ).fetchone()[0]
+            if quote.role != "assistant" or quote.seq != last:
+                return
+        elif page and (page.last_preview or not page.at_latest):
+            return
         previous = self.timeline.last_advice()
         if not previous and not has_candidates(
             self.timeline, self.memory.client.identity, self.trace
@@ -486,7 +497,8 @@ class Assistant:
             msg = AIMessage(content="", tool_calls=[{**call, "args": args}])
             started = time.perf_counter()
             if self.timeline:
-                self.timeline.set_activity(name.split("_")[0] if name in self.tools else "thinking")
+                phase = name.split("_")[0] if name in self.tools else "thinking"
+                self.timeline.set_activity("history" if name == "digest_read" else phase)
             result = await self.executor.ainvoke({"messages": [msg]}, config)
             tool = result["messages"][0]
             ok = tool.status == "success"

@@ -513,14 +513,17 @@ class Timeline:
         ).fetchall()
         for row in rows:
             source = row["source"]
-            if source in invalid or self.excluded.intersection(
-                topic_keys(row["request"] + row["reply"])
+            if source in invalid or (
+                self.excluded
+                and self.excluded.intersection(topic_keys(row["request"] + row["reply"]))
             ):
                 continue
             self.window.append(row["seq"])
             group = self.sequence(source)
             present(group, row, outputs.get(source), day)
-            if quoted := json.loads(row["presentation"]).get("quote"):
+            if row["presentation"] != "{}" and (
+                quoted := json.loads(row["presentation"]).get("quote")
+            ):
                 location = Location.model_validate(quoted)
                 if original := locate(self, location, invalid):
                     ref = describe(self, location, original, outputs)
