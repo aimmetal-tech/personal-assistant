@@ -28,3 +28,25 @@ def test_sequence(tmp_path):
             t.begin("pending", "hi", "today")
             with pytest.raises(Conflict):
                 side.record_batch("pending", call, [ToolMessage("内容", tool_call_id="a")])
+
+
+async def test_proactive_sequence(tmp_path):
+    from langchain_core.messages import HumanMessage
+
+    from assistant.context import compose, turns
+
+    with closing(Timeline(tmp_path)) as t:
+        t.add_exchange("greeting:test", "day", "", "你好")
+        t.add_exchange("digest:1", "day", "", "甲" * 1700 + "结尾")
+        t.add_exchange("digest:2", "day", "", "第二份")
+        for q in [
+            "能看到现在的每日咨询了吗",
+            "这是你调用工具看到的还是我上一条提示词自动注入的",
+            "系统提供的最近日报是以一条消息的格式加入你的上下文的吗",
+            "展开第二条",
+        ]:
+            state = t.restore(q, "day")
+            ctx = await compose(None, [*state["messages"], HumanMessage(q)], [], "", 0, "", 0)
+            assert [m.type for m in ctx.messages] == ["system", "ai", "ai", "ai", "human"]
+            assert "结尾" in ctx.messages[2].text and "最近日报" not in ctx.messages[0].text
+            assert len(turns(ctx.messages[1:])) == 4

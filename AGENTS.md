@@ -88,7 +88,7 @@ digital-assistant/
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages 流式阶段、完整工具参数和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
-|   |-- context.py                Web 回复策略、预算、滑动窗口和增量摘要
+|   |-- context.py                完整执行组、Web 回复策略、滑动窗口和增量摘要
 |   |-- memory.py                 提取、临时指令及时长范围、用户事实、显式遗忘
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
 |   |-- evidence.py               只读来源快照、独立性和有效时间

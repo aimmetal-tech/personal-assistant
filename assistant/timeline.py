@@ -138,7 +138,7 @@ class Timeline:
           INSERT INTO web_messages(source,position,role,content)
             SELECT NEW.source,0,'human',NEW.request WHERE NEW.request<>'';
           INSERT INTO web_messages(source,position,role,content)
-            SELECT NEW.source,1,'ai',NEW.reply WHERE NEW.status='done';
+            SELECT NEW.source,1,'ai',NEW.reply WHERE NEW.status='done' AND NEW.reply IS NOT NULL;
         END;
         CREATE TRIGGER IF NOT EXISTS mirror_final AFTER UPDATE OF status ON web_turns
           WHEN NEW.status='done' AND OLD.status='running' BEGIN
@@ -155,7 +155,7 @@ class Timeline:
                 self.db.execute("""INSERT OR IGNORE INTO web_messages(source,position,role,content)
                 SELECT source,0,'human',request FROM web_turns WHERE request<>''""")
                 self.db.execute("""INSERT OR IGNORE INTO web_messages(source,position,role,content)
-                SELECT source,1,'ai',reply FROM web_turns WHERE status='done'""")
+                SELECT source,1,'ai',reply FROM web_turns WHERE status='done' AND reply IS NOT NULL""")
                 self.db.execute("INSERT OR IGNORE INTO web_migrations VALUES('messages')")
         if not self.db.execute(
             "SELECT 1 FROM conversations WHERE id=?", (conversation,)
@@ -443,6 +443,7 @@ class Timeline:
     def restore(self, text, day):
         private, invalid = self.refresh(day)
         self.links = set()
+        self.private_replies = {}
         self.question = ""
         self.calendar_id = None
         state = self.db.execute("SELECT * FROM conversations WHERE id=?", (self.cid,)).fetchone()
@@ -451,26 +452,31 @@ class Timeline:
         self.window = []
         messages = []
         rows = self.db.execute(
-            """SELECT * FROM web_turns WHERE conversation=? AND seq>? AND status='done' AND request<>'' AND source NOT IN (SELECT source FROM web_advice) ORDER BY seq""",
+            """SELECT * FROM web_turns WHERE conversation=? AND seq>? AND status='done' ORDER BY seq""",
             (self.cid, self.through),
         ).fetchall()
-        follow = references(text)
         for row in rows:
             source = row["source"]
             if source in invalid or self.excluded.intersection(
                 topic_keys(row["request"] + row["reply"])
             ):
                 continue
-            # An unrelated task must not inherit a previous personalized reply.
-            if source in private and not (follow and row is rows[-1]):
-                continue
-            if follow and row is rows[-1]:
-                self.links.add(source)
+            if source in private and row["reply"]:
+                self.private_replies.setdefault(row["reply"], set()).add(source)
             self.window.append(row["seq"])
-            prefix = f"（发于{row['day']}）" if row["day"] != day else ""
-            messages.extend(
-                [HumanMessage(prefix + row["request"], id=source), AIMessage(row["reply"])]
-            )
+            group = self.sequence(source)
+            if not row["request"]:
+                kind = (
+                    "每日资讯"
+                    if source.startswith("digest:")
+                    else "开场问候"
+                    if source.startswith("greeting:")
+                    else "主动消息"
+                )
+                group[0].content = f"【{row['day']} {kind}】" + group[0].text
+            elif row["day"] != day:
+                group[0].content = f"（发于{row['day']}）" + group[0].text
+            messages.extend(group)
         self.current_files = self.attachments
         if not self.current_files and re.search(
             "附件|图片|截图|图中|这张|那张|上张|这份文件", text
@@ -489,13 +495,6 @@ class Timeline:
                 if r["seq"] in self.window and r["source"] in generated:
                     self.current_files = generated[r["source"]][-3:]
                     break
-        self.digest = ""
-        if self.cid == "main" and follow:
-            latest = self.db.execute(
-                "SELECT reply FROM web_turns WHERE conversation='main' AND source LIKE 'digest:%' ORDER BY seq DESC LIMIT 1"
-            ).fetchone()
-            if latest:
-                self.digest = latest[0][:1600]
         active = self.live_objects(text, day, json.loads(state["active"]))
         return {"messages": messages, "active": active, "summary": state["summary"], "through": 0}
 
@@ -592,6 +591,7 @@ class Timeline:
     def finish(self, result):
         source = result["source"]
         through = result["through"]
+        self.links.update(self.private_replies.get(result["messages"][-1].text, ()))
         last = self.window[through - 1] if through else self.through
         with self.db:
             self.db.execute(
