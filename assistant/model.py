@@ -8,7 +8,7 @@ import httpx
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import message_chunk_to_message
 
-from assistant import AssistantError
+from assistant import AssistantError, inspector
 from assistant.settings import service
 
 
@@ -58,6 +58,15 @@ class Usage:
         self.calls = []
 
     async def ask(self, stage, messages, tools=None, choice=None, *, on_phase=None):
+        with inspector.model_call(stage, messages, tools) as event:
+            result = await self._ask(stage, messages, tools, choice, on_phase)
+            if event is not None:
+                event.update(
+                    usage=self.calls[-1], response=result.text, tool_calls=result.tool_calls
+                )
+            return result
+
+    async def _ask(self, stage, messages, tools, choice, on_phase):
         runnable = self.model.bind_tools(tools, tool_choice=choice) if tools else self.model
         start = time.perf_counter()
         try:

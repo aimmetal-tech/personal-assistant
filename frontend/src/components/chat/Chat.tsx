@@ -1,3 +1,4 @@
+import { Trace } from "./Inspector";
 import {
   useRef,
   useState,
@@ -46,6 +47,7 @@ import type { Tab } from "../settings/Settings";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 type Turn = {
+  trace_id?: number;
   attachments?: Attachment[];
   outputs?: Attachment[];
   kind: "greeting" | "chat" | "digest";
@@ -463,6 +465,7 @@ function Pane({
   const cid = row.id;
   const query = cid === "main" ? "" : "?conversation_id=" + cid;
   const initial = useRef(saved);
+  const [trace, inspect] = useState<number>();
   const [page, setPage] = useState<Page>({ turns: [] });
   const picker = useRef<HTMLInputElement>(null);
   const [files, attach] = useState<File[]>(saved?.files ?? []);
@@ -942,6 +945,14 @@ function Pane({
                         )}
                     </div>
                   )}
+                  {t?.trace_id && (
+                    <button
+                      className="text-xs text-muted-foreground mt-2 hover:underline"
+                      onClick={() => inspect(t.trace_id)}
+                    >
+                      查看上下文
+                    </button>
+                  )}
                   {t?.outputs?.map((f) => (
                     <FileCard key={f.id} file={f} />
                   ))}
@@ -1143,6 +1154,9 @@ function Pane({
             </div>
           )}
         </div>
+        {trace !== undefined && (
+          <Trace id={trace} close={() => inspect(undefined)} />
+        )}
       </main>
     </div>
   );

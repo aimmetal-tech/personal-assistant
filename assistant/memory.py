@@ -93,6 +93,7 @@ labels 是涉及的专名、课程或活动。明确要求忘记时仅返回 for
 class Memory:
     def __init__(self, path: Path, client: Embeddings | None):
         self.client = client
+        self.root = Path(path).parent if str(path) != ":memory:" else None
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -292,6 +293,10 @@ class Memory:
                     (record.lastrowid, terms(f"{key} {scope} {fact.value}")),
                 )
                 updates.append({"action": "add", "id": record.lastrowid, "key": key})
+        if forget and self.root:
+            from assistant.inspector import clear
+
+            clear(self.root)
         return updates
 
     async def observe(self, usage, source, text, vector, recent=(), *, trace=None, day=None):

@@ -624,3 +624,20 @@ test("Office previews, sheets and editable downloads", async ({ page }) => {
     await page.keyboard.press("Escape");
   }
 });
+
+test("inspect only opt-in requests", async ({ page }) => {
+  await register(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByText("查看上下文")).toHaveCount(0);
+  await click("设置");
+  await click("开发者选项");
+  const toggle = page.getByRole("switch", { name: "上下文检查器" });
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox", { name: "消息" }).fill("test trace");
+  await click("发送");
+  await click("查看上下文");
+  await expect(page.getByRole("dialog")).toContainText("preview");
+});

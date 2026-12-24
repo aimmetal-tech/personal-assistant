@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from assistant import AssistantError
+from assistant import AssistantError, inspector
 from assistant.outbound import PublicTransport
 from assistant.settings import UserSettings, service
 
@@ -88,6 +88,15 @@ async def classify(query, has_advice, trace, calls, settings=None):
                 "output": tokens_out,
                 "cache_read": 0,
                 "elapsed": round(time.perf_counter() - start, 3),
+            }
+        )
+        inspector.record(
+            {
+                "stage": "intent",
+                "requests": [
+                    {"model": model, "messages": messages, "max_tokens": 8, "temperature": 0}
+                ],
+                "usage": calls[-1],
             }
         )
         label = data["choices"][0]["message"]["content"]

@@ -8,7 +8,7 @@ from contextlib import nullcontext
 import httpx
 import httpx2
 
-from assistant import AssistantError
+from assistant import AssistantError, inspector
 from assistant.settings import UserSettings
 
 
@@ -77,5 +77,12 @@ class MessagesTransport(_PinnedTransport, httpx2.AsyncHTTPTransport):
 
 def chat_http(settings):
     if isinstance(settings, UserSettings):
-        return httpx2.AsyncClient(transport=MessagesTransport(), trust_env=False, timeout=70)
+        return httpx2.AsyncClient(
+            transport=MessagesTransport(),
+            trust_env=False,
+            timeout=70,
+            event_hooks={"request": [inspector.wire]},
+        )
+    if inspector.current.get():
+        return httpx2.AsyncClient(timeout=70, event_hooks={"request": [inspector.wire]})
     return nullcontext()

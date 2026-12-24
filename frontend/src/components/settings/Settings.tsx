@@ -1,3 +1,4 @@
+import { Developer } from "../chat/Inspector";
 import { Subscriptions } from "./Subscriptions";
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
@@ -61,6 +62,7 @@ const sections = {
   subscriptions: "信息订阅",
   worker: "记忆管理",
   theme: "外观",
+  developer: "开发者选项",
   account: "账号",
 };
 export type Tab = keyof typeof sections;
@@ -74,6 +76,7 @@ const icons = {
   subscriptions: Layers,
   worker: Brain,
   theme: Settings2,
+  developer: Settings2,
   account: CircleUser,
 };
 const tabs = Object.keys(sections) as Tab[];
@@ -823,6 +826,7 @@ export function Settings({
                   })}
                 </div>
               )}
+              {tab === "developer" && <Developer />}
               {tab === "account" && (
                 <>
                   <div className="break-all">{c.user?.email}</div>

@@ -17,7 +17,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from assistant import AssistantError, files
+from assistant import AssistantError, files, inspector
 from assistant.context import compose, dump, estimate, turns
 from assistant.embeddings import embedding_client
 from assistant.insights import has_candidates
@@ -322,6 +322,21 @@ class Assistant:
             self.timeline.use_advice(item, self.memory.client.identity, self.advice_vector)
         if self.timeline:
             self.trace["support"] = sorted(self.timeline.advice)
+        if inspector.current.get():
+            inspector.record(
+                {
+                    "stage": "context",
+                    "estimated": ctx.estimated,
+                    "budget": self.budget,
+                    "through": ctx.through,
+                    "summarized": summarized,
+                    "summary": ctx.summary,
+                    "selected": ctx.selected,
+                    "images": [
+                        {"id": f["id"], "kind": f["kind"], "size": f["size"]} for f in images
+                    ],
+                }
+            )
         self.trace["contexts"].append(
             {
                 "selected": ctx.selected,
@@ -437,6 +452,15 @@ class Assistant:
             else:
                 entry["error"] = tool.text
             self.trace["tools"].append(entry)
+            inspector.record(
+                {
+                    "stage": "tool",
+                    "name": name,
+                    "args": args,
+                    "status": tool.status,
+                    "result": tool.text,
+                }
+            )
             records.append(tool)
         if self.timeline:
             self.timeline.record_batch(state["source"], reply, records)

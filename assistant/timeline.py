@@ -11,7 +11,7 @@ from uuid import uuid4
 import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from assistant import AssistantError, files
+from assistant import AssistantError, files, inspector
 from assistant.context import dump
 from assistant.memory import topic_keys
 
@@ -546,9 +546,15 @@ class Timeline:
     def record_batch(self, source, reply, results):
         if [c["id"] for c in reply.tool_calls] != [m.tool_call_id for m in results]:
             raise Conflict("工具调用与结果不匹配")
-        values = [("ai", reply.text, {"tool_calls": reply.tool_calls})]
+        values = [
+            ("ai", inspector.redact(reply.text), {"tool_calls": inspector.redact(reply.tool_calls)})
+        ]
         values.extend(
-            ("tool", r.text, {"tool_call_id": r.tool_call_id, "name": r.name, "status": r.status})
+            (
+                "tool",
+                inspector.redact(r.text),
+                {"tool_call_id": r.tool_call_id, "name": r.name, "status": r.status},
+            )
             for r in results
         )
         with self.db:

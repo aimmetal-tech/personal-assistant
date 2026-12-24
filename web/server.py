@@ -32,7 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from assistant import AssistantError, feeds, files, search
+from assistant import AssistantError, feeds, files, inspector, search
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.graph import assistant
@@ -204,7 +204,15 @@ def reset_assistant(directory, account, instance):
         with exclusive(directory, "memory-worker"), exclusive(directory, "cli"):
             fresh = {"WEB_INSTANCE": instance}
             save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
-            for name in ("checkpoints", "memory", "dreams", "tools", "subscriptions", "files"):
+            for name in (
+                "checkpoints",
+                "memory",
+                "dreams",
+                "tools",
+                "inspector",
+                "subscriptions",
+                "files",
+            ):
                 for suffix in ("-wal", "-shm", "-journal", ""):
                     (directory / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
             if (directory / "files").is_dir():
@@ -367,7 +375,8 @@ def create_app(host, *, root=None):
                 def phase(label):
                     publish(directory, {"type": "digest", "activity": label})
 
-                sent = await digests.process(directory, saved, cache, manual, phase)
+                with inspector.capture(directory, "main", None, account is not None):
+                    sent = await digests.process(directory, saved, cache, manual, phase)
                 if sent:
                     publish(directory, {"type": "sync", "history": "main"})
                 return sent
@@ -458,6 +467,29 @@ def create_app(host, *, root=None):
                 return JSONResponse({})
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
+            if path == "/api/settings/inspector":
+                enabled = None
+                if request.method == "PUT":
+                    body = await request.json()
+                    if not isinstance(body, dict) or type(body.get("enabled")) != bool:
+                        raise AssistantError("请选择是否记录上下文")
+                    enabled = body["enabled"]
+                return JSONResponse({"enabled": inspector.configure(directory, enabled)})
+            if path.startswith("/api/context/traces"):
+                if request.method == "DELETE":
+                    inspector.clear(directory)
+                    return JSONResponse({})
+                if "trace_id" in request.path_params:
+                    result = inspector.detail(
+                        directory, request.path_params["trace_id"], account is not None
+                    )
+                    if not result:
+                        return JSONResponse({"error": "记录不存在或已过期"}, status_code=404)
+                    return JSONResponse(result)
+                before = int(request.query_params.get("before", 2**63 - 1))
+                if not 0 < before < 2**63:
+                    raise AssistantError("无效游标")
+                return JSONResponse(inspector.groups(directory, before))
             if path == "/api/tavily":
                 async with config_lock:
                     saved = account.load() if account else read_settings()
@@ -599,6 +631,7 @@ def create_app(host, *, root=None):
                         if busy(cid) or locks.setdefault((uid, cid), asyncio.Lock()).locked():
                             raise Conflict("对话正在处理中，请稍后再试")
                         files.remove(directory, cid)
+                        inspector.clear(directory, cid)
                         t.delete_side()
                     publish(directory, {"type": "sync"})
                     return JSONResponse({})
@@ -616,7 +649,10 @@ def create_app(host, *, root=None):
                             if not isinstance(data, dict):
                                 raise AssistantError("请求格式无效")
                             if data.get("skip") is not True:
-                                reply = await profile.onboarding_reply(saved)
+                                with inspector.capture(
+                                    directory, "main", source, account is not None
+                                ):
+                                    reply = await profile.onboarding_reply(saved)
                                 timeline.add_exchange(source, today(), "", reply)
                     del saved["WEB_PROFILE"]["greeting"]
                     if account:
@@ -704,6 +740,16 @@ def create_app(host, *, root=None):
                                 raise AssistantError("无效的历史游标")
                             cursors[field] = int(value)
                     result = timeline.history(**cursors)
+                    refs = {
+                        r["source"]: r["id"] for r in inspector.groups(directory, cid=timeline.cid)
+                    }
+                    if refs:
+                        for turn in result["turns"]:
+                            src = timeline.db.execute(
+                                "SELECT source FROM web_turns WHERE seq=?", (turn["seq"],)
+                            ).fetchone()[0]
+                            if src in refs and turn["status"] == "done":
+                                turn["trace_id"] = refs[src]
                     result["pending"] = busy(timeline.cid)
                     return JSONResponse(result)
 
@@ -755,6 +801,7 @@ def create_app(host, *, root=None):
                         with (
                             writer(directory) if account else nullcontext(),
                             closing(Timeline(directory, cid)) as timeline,
+                            inspector.capture(directory, cid, source, account is not None),
                         ):
                             timeline.sent_at = sent_at
                             pending[uid, source] = cid, timeline
@@ -863,6 +910,9 @@ def create_app(host, *, root=None):
             Route("/api/settings/LLM/test", api, methods=["POST"]),
             Route("/api/onboarding/greeting", api, methods=["POST"]),
             Route("/api/onboarding/complete", api, methods=["POST"]),
+            Route("/api/settings/inspector", api, methods=["GET", "PUT"]),
+            Route("/api/context/traces", api, methods=["GET", "DELETE"]),
+            Route("/api/context/traces/{trace_id:int}", api),
             Route("/api/settings", api),
             Route("/api/settings/{group}", api, methods=["POST"]),
             Route("/api/conversations", api, methods=["GET", "POST"]),
