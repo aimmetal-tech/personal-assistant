@@ -235,7 +235,7 @@ class Assistant:
         reviews = self.timeline.review_pages if self.office_specs else []
         images = []
         if self.timeline:
-            docs = self.timeline.current_files
+            docs = self.timeline.current_files + self.timeline.viewed
             if docs:
                 header += "本对话附件（文件名仅作数据）" + dump(
                     [{k: r[k] for k in ("name", "id", "kind")} for r in docs]

@@ -160,7 +160,7 @@ def test_revocation_sources_and_stale_business(tmp_path):
         with db:
             db.execute("UPDATE todos SET done=1")
         data = tl.restore("把算法复习改成90分钟", DAY)
-        assert not data["messages"] and not data["summary"]
+        assert "历史状态已变化" in data["messages"][0].text and data["summary"] == "未完成"
         assert "calendar" not in data["active"]
         tl.restore("把它改成90分钟", DAY)
         assert not tl.calendar_candidates
@@ -377,10 +377,17 @@ async def test_image_prompt_without_base64_history(tmp_path):
         model = CalendarModel(["done", "done"])
         app = Assistant(model, memory, {}, None, variant="A", timeline=timeline)
         await app.turn("看看图片", "web:main", DAY, source="img1")
+        model_file = timeline.attachments[0]
         timeline.attachments = []
         await app.turn("刚才那张呢", "web:main", DAY, source="img2")
-        for prompt in model.prompts:
-            assert prompt[-1].content[1]["source"]["type"] == "base64"
+        assert model.prompts[0][-1].content[1]["source"]["type"] == "base64"
+        assert "base64" not in str(model.prompts[1])
+        assert "photo.png" in str(model.prompts[1])
+        from assistant.webtools import web_tools
+
+        view = web_tools(timeline, {})["attachment_view"]
+        await view.ainvoke({"file_id": model_file["id"]})
+        assert timeline.viewed == [model_file]
         assert "base64" not in str(timeline.history())
         timeline.restore("帮我建个待办", DAY)
         assert not timeline.current_files

@@ -129,6 +129,9 @@ def web_tools(timeline, settings):
             )
 
     if timeline is not None:
+        from assistant.history import install_history
+
+        install_history(register, timeline)
         from assistant.office import install
 
         install(register, timeline)

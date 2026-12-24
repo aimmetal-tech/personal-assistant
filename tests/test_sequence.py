@@ -50,3 +50,31 @@ async def test_proactive_sequence(tmp_path):
             assert [m.type for m in ctx.messages] == ["system", "ai", "ai", "ai", "human"]
             assert "结尾" in ctx.messages[2].text and "最近日报" not in ctx.messages[0].text
             assert len(turns(ctx.messages[1:])) == 4
+
+
+async def test_read_compressed_tools(tmp_path):
+    import json
+
+    from langchain_core.tools import ToolException
+
+    from assistant.webtools import web_tools
+
+    with closing(Timeline(tmp_path)) as t:
+        state = t.begin("q", "新闻", "today")
+        t.record_batch(
+            "q",
+            AIMessage("", tool_calls=[{"name": "rss_read", "args": {}, "id": "x"}]),
+            [ToolMessage("真实工具结果", name="rss_read", tool_call_id="x")],
+        )
+        t.finish({**state, "source": "q", "messages": [AIMessage("答")], "dependencies": {}})
+        with t.db:
+            t.db.execute("UPDATE conversations SET through_seq=1,summary='已压缩'")
+        assert not t.restore("查询", "today")["messages"]
+        tools = web_tools(t, {})
+        hits = json.loads(await tools["history_search"].ainvoke({"query": "工具结果"}))
+        args = {"message_id": hits[0]["id"]}
+        assert "真实工具结果" in await tools["history_tools"].ainvoke(args)
+        with closing(Timeline(tmp_path, t.create_side())) as side:
+            side.restore("test", "today")
+            with pytest.raises(ToolException):
+                await web_tools(side, {})["history_read"].ainvoke(args)

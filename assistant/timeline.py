@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -374,6 +373,7 @@ class Timeline:
     def refresh(self, day):
         revoked = self.revoked()
         outdated = set()
+        self.changed = set()
         private = set()
         self.excluded = set()
         self.boundary = 0
@@ -421,13 +421,20 @@ class Timeline:
                         if isinstance(current, list)
                         else current and current["day"] < day
                     )
-                    if (
-                        expired
-                        or (self.excluded and self.excluded.intersection(topic_keys(dump(current))))
-                        or current is None
-                        or (fingerprint and version(current) != fingerprint)
-                    ):
+                    if current is None or self.excluded.intersection(topic_keys(dump(current))):
                         outdated.add(source)
+                    elif expired or (fingerprint and version(current) != fingerprint):
+                        self.changed.add(source)
+        if self.changed:
+            outdated.update(
+                s for (s,) in self.db.execute("SELECT source FROM web_advice") if s in self.changed
+            )
+        if self.excluded:
+            for src, content, meta in self.db.execute(
+                "SELECT source,content,meta FROM web_messages WHERE role='tool' OR meta<>'{}'"
+            ):
+                if self.excluded.intersection(topic_keys(content + meta)):
+                    outdated.add(src)
         invalid = self.affected(revoked | outdated | self.removed_advice())
         already = {r[0] for r in self.db.execute("SELECT source FROM web_stale")}
         if invalid - already:
@@ -443,6 +450,9 @@ class Timeline:
 
     def restore(self, text, day):
         private, invalid = self.refresh(day)
+        self.day = day
+        self.viewed = []
+        outputs = files.outputs(self.root, self.cid)
         self.links = set()
         self.private_replies = {}
         self.calendar_candidates = {}
@@ -476,6 +486,15 @@ class Timeline:
                 group[0].content = f"【{row['day']} {kind}】" + group[0].text
             elif row["day"] != day:
                 group[0].content = f"（发于{row['day']}）" + group[0].text
+            refs = json.loads(row["attachments"]) + outputs.get(source, [])
+            if refs:
+                group[0].content += "\n附件引用：" + dump(
+                    [{k: f[k] for k in ("id", "name", "kind", "version")} for f in refs]
+                )
+            if source in self.changed:
+                group[0].content = "【历史状态已变化，操作前重新查询】" + group[0].text
+                messages.extend(group)
+                continue
             for msg in group:
                 if (
                     isinstance(msg, ToolMessage)
@@ -488,27 +507,15 @@ class Timeline:
                             self.calendar_candidates[event["id"]] = event
             messages.extend(group)
         self.current_files = self.attachments
-        if not self.current_files and re.search(
-            "附件|图片|截图|图中|这张|那张|上张|这份文件", text
-        ):
-            allowed = set(self.window)
-            for r in reversed(rows):
-                if r["seq"] not in allowed:
-                    continue
-                self.current_files = json.loads(r["attachments"])
-                if self.current_files:
-                    self.links.add(r["source"])
-                    break
-        if not self.current_files:
-            generated = files.outputs(self.root, self.cid)
-            for r in reversed(rows):
-                if r["seq"] in self.window and r["source"] in generated:
-                    self.current_files = generated[r["source"]][-3:]
-                    break
-        active = self.live_objects(text, day, json.loads(state["active"]))
-        return {"messages": messages, "active": active, "summary": state["summary"], "through": 0}
+        active = self.live_objects(day, json.loads(state["active"]))
+        return {
+            "messages": messages,
+            "active": active,
+            "summary": state["summary"],
+            "through": 0,
+        }
 
-    def live_objects(self, text, day, stored):
+    def live_objects(self, day, stored):
         path = self.root / "tools.sqlite"
         if not path.exists():
             return {}
