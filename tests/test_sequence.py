@@ -130,6 +130,9 @@ async def test_published_digest_read(tmp_path):
             == "B"
         )
         assert "digest:new" in t.links
+        hits = json.loads(await tools["history_search"].ainvoke({"digests_only": True}))
+        assert [h["id"] for h in hits] == [m.additional_kwargs["message_id"] for m in (new, old)]
+        assert all(h["tool_name"] == "digest_read" for h in hits)
         old_args = json.loads(old.text)["arguments"]
         page = json.loads(await read.ainvoke(old_args))
         assert page["next_offset"] == 3200

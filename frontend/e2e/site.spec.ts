@@ -715,5 +715,9 @@ test("inspect only opt-in requests", async ({ page }) => {
   await page.getByRole("textbox", { name: "消息" }).fill("test trace");
   await click("发送");
   await click("查看上下文");
-  await expect(page.getByRole("dialog")).toContainText("preview");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("preview");
+  await dialog.locator("summary").first().click();
+  await expect(dialog.getByText("发送时的页面", { exact: true })).toBeVisible();
+  await expect(dialog).toContainText("visible_messages");
 });

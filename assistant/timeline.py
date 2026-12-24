@@ -524,6 +524,9 @@ class Timeline:
                 location = Location.model_validate(quoted)
                 if original := locate(self, location, invalid):
                     ref = describe(self, location, original, outputs)
+                    group[0].additional_kwargs.setdefault("cards", []).insert(
+                        0, {"quoted_message": ref}
+                    )
                     group[0].content = "引用消息：" + dump(ref) + "\n" + group[0].text
             if source in self.changed:
                 group[0].content = "【历史状态已变化，操作前重新查询】" + group[0].text

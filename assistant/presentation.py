@@ -13,7 +13,7 @@ READERS = {
 
 def file_ref(file, origin):
     ref = {
-        "type": file["kind"],
+        "type": "image_ref" if file["kind"] == "image" else file["kind"],
         "origin": origin,
         "name": file["name"],
         "version": file["version"],
@@ -47,17 +47,23 @@ def present(group, row, outputs, day):
     if row["request"]:
         first.additional_kwargs["original_request"] = row["request"]
     if row["source"].startswith("digest:"):
-        first.content = dump(digest_ref(row, first.additional_kwargs["message_id"]))
+        ref = digest_ref(row, first.additional_kwargs["message_id"])
+        first.additional_kwargs["cards"] = [ref]
+        first.content = dump(ref)
     elif not row["request"]:
         kind = "开场问候" if row["source"].startswith("greeting:") else "主动消息"
         first.content = f"【{row['day']} {kind}】" + first.text
         if choices := json.loads(row["presentation"]).get("choices"):
-            first.content += "\n" + dump(
-                {"type": "name_choices", "options": choices, "custom": True}
-            )
+            ref = {"type": "name_choices", "options": choices, "custom": True}
+            first.additional_kwargs["cards"] = [ref]
+            first.content += "\n" + dump(ref)
     elif row["day"] != day:
         first.content = f"（发于{row['day']}）" + first.text
     if uploads := json.loads(row["attachments"]):
-        first.content = dump([file_ref(f, "user") for f in uploads]) + "\n" + first.text
+        refs = [file_ref(f, "user") for f in uploads]
+        first.additional_kwargs["cards"] = refs
+        first.content = dump(refs) + "\n" + first.text
     if outputs:
-        last.content += "\n" + dump([file_ref(f, "assistant") for f in outputs])
+        refs = [file_ref(f, "assistant") for f in outputs]
+        last.additional_kwargs.setdefault("cards", []).extend(refs)
+        last.content += "\n" + dump(refs)

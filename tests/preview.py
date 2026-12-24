@@ -65,7 +65,13 @@ async def preview_chat(timeline, source, text, settings, account):
     from assistant import inspector
 
     state = timeline.begin(source, text, date.today().isoformat())
-    inspector.record({"stage": "preview", "messages": [{"role": "user", "content": text}]})
+    inspector.record(
+        {
+            "stage": "preview",
+            "page": timeline.page_snapshot,
+            "messages": [{"role": "user", "content": text}],
+        }
+    )
     if text == "办公文件验收":
         from assistant.webtools import web_tools
 

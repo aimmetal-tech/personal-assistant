@@ -14,6 +14,9 @@ type Event = {
   requests?: unknown[];
   messages?: unknown[];
   tools?: unknown[];
+  page?: object;
+  cards?: unknown[];
+  previews?: unknown[];
 };
 type Group = { id: number; cid: string; created: number; events: number };
 
@@ -40,13 +43,29 @@ export function Trace({ id, close }: { id: number; close: () => void }) {
         {error && <p role="alert">{error}</p>}
         {items.map(
           (
-            { stage, created, usage, requests, messages, tools, ...other },
+            {
+              stage,
+              created,
+              usage,
+              requests,
+              messages,
+              tools,
+              page,
+              cards,
+              previews,
+              ...other
+            },
             i,
           ) => (
             <details key={i} className="min-w-0 rounded-xl bg-muted p-3">
               <summary className="cursor-pointer">
-                {i + 1}. {stage} {other.name} ·{" "}
-                {new Date(created * 1000).toLocaleTimeString()}{" "}
+                {i + 1}.{" "}
+                {stage === "context"
+                  ? "上下文"
+                  : stage === "tool"
+                    ? "工具调用"
+                    : stage}{" "}
+                {other.name} · {new Date(created * 1000).toLocaleTimeString()}{" "}
                 {usage &&
                   " · 输入 " +
                     usage.input +
@@ -57,6 +76,9 @@ export function Trace({ id, close }: { id: number; close: () => void }) {
                   " · 估算 " + other.estimated + " / " + other.budget}
               </summary>
               {Object.entries({
+                发送时的页面: page,
+                自动附带的内容: cards?.length ? cards : undefined,
+                已读取的预览: previews?.length ? previews : undefined,
                 实际请求: requests,
                 逻辑消息: messages,
                 工具定义: tools,

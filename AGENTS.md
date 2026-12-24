@@ -56,6 +56,7 @@ digital-assistant/
 |-- tests/test_sequence.py         消息迁移、工具配对、主动消息回放
 |-- assistant/presentation.py       已发布日报、取名选项和用户/助理文件的上下文占位符
 |-- assistant/page.py               发送时页面位置校验、当前对话可见消息与预览快照
+|-- tests/test_page_context.py      页面占位、压缩后回查、真实工具轨迹与自动注入区分
 |-- frontend/src/components/chat/pageContext.ts  可见区域、预览位置和发送快照
 |-- assistant/history.py            当前会话消息、工具记录、已发布日报、图片与 Office 预览回查和文件来源校验
 |-- assistant/inspector.py           请求与工具脱敏、生产加密、清理与保留限制
@@ -96,7 +97,7 @@ digital-assistant/
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages 流式阶段、完整工具参数和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
-|   |-- context.py                完整执行组、Web 回复策略、滑动窗口和增量摘要
+|   |-- context.py                完整执行组、页面快照和引用预算、Web 回复策略、滑动窗口和增量摘要
 |   |-- memory.py                 模型语义提取、临时约束及结构化有效期、用户事实、显式遗忘
 |   |-- retrieval.py              向量候选、FTS5 和实体加分
 |   |-- evidence.py               只读来源快照、独立性和有效时间
