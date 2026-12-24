@@ -4,9 +4,24 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { Button } from "../ui/button";
 
+type RetrievalCandidate = {
+  id: string | number;
+  bm25_rank?: number | null;
+  vector_rank?: number | null;
+  rrf?: number;
+  vector?: number;
+  rerank?: number | null;
+  exact_reserved?: boolean;
+  selected?: boolean;
+};
+
 type Event = {
   stage: string;
   name?: string;
+  lane?: string;
+  mode?: string;
+  degraded?: string | null;
+  candidates?: RetrievalCandidate[];
   created: number;
   usage?: { input: number; output: number };
   estimated?: number;
@@ -19,6 +34,20 @@ type Event = {
   previews?: unknown[];
 };
 type Group = { id: number; cid: string; created: number; events: number };
+
+const laneLabels: Record<string, string> = {
+  memory_recall: "长期记忆召回",
+  insights: "主动建议",
+  history_search: "历史消息检索",
+  note_search: "笔记检索",
+  digests_interests: "日报兴趣匹配",
+};
+
+const modeLabels: Record<string, string> = {
+  enhanced: "增强模式（含精排）",
+  standard: "标准模式（双路 RRF）",
+  lexical_fallback: "词法降级（仅 BM25）",
+};
 
 export function Trace({ id, close }: { id: number; close: () => void }) {
   const [items, set] = useState<Event[]>([]);
@@ -53,6 +82,10 @@ export function Trace({ id, close }: { id: number; close: () => void }) {
               page,
               cards,
               previews,
+              lane,
+              mode,
+              degraded,
+              candidates,
               ...other
             },
             i,
@@ -64,8 +97,13 @@ export function Trace({ id, close }: { id: number; close: () => void }) {
                   ? "上下文"
                   : stage === "tool"
                     ? "工具调用"
-                    : stage}{" "}
+                    : stage === "retrieval"
+                      ? "混合检索" +
+                        (lane ? " · " + (laneLabels[lane] ?? lane) : "")
+                      : stage}{" "}
                 {other.name} · {new Date(created * 1000).toLocaleTimeString()}{" "}
+                {mode && " · " + (modeLabels[mode] ?? mode)}
+                {degraded && " · 降级：" + degraded}
                 {usage &&
                   " · 输入 " +
                     usage.input +
@@ -75,6 +113,53 @@ export function Trace({ id, close }: { id: number; close: () => void }) {
                 {other.estimated !== undefined &&
                   " · 估算 " + other.estimated + " / " + other.budget}
               </summary>
+              {stage === "retrieval" && candidates && (
+                <div className="mt-3 overflow-x-auto">
+                  <div className="text-xs text-muted-foreground mb-2">
+                    模式：{modeLabels[mode ?? ""] ?? mode ?? "-"}
+                    {degraded ? ` · 实际降级状态：${degraded}` : " · 正常"}
+                  </div>
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1 pr-2">候选</th>
+                        <th className="py-1 pr-2">BM25 排名</th>
+                        <th className="py-1 pr-2">向量排名</th>
+                        <th className="py-1 pr-2">RRF 分</th>
+                        <th className="py-1 pr-2">向量分</th>
+                        <th className="py-1 pr-2">重排分</th>
+                        <th className="py-1">状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {candidates.map((c, idx) => (
+                        <tr key={idx} className="border-b border-border/50">
+                          <td className="py-1 pr-2 font-mono">
+                            {String(c.id)}
+                          </td>
+                          <td className="py-1 pr-2">{c.bm25_rank ?? "-"}</td>
+                          <td className="py-1 pr-2">{c.vector_rank ?? "-"}</td>
+                          <td className="py-1 pr-2 font-mono">
+                            {c.rrf !== undefined ? c.rrf.toFixed(4) : "-"}
+                          </td>
+                          <td className="py-1 pr-2 font-mono">
+                            {c.vector !== undefined ? c.vector.toFixed(3) : "-"}
+                          </td>
+                          <td className="py-1 pr-2 font-mono">
+                            {c.rerank !== null && c.rerank !== undefined
+                              ? c.rerank.toFixed(3)
+                              : "-"}
+                          </td>
+                          <td className="py-1">
+                            {c.selected ? "入选" : "淘汰"}
+                            {c.exact_reserved ? "（专名保留）" : ""}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {Object.entries({
                 发送时的页面: page,
                 自动附带的内容: cards?.length ? cards : undefined,
@@ -82,14 +167,17 @@ export function Trace({ id, close }: { id: number; close: () => void }) {
                 实际请求: requests,
                 逻辑消息: messages,
                 工具定义: tools,
-                详情: { ...other, usage },
+                详情: { ...other, usage, lane, mode, degraded },
               }).map(
                 ([title, value]) =>
                   value && (
                     <details
                       key={title}
                       className="mt-3"
-                      open={title === "实际请求" || !requests}
+                      open={
+                        title === "实际请求" ||
+                        (!requests && stage !== "retrieval")
+                      }
                     >
                       <summary className="cursor-pointer">{title}</summary>
                       <pre className="text-xs whitespace-pre-wrap break-all my-2">
@@ -137,8 +225,8 @@ export function Developer() {
         />
       </label>
       <p className="text-sm text-muted-foreground">
-        开启后记录后续请求的脱敏消息与工具结果，仍可能包含个人信息。最多保留 7
-        天、100 组。
+        开启后记录后续请求的脱敏消息、检索双路排名与工具结果，仍可能包含个人信息。最多保留
+        7 天、100 组。
       </p>
       {error && <p role="alert">{error}</p>}
       {rows.length > 0 && (

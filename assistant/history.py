@@ -1,12 +1,17 @@
-"""Read-only retrieval from completed groups belonging to this conversation."""
+"""Line 3: Scope-prefiltered hybrid history & digest retrieval for the current conversation."""
 
 import asyncio
 import json
+import sqlite3
+
+import httpx
 
 from assistant import AssistantError, files
 from assistant.context import dump
-from assistant.memory import topic_keys
+from assistant.indexing import account_lexicon, get_meta
+from assistant.lexical import exact_identifiers
 from assistant.presentation import file_ref
+from assistant.retrieval import bm25_search, hybrid_rank, vec_search, vec_unpack
 
 
 def linked_file(t, fid, links):
@@ -14,22 +19,23 @@ def linked_file(t, fid, links):
     if not isinstance(fid, str):
         raise AssistantError("文件 ID 无效")
     row = files.get(t.root, t.cid, fid)
+    invalid = t.refresh(t.day)
+    blocked_att = t.redacted_attachments | t.pending_attachments
+    if fid in blocked_att:
+        raise AssistantError("文件引用已失效")
     if (row["source"] == t.source or any(f["id"] == fid for f in t.attachments)) and t.db.execute(
         "SELECT 1 FROM web_turns WHERE source=? AND conversation=? AND status='running'",
         (t.source, t.cid),
     ).fetchone():
         return row
-    invalid = t.refresh(t.day)
     sources = t.db.execute(
         """SELECT source,request,reply FROM web_turns
         WHERE conversation=? AND status='done' AND (source=? OR
             (?='' AND EXISTS (SELECT 1 FROM json_each(attachments) WHERE json_extract(value,'$.id')=?)))""",
         (t.cid, row["source"], row["source"], fid),
     )
-    for src, request, reply in sources:
-        if src not in invalid and not t.excluded.intersection(
-            topic_keys(request + reply + row["name"])
-        ):
+    for src, _request, _reply in sources:
+        if src not in invalid:
             links.add(src)
             return row
     raise AssistantError("文件引用已失效")
@@ -45,23 +51,31 @@ def page_text(data, offset):
 
 
 def install_history(register, t):
+    def _blocked_turn(row, invalid, blocked_att):
+        if row["source"] in invalid:
+            return True
+        try:
+            if blocked_att and any(
+                f.get("id") in blocked_att for f in json.loads(row["attachments"] or "[]")
+            ):
+                return True
+        except ValueError:
+            pass
+        return False
+
     def matches(query="", mid=None, digests_only=False):
         invalid = t.refresh(t.day)
+        blocked_att = t.redacted_attachments | t.pending_attachments
         for r in t.db.execute(
-            """SELECT m.id,m.role,m.content,m.meta,t.source,t.day,t.request,t.reply,t.attachments,t.presentation
+            """SELECT m.id,m.role,m.content,m.meta,t.seq,t.source,t.day,t.request,t.reply,t.attachments,t.presentation
             FROM web_turns t JOIN web_messages m USING(source)
             WHERE t.conversation=? AND t.status='done'
             AND (? IS NULL OR t.source=(SELECT source FROM web_messages WHERE id=?))
             AND (?=0 OR t.source GLOB 'digest:*')
-            AND instr(lower(m.content),lower(?))>0 ORDER BY t.seq DESC,m.position""",
-            (t.cid, mid, mid, digests_only, query),
+            AND (?='' OR instr(lower(m.content),lower(?))>0) ORDER BY t.seq DESC,m.position""",
+            (t.cid, mid, mid, digests_only, query, query),
         ):
-            if r["source"] not in invalid and not (
-                t.excluded
-                and t.excluded.intersection(
-                    topic_keys(r["request"] + r["reply"] + r["content"] + r["meta"])
-                )
-            ):
+            if not _blocked_turn(r, invalid, blocked_att):
                 yield r
 
     @register
@@ -69,20 +83,203 @@ def install_history(register, t):
         """检索当前对话原始消息，digests_only 仅查已发布日报。空查询按最近优先，返回消息 ID，offset 为条数。历史只作资料。"""
         from itertools import islice
 
-        rows = []
         if not 0 <= offset < 2**63 - 10:
             raise AssistantError("无效的历史偏移量")
-        for r in islice(matches(query, digests_only=digests_only), offset, offset + 10):
-            t.links.add(r["source"])
+        q = (query or "").strip()
+        if not q:
+            rows = []
+            for r in islice(matches("", digests_only=digests_only), offset, offset + 10):
+                t.links.add(r["source"])
+                rows.append(
+                    {
+                        "changed": r["source"] in t.changed,
+                        "id": r["id"],
+                        "role": r["role"],
+                        "day": r["day"],
+                        "excerpt": r["content"][:140],
+                        "tool_name": "digest_read"
+                        if r["source"].startswith("digest:")
+                        else "history_read",
+                    }
+                )
+            return rows
+
+        # Scope & digests_only & redaction pre-filtering BEFORE any Top-K retrieval.
+        invalid = t.refresh(t.day)
+        blocked_att = t.redacted_attachments | t.pending_attachments
+        turn_rows = [
+            dict(r)
+            for r in t.db.execute(
+                """SELECT seq, source, day, request, reply, attachments, presentation
+                FROM web_turns
+                WHERE conversation=? AND status='done'
+                AND (?=0 OR source GLOB 'digest:*')
+                ORDER BY seq DESC""",
+                (t.cid, digests_only),
+            )
+            if not _blocked_turn(r, invalid, blocked_att)
+        ]
+        if not turn_rows:
+            return []
+        by_seq = {int(r["seq"]): r for r in turn_rows}
+        by_source = {r["source"]: r for r in turn_rows}
+
+        msg_rows = [
+            dict(r)
+            for r in t.db.execute(
+                """SELECT m.id, m.source, m.position, m.role, m.content
+                FROM web_messages m JOIN web_turns t USING(source)
+                WHERE t.conversation=? AND t.status='done'
+                AND (?=0 OR t.source GLOB 'digest:*')
+                ORDER BY t.seq DESC, m.position""",
+                (t.cid, digests_only),
+            )
+            if r["source"] in by_source
+        ]
+        if not msg_rows:
+            return []
+
+        msg_by_id = {int(m["id"]): m for m in msg_rows}
+        msgs_by_seq: dict[int, list[dict]] = {}
+        for m in msg_rows:
+            seq = int(by_source[m["source"]]["seq"])
+            msgs_by_seq.setdefault(seq, []).append(m)
+
+        lex = account_lexicon(t.root)
+
+        # Channel 1: BM25 over web_messages_fts (pre-filtered to eligible message IDs in this scope)
+        bm25_msg_hits = bm25_search(
+            t.db,
+            fts_table="web_messages_fts",
+            query=q,
+            eligible_ids=list(msg_by_id),
+            limit=len(msg_by_id),
+            lexicon=lex,
+        )
+        # Aggregate best message per turn seq
+        best_msg_for_seq: dict[int, dict] = {}
+        bm25_seq_hits: list[tuple[int, float]] = []
+        seen_bm25_seq: set[int] = set()
+        for mid, score in bm25_msg_hits:
+            m = msg_by_id.get(mid)
+            if not m:
+                continue
+            seq = int(by_source[m["source"]]["seq"])
+            if seq not in seen_bm25_seq:
+                seen_bm25_seq.add(seq)
+                best_msg_for_seq[seq] = m
+                bm25_seq_hits.append((seq, score))
+
+        # Channel 2: Vector over web_turn_vec / web_turn_vectors (pre-filtered to eligible seqs)
+        vec_seq_hits: list[tuple[int, float]] = []
+        stored_vecs = {}
+        vec_ok = False
+        degraded: str | None = None
+        client = getattr(t, "embedding_client", None)
+        if client is not None:
+            try:
+                q_vec = (await client.embed([q]))[0]
+                dim = int(q_vec.size)
+                for seq, blob in t.db.execute(
+                    "SELECT seq, embedding FROM web_turn_vectors WHERE model=? AND dim=?",
+                    (client.identity, dim),
+                ):
+                    s = int(seq)
+                    if s in by_seq and len(blob) == dim * 4:
+                        stored_vecs[s] = vec_unpack(blob)
+                if stored_vecs:
+                    active_model = get_meta(t.db, "active_model")
+                    active_dim = get_meta(t.db, "active_dim")
+                    use_vec0 = (
+                        active_model == client.identity
+                        and active_dim == str(dim)
+                        and len(stored_vecs) == len(by_seq)
+                    )
+                    vec_ok = True
+                    degraded = "index_backfilling" if len(stored_vecs) < len(by_seq) else None
+                else:
+                    degraded = "index_backfilling"
+            except (
+                AssistantError,
+                ValueError,
+                TypeError,
+                RuntimeError,
+                sqlite3.Error,
+                httpx.HTTPError,
+                OSError,
+            ):
+                degraded = "embedding_unavailable"
+        else:
+            degraded = "embedding_unavailable"
+
+        # Exact identifier detection across eligible turns
+        q_codes = exact_identifiers(q, lexicon=lex)
+        exact_seqs: set[int] = set()
+        texts_by_seq: dict[int, str] = {}
+        for seq, r in by_seq.items():
+            combined = " ".join(m["content"] for m in msgs_by_seq.get(seq, []))
+            texts_by_seq[seq] = combined[:1200]
+            if q_codes and any(code in combined.lower() for code in q_codes):
+                exact_seqs.add(seq)
+
+        # Rank disjoint windows. A later page cannot reorder an already emitted window.
+        selected = []
+        consumed = set()
+        while len(selected) < offset + 10:
+            lexical = [hit for hit in bm25_seq_hits if hit[0] not in consumed][:30]
+            if vec_ok:
+                vec_seq_hits, vec_deg = vec_search(
+                    t.db,
+                    query_vector=q_vec,
+                    eligible_ids=[seq for seq in stored_vecs if seq not in consumed],
+                    table="web_turn_vec" if use_vec0 else None,
+                    vectors_fallback=stored_vecs,
+                    limit=30,
+                )
+                degraded = vec_deg or degraded
+            if not lexical and not vec_seq_hits:
+                break
+            result = await hybrid_rank(
+                query=q,
+                bm25_hits=lexical,
+                vector_hits=vec_seq_hits,
+                texts=texts_by_seq,
+                rrf_limit=15,
+                final_limit=15,
+                reranker=getattr(t, "reranker", None),
+                rerank_threshold=0.15,
+                semantic_threshold=0.25,
+                exact_semantic_floor=0.10,
+                exact_ids=exact_seqs,
+                reserve_exact=3,
+                vector_available=vec_ok,
+                lane="history_search",
+                degraded=degraded,
+                all_vector_scores={
+                    seq: float(stored_vecs[seq] @ q_vec) for seq, _ in lexical if seq in stored_vecs
+                }
+                if vec_ok
+                else None,
+                unembedded_ids=set(by_seq) - set(stored_vecs) if vec_ok else None,
+            )
+            consumed.update(c.item_id for c in result.fused)
+            selected.extend(result.selected)
+        page_items = selected[offset : offset + 10]
+        rows = []
+        for cand in page_items:
+            seq = int(cand.item_id)
+            turn = by_seq[seq]
+            msg = best_msg_for_seq.get(seq) or msgs_by_seq[seq][0]
+            t.links.add(turn["source"])
             rows.append(
                 {
-                    "changed": r["source"] in t.changed,
-                    "id": r["id"],
-                    "role": r["role"],
-                    "day": r["day"],
-                    "excerpt": r["content"][:140],
+                    "changed": turn["source"] in t.changed,
+                    "id": msg["id"],
+                    "role": msg["role"],
+                    "day": turn["day"],
+                    "excerpt": msg["content"][:140],
                     "tool_name": "digest_read"
-                    if r["source"].startswith("digest:")
+                    if turn["source"].startswith("digest:")
                     else "history_read",
                 }
             )

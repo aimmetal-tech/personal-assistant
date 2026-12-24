@@ -1,5 +1,5 @@
 export type User = { uid: string; email: string; enabled: boolean };
-export type Group = "LLM" | "EMBEDDING" | "INTENT";
+export type Group = "LLM" | "EMBEDDING" | "INTENT" | "RERANK";
 export type Provider = {
   id?: string;
   name: string;
@@ -7,6 +7,7 @@ export type Provider = {
   chatPath: string;
   apiPath: string;
   modelsPath: string;
+  rerankPath?: string;
   models: string[];
   key?: string;
 };
@@ -14,12 +15,25 @@ export type Catalog = {
   providers: Provider[];
   bindings: Partial<Record<Group, string>>;
 };
+export type BackfillDomain = { total: number; done: number; ready: boolean };
+export type BackfillStatus = {
+  total: number;
+  done: number;
+  pending: number;
+  ready: boolean;
+  domains: Record<string, BackfillDomain>;
+};
 export type Service = {
   url: string;
   keySet: boolean;
   model: string;
   saved: boolean;
   local?: boolean;
+  dim?: number;
+  tested?: boolean;
+  confirmed?: boolean;
+  protocol?: string;
+  backfill?: BackfillStatus;
 };
 export type Fields = Record<
   "assistantName" | "userName" | "background" | "goals" | "communicationStyle",
@@ -31,6 +45,8 @@ export type Profile = {
   fields: Fields;
   step: number;
   tested: boolean;
+  embeddingTested: boolean;
+  embeddingConfirmed: boolean;
   greeting: boolean;
   completed: boolean;
 };

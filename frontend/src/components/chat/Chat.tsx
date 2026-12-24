@@ -57,6 +57,7 @@ type Turn = {
   trace_id?: number;
   attachments?: Attachment[];
   outputs?: Attachment[];
+  pending_forget?: boolean;
   kind: "greeting" | "chat" | "digest";
   seq: number;
   day: string;
@@ -67,6 +68,7 @@ type Turn = {
 type Page = {
   turns: Turn[];
   pending?: boolean;
+  pending_forgets?: number;
   next_before?: number | null;
   next_after?: number | null;
 };
@@ -146,6 +148,7 @@ type ChatEvent =
   | { type: "sync"; rows: Conversation[]; history?: string }
   | { type: "phase"; id: string; activity: Activity }
   | { type: "digest"; activity: Activity | null }
+  | { type: "index"; pendingForgets?: number }
   | { type: "reset" };
 type Retry = {
   attachments: string[];
@@ -187,6 +190,15 @@ export function Chat(props: Props) {
       subscribe<ChatEvent>((event) => {
         if (event.type === "reset") {
           location.reload();
+          return;
+        }
+        if (event.type === "index") {
+          setRows((old) =>
+            old.map((row) => ({
+              ...row,
+              revision: (row.revision ?? 0) + 1,
+            })),
+          );
           return;
         }
         if (event.type === "digest") {
@@ -745,6 +757,10 @@ function Pane({
       open(config.catalog.providers.length ? "LLM" : "providers");
       return;
     }
+    if (!config.profile.tested || !config.profile.embeddingTested) {
+      open(config.profile.tested ? "EMBEDDING" : "LLM");
+      return;
+    }
     const log = scroller.current!;
     const pageContext: PageContext = {
       visible_messages: visibleMessages(log, overlap),
@@ -793,6 +809,7 @@ function Pane({
         }
       const answer = await api<{
         forgotten?: boolean;
+        forget_pending?: boolean;
         profile?: Config["profile"];
       }>("chat", {
         ...data,
@@ -807,8 +824,8 @@ function Pane({
       }
       if (answer.profile) setProfile(answer.profile);
       if (answer.forgotten) {
-        setPage({ turns: [] });
-        notify("已处理遗忘请求");
+        setPage({ turns: [], pending_forgets: answer.forget_pending ? 1 : 0 });
+        if (!answer.forget_pending) notify("已处理遗忘请求");
       }
       retry.current = null;
     } catch (e) {
@@ -1106,6 +1123,14 @@ function Pane({
                         )}
                     </div>
                   )}
+                  {t?.pending_forget && (
+                    <div
+                      role="status"
+                      className="text-xs text-amber-700 dark:text-amber-400 mt-1.5"
+                    >
+                      待遗忘核验（助理不可见，你仍可手动翻看）
+                    </div>
+                  )}
                   {t?.trace_id && (
                     <button
                       className="text-xs text-muted-foreground mt-2 hover:underline"
@@ -1188,6 +1213,31 @@ function Pane({
                 onClick={() => void latest(undefined, true)}
               >
                 重新加载对话
+              </Button>
+            </div>
+          )}
+          {(page.pending_forgets ?? 0) > 0 && (
+            <div
+              role="status"
+              className="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground"
+            >
+              部分记录仍在核验。你可以翻看，助理暂时不能引用。
+            </div>
+          )}
+          {!config.profile.embeddingTested && (
+            <div
+              role="status"
+              className="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground flex items-center justify-between gap-2"
+            >
+              <span>
+                请先配置千问按量 Embedding Key 以继续聊天，旧记录仍可正常浏览。
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => open("EMBEDDING")}
+              >
+                去配置
               </Button>
             </div>
           )}

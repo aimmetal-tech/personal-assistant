@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import httpx
 from dotenv import dotenv_values
 
 from assistant import AssistantError
@@ -14,12 +15,76 @@ CONFIG = Path.home() / ".personal_assistant" / "config.json"
 ENV = Path(".env")
 DEFAULT_INTENT_MODEL = "tongyi-intent-detect-v3"
 DEFAULT_PANEL = ("gpt-5.4-mini", "claude-haiku-5-5", "gemini-3.8-flash")
+
+# Mandatory Web embedding specification: Qianwen AI Platform Beijing pay-as-you-go.
+QIANWEN_EMBEDDING_HOST = "cn-beijing.maas.qianwenaiapi.com"
+QIANWEN_EMBEDDING_BASE = f"https://{QIANWEN_EMBEDDING_HOST}/compatible-mode/v1"
+QIANWEN_EMBEDDING_URL = f"{QIANWEN_EMBEDDING_BASE}/embeddings"
+QIANWEN_EMBEDDING_MODEL = "qwen3.7-text-embedding-flash"
+QIANWEN_EMBEDDING_DIM = 1024
+
 GROUPS = {
     "LLM": ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"),
     "EMBEDDING": ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY", "EMBEDDING_MODEL", "OLLAMA_MODEL"),
     "INTENT": ("DASHSCOPE_BASE_URL", "DASHSCOPE_API_KEY", "DASHSCOPE_INTENT_MODEL"),
+    "RERANK": ("RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL", "RERANK_PROTOCOL"),
     "JUDGE": ("JUDGE_BASE_URL", "JUDGE_API_KEY", "JUDGE_MODELS"),
 }
+
+_TOKEN_PLAN_KEY_PREFIXES = ("sk-sp-", "tp-", "token-plan-")
+
+
+def validate_qianwen_embedding_key(key: str) -> str:
+    if not isinstance(key, str):
+        raise AssistantError("请填写有效的千问按量 Embedding Key")
+    cleaned = key.strip()
+    if not cleaned or not cleaned.isascii() or not cleaned.isprintable() or " " in cleaned:
+        raise AssistantError("千问按量 Embedding Key 格式无效")
+    lower = cleaned.lower()
+    if lower.startswith(_TOKEN_PLAN_KEY_PREFIXES) or "token-plan" in lower or "tokenplan" in lower:
+        raise AssistantError(
+            "禁止使用 Token Plan 密钥，请填写千问 AI 平台北京地域按量 Embedding Key"
+        )
+    return cleaned
+
+
+def validate_qianwen_embedding_url(url: str) -> str:
+    if not isinstance(url, str) or not url.strip():
+        return QIANWEN_EMBEDDING_URL
+    try:
+        parsed = httpx.URL(url.strip())
+    except httpx.InvalidURL:
+        raise AssistantError("嵌入服务地址格式无效") from None
+    path = parsed.path.rstrip("/")
+    if (
+        parsed.scheme != "https"
+        or parsed.port is not None
+        or (parsed.host or "").lower() != QIANWEN_EMBEDDING_HOST
+        or parsed.userinfo
+        or parsed.query
+        or parsed.fragment
+        or path not in ("/compatible-mode/v1", "/compatible-mode/v1/embeddings")
+    ):
+        raise AssistantError(
+            "Web 嵌入固定使用千问 AI 平台北京地域按量端点，不支持其他地址或 Token Plan 端点"
+        )
+    return QIANWEN_EMBEDDING_URL
+
+
+def is_qianwen_embedding_config(saved) -> bool:
+    if not isinstance(saved, dict):
+        return False
+    base = (saved.get("EMBEDDING_BASE_URL") or "").strip()
+    key = (saved.get("EMBEDDING_API_KEY") or "").strip()
+    model = (saved.get("EMBEDDING_MODEL") or "").strip()
+    if not base or not key or model != QIANWEN_EMBEDDING_MODEL:
+        return False
+    try:
+        validate_qianwen_embedding_url(base)
+        validate_qianwen_embedding_key(key)
+    except AssistantError:
+        return False
+    return True
 
 
 def judge_panel(names):

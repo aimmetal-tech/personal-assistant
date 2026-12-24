@@ -8,9 +8,9 @@ from pydantic import BaseModel, Field, ValidationError
 
 from assistant import AssistantError
 from assistant.outbound import PublicTransport, resolve
-from assistant.settings import GROUPS
+from assistant.settings import GROUPS, QIANWEN_EMBEDDING_HOST, validate_qianwen_embedding_url
 
-GROUPS_WEB = ("LLM", "EMBEDDING", "INTENT")
+GROUPS_WEB = ("LLM", "EMBEDDING", "INTENT", "RERANK")
 
 
 class Provider(BaseModel):
@@ -19,6 +19,7 @@ class Provider(BaseModel):
     chatPath: str = ""
     apiPath: str = "/v1"
     modelsPath: str = "/v1/models"
+    rerankPath: str = "/v1/rerank"
     models: list[str] = Field(default_factory=list, max_length=5000)
     key: str = ""
 
@@ -29,6 +30,9 @@ def catalog(saved):
     for group in GROUPS_WEB:
         base, key, _ = GROUPS[group][:3]
         if group in bindings or not saved.get(base) or not saved.get(key):
+            continue
+        if group == "EMBEDDING":
+            # Web Qianwen Embedding uses its own fixed Beijing endpoint & direct key entry.
             continue
         try:
             url = httpx.URL(saved[base])
@@ -48,6 +52,7 @@ def catalog(saved):
                 chatPath="/apps/anthropic",
                 apiPath="/compatible-mode/v1",
                 modelsPath="/compatible-mode/v1/models",
+                rerankPath="/api/v1/services/rerank/text-rerank/text-rerank",
             )
         elif host == "api.deepseek.com":
             label = "DeepSeek"
@@ -56,6 +61,8 @@ def catalog(saved):
             item = Provider(name=host, url=address)
         if group == "LLM":
             item.chatPath = path or item.chatPath
+        elif group == "RERANK":
+            item.rerankPath = path or item.rerankPath
         else:
             item.apiPath = path
         item.key = saved[key]
@@ -67,6 +74,8 @@ def catalog(saved):
                 match += "-old"
             items[match] = record
         bindings[group] = match
+    for item in items.values():
+        item.setdefault("rerankPath", "/v1/rerank")
     return items, bindings
 
 
@@ -82,7 +91,12 @@ def listing(saved):
 
 
 def bound_values(item, group):
-    path = item["chatPath" if group == "LLM" else "apiPath"]
+    if group == "LLM":
+        path = item["chatPath"]
+    elif group == "RERANK":
+        path = item.get("rerankPath") or (item["apiPath"] + "/rerank")
+    else:
+        path = item["apiPath"]
     return {"url": item["url"] + path, "key": item["key"]}
 
 
@@ -108,7 +122,7 @@ async def validate(data, previous, production):
     item.name = item.name.strip()
     if not item.name:
         raise AssistantError("请输入服务商名称")
-    for path in (item.chatPath, item.apiPath, item.modelsPath):
+    for path in (item.chatPath, item.apiPath, item.modelsPath, item.rerankPath):
         if path and (
             not path.startswith("/")
             or path.startswith("//")
@@ -120,6 +134,7 @@ async def validate(data, previous, production):
         raise AssistantError("请输入模型列表路径")
     item.apiPath = item.apiPath.rstrip("/")
     item.chatPath = item.chatPath.rstrip("/")
+    item.rerankPath = item.rerankPath.rstrip("/")
     if not item.key and previous:
         if previous["url"] != item.url:
             raise AssistantError("请为新的服务地址填写 API 密钥")
@@ -134,7 +149,9 @@ async def detect(item, production):
     transport = PublicTransport() if production else None
     try:
         async with (
-            httpx.AsyncClient(timeout=10, trust_env=False, transport=transport) as client,
+            httpx.AsyncClient(
+                timeout=10, trust_env=False, transport=transport, follow_redirects=False
+            ) as client,
             client.stream(
                 "GET",
                 item["url"] + item["modelsPath"],
@@ -182,7 +199,9 @@ async def update(saved, method, identifier, data, production):
         if provider == identifier:
             base, key, _ = GROUPS[group][:3]
             values = bound_values(item, group)
-            if group == "EMBEDDING" and values["url"] != saved[base]:
-                raise AssistantError("请先解除嵌入模型绑定，再更改嵌入地址")
+            if group == "EMBEDDING":
+                if httpx.URL(item["url"]).host != QIANWEN_EMBEDDING_HOST:
+                    raise AssistantError("Web 嵌入仅允许绑定千问 AI 平台北京地域按量服务")
+                values["url"] = validate_qianwen_embedding_url(values["url"])
             saved.update({base: values["url"], key: item["key"]})
     items[identifier] = item

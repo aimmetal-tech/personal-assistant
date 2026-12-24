@@ -1,21 +1,26 @@
-"""Schedule account-local feed updates without depending on the embedding service."""
+"""Schedule account-local feed updates and hybrid interest retrieval (Line 7)."""
 
 import asyncio
 import json
 import logging
 import sqlite3
-from contextlib import closing
+from contextlib import AsyncExitStack, closing, suppress
 from datetime import datetime, timedelta
 from time import time
 from uuid import uuid4
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from assistant import AssistantError, feeds, inspector
 from assistant.__main__ import SERVICE_ERRORS
-from assistant.memory import Memory, topic_keys
+from assistant.embeddings import embedding_client
+from assistant.forgetting import load_redactions
+from assistant.indexing import account_lexicon, get_meta
+from assistant.memory import Memory
 from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http
+from assistant.retrieval import bm25_search, rrf_merge, vec_search, vec_unpack
 from assistant.timeline import Timeline
 
 
@@ -61,7 +66,7 @@ async def refresh(db, cache):
                 )
 
 
-async def report(db, timeline, usage, fields, manual=False, main_lock=None):
+async def report(db, timeline, usage, fields, manual=False, main_lock=None, emb_client=None):
     now = datetime.now(feeds.TZ)
     day = now.date().isoformat()
     prefs = db.execute("SELECT * FROM prefs").fetchone()
@@ -144,6 +149,19 @@ async def report(db, timeline, usage, fields, manual=False, main_lock=None):
                 for item in included
             ]
             timeline.add_exchange(source, day, "", body, presentation={"entries": entries})
+        # Embed published digest outside lock/transaction for semantic history_search; degrade cleanly on error.
+        if emb_client is not None:
+            with suppress(
+                AssistantError,
+                ValueError,
+                TypeError,
+                RuntimeError,
+                sqlite3.Error,
+                httpx.HTTPError,
+                OSError,
+            ):
+                digest_vec = (await emb_client.embed([body[:2400]]))[0]
+                timeline.store_turn_vector(source, emb_client.identity, digest_vec)
         with db:
             if not manual:
                 db.executemany(
@@ -163,23 +181,155 @@ async def report(db, timeline, usage, fields, manual=False, main_lock=None):
             )
 
 
+def _interest_query(fields, focus):
+    parts = [
+        fields.get("background", ""),
+        fields.get("goals", ""),
+        focus or "",
+        "关注领域 订阅 兴趣 爱好 阅读 题材",
+    ]
+    return " ".join(p.strip() for p in parts if p and p.strip())
+
+
 def interests(root, fields, focus):
+    """Synchronous BM25-only interest lookup over active key + scope + value (Top-4, no Reranker)."""
     path = root / "memory.sqlite"
     if not path.exists():
         return fields
-    tags = topic_keys(
-        " ".join(
-            [fields.get("background", ""), fields.get("goals", ""), focus, "关注领域 订阅 兴趣爱好"]
+    query = _interest_query(fields, focus)
+    red = load_redactions(root)
+    blocked = red["redacted_turns"] | red["pending_turns"]
+    with closing(Memory(path, None, allow_migration=True)) as memory:
+        revoked = memory.revoked_sources() | blocked
+        active = {fid: row for fid, row in memory.active().items() if row["source"] not in revoked}
+        if not active:
+            return fields
+        lex = account_lexicon(root)
+        bm25_hits = bm25_search(
+            memory.db,
+            fts_table="facts_fts",
+            query=query,
+            eligible_ids=list(active),
+            limit=15,
+            lexicon=lex,
         )
-    )
-    with closing(Memory(path, None)) as memory:
-        revoked = memory.revoked_sources()
-        matches = [
-            f["value"][:180]
-            for f in memory.active().values()
-            if f["source"] not in revoked and topic_keys(f["key"] + " " + f["scope"]) & tags
-        ]
-    return {**fields, "interests": matches[:4]} if matches else fields
+        matches = [active[fid]["value"][:180] for fid, _ in bm25_hits[:4]]
+    return {**fields, "interests": matches} if matches else fields
+
+
+async def interests_async(root, fields, focus, *, client=None):
+    """Line 7: Dual-channel (BM25 Top-15 ∪ Vector Top-15 -> RRF Top-4) over active key+scope+value; BM25 Top-4 on outage, no Reranker."""
+    path = root / "memory.sqlite"
+    if not path.exists():
+        return fields
+    query = _interest_query(fields, focus)
+    red = load_redactions(root)
+    blocked = red["redacted_turns"] | red["pending_turns"]
+    with closing(Memory(path, client, allow_migration=True)) as memory:
+        revoked = memory.revoked_sources() | blocked
+        active = {fid: row for fid, row in memory.active().items() if row["source"] not in revoked}
+        if not active:
+            return fields
+        lex = account_lexicon(root)
+        bm25_hits = bm25_search(
+            memory.db,
+            fts_table="facts_fts",
+            query=query,
+            eligible_ids=list(active),
+            limit=15,
+            lexicon=lex,
+        )
+        vec_hits = []
+        vec_ok = False
+        degraded = None
+        if client is not None:
+            try:
+                q_vec = (await client.embed([query]))[0]
+                dim = int(q_vec.size)
+                vec_map = {}
+                for fid, blob in memory.db.execute(
+                    "SELECT fact_id, embedding FROM fact_vectors WHERE model=? AND dim=?",
+                    (client.identity, dim),
+                ):
+                    if int(fid) in active and len(blob) == dim * 4:
+                        vec_map[int(fid)] = vec_unpack(blob)
+                for fid, row in active.items():
+                    if (
+                        fid not in vec_map
+                        and row["model"] == client.identity
+                        and len(row["embedding"]) == dim * 4
+                    ):
+                        vec_map[fid] = vec_unpack(row["embedding"])
+                if vec_map:
+                    active_model = get_meta(memory.db, "active_model")
+                    active_dim = get_meta(memory.db, "active_dim")
+                    use_vec0 = (
+                        active_model == client.identity
+                        and active_dim == str(dim)
+                        and len(vec_map) == len(active)
+                    )
+                    vec_hits, degraded = vec_search(
+                        memory.db,
+                        query_vector=q_vec,
+                        eligible_ids=list(vec_map),
+                        table="facts_vec" if use_vec0 else None,
+                        vectors_fallback=vec_map,
+                        limit=15,
+                    )
+                    # Filter very low-similarity noise so unrelated facts aren't pulled into digests.
+                    vec_hits = [(fid, sim) for fid, sim in vec_hits if sim >= 0.35]
+                    vec_ok = True
+                else:
+                    degraded = "index_backfilling"
+            except (
+                AssistantError,
+                ValueError,
+                TypeError,
+                RuntimeError,
+                sqlite3.Error,
+                httpx.HTTPError,
+                OSError,
+            ):
+                degraded = "embedding_unavailable"
+        else:
+            degraded = "embedding_unavailable"
+
+        if vec_ok:
+            channels = {}
+            if bm25_hits:
+                channels["bm25"] = bm25_hits
+            if vec_hits:
+                channels["vector"] = vec_hits
+            fused = rrf_merge(channels, k=60, limit=4)
+            selected_ids = [c.item_id for c in fused]
+        else:
+            fused = rrf_merge({"bm25": bm25_hits}, k=60, limit=4) if bm25_hits else []
+            selected_ids = [fid for fid, _ in bm25_hits[:4]]
+
+        inspector.record(
+            {
+                "stage": "retrieval",
+                "lane": "digests_interests",
+                "mode": "standard" if vec_ok else "lexical_fallback",
+                "degraded": degraded,
+                "selected_count": len(selected_ids),
+                "candidates": [
+                    {
+                        "id": c.item_id,
+                        "bm25_rank": c.bm25_rank,
+                        "vector_rank": c.vector_rank,
+                        "rrf": round(c.rrf_score, 6),
+                        "vector": round(c.vector_score, 4),
+                        "rerank": None,
+                        "selected": c.item_id in selected_ids,
+                    }
+                    for c in fused
+                ],
+            }
+        )
+        live = memory.active()
+        matches = [live[fid]["value"][:180] for fid in selected_ids if fid in live]
+    return {**fields, "interests": matches} if matches else fields
 
 
 async def process(root, saved, cache, manual, phase, main_lock=None):
@@ -188,11 +338,19 @@ async def process(root, saved, cache, manual, phase, main_lock=None):
         prefs = db.execute("SELECT * FROM prefs").fetchone()
         if not manual and not prefs["enabled"]:
             return False
-        async with chat_http(saved) as http:
+        async with chat_http(saved) as http, AsyncExitStack() as stack:
             usage = Usage(chat_model(settings=saved, http=http))
+            try:
+                emb_client = await stack.enter_async_context(embedding_client(settings=saved))
+            except AssistantError:
+                emb_client = None
             if not manual and not prefs["selected"]:
                 await feeds.select_sources(
-                    db, interests(root, profile["fields"], prefs["focus"]), usage
+                    db,
+                    await interests_async(
+                        root, profile["fields"], prefs["focus"], client=emb_client
+                    ),
+                    usage,
                 )
                 usage.calls.clear()
             due = db.execute(
@@ -215,9 +373,12 @@ async def process(root, saved, cache, manual, phase, main_lock=None):
                     db,
                     timeline,
                     usage,
-                    interests(root, profile["fields"], prefs["focus"]),
+                    await interests_async(
+                        root, profile["fields"], prefs["focus"], client=emb_client
+                    ),
                     manual,
                     main_lock,
+                    emb_client=emb_client,
                 )
             return False
 

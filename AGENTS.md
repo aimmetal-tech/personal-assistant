@@ -58,7 +58,7 @@ digital-assistant/
 |-- assistant/page.py               发送时页面位置校验、当前对话可见消息与预览快照
 |-- tests/test_page_context.py      页面占位、压缩后回查、真实工具轨迹与自动注入区分
 |-- frontend/src/components/chat/pageContext.ts  可见区域、预览位置和发送快照
-|-- assistant/history.py            当前会话消息、工具记录、已发布日报、图片与 Office 预览回查和文件来源校验
+|-- assistant/history.py            当前会话固定窗口检索分页、工具记录、已发布日报、图片与 Office 预览回查和文件来源校验
 |-- assistant/inspector.py           请求与工具脱敏、生产加密、清理与保留限制
 |-- frontend/src/components/chat/Inspector.tsx  开发者设置与上下文详情
 |-- tests/test_inspector.py           捕获、加密、清理测试
@@ -83,7 +83,7 @@ digital-assistant/
 |   |   |-- deepseek-1214/        DeepSeek 四份脱敏 CSV 与一份 JSON 汇总清单
 |   |   |-- judge/                calibration 与 dual-178 分别保存脱敏逐项表、逐票表和汇总
 |   |   `-- revisions/            按源码提交和模型分别保存 C 组复验与独立题
-|   `-- figures/                  架构图和上下文流程 SVG
+|   `-- figures/                  architecture.svg、context.svg 与 hybrid_core.svg 架构和流程图
 |-- pyproject.toml, uv.lock       Python 3.12，uv 管理
 |-- web/
 |   |-- __init__.py, server.py    账号隔离重置、对话管理与 SSE 活动推送、标题任务、并发调度、请求去重、待处理状态和独立的模型配置锁
@@ -91,25 +91,30 @@ digital-assistant/
 |-- assistant/
 |   |-- __init__.py               可安全显示的应用错误
 |   |-- __main__.py               服务自检、交互入口、会话切换和追踪
-|   |-- settings.py               用户配置、环境变量、意图识别 .env 和三裁判名单校验
+|   |-- settings.py               用户配置、环境变量、千问北京按量嵌入/Rerank/意图配置校验和三裁判名单校验
+|   |-- lexical.py                纯 Python 中文词法分词、按账号隔离 labels、精确专名识别、安全 FTS5 MATCH 与切块
+|   |-- rerank.py                 可选异步 Cross-Encoder 精排（百炼 gte-rerank / BGE / Cohere / Jina）、公网固定连接与超时回退
+|   |-- indexing.py               零外部请求本地结构迁移、按账号隔离词典、无损多空间切换与断点续跑后台分批补建
+|   |-- forgetting.py             语义遗忘血缘撤销、完整回放内容的词法与分块向量 50∪50 扫描、请求与回复独立核验、按任务隔离 forget_targets、断点核验与墓碑持久化
 |   |-- graph.py                  LangGraph 节点、工具循环、Web 活动状态与资料注入和压缩后重新检索共享记忆
-|   |-- timeline.py               多对话迁移、完整消息序列和执行组、上轮建议向量、来源依赖、业务版本与中断恢复
+|   |-- timeline.py               多对话迁移、完整消息序列、web_messages_fts/向量索引、按请求、回复和附件过滤 redacted_turns 与中断恢复
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
 |   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages 流式阶段、完整工具参数和分步用量
-|   |-- embeddings.py             Ollama 与远程嵌入、向量校验和模型标识
+|   |-- embeddings.py             Ollama 与远程嵌入、千问 1024 维最小合成验证、向量校验和模型标识
 |   |-- context.py                完整执行组、页面快照和引用预算、Web 回复策略、滑动窗口和增量摘要
-|   |-- memory.py                 模型语义提取、临时约束及结构化有效期、用户事实、显式遗忘
-|   |-- retrieval.py              向量候选、FTS5 和实体加分
-|   |-- evidence.py               只读来源快照、独立性和有效时间
-|   |-- dreams.py                 独立记忆进程、证据校验、整理进度与向量
-|   |-- insights.py               Web 建议检索、业务对象消歧与现场复核
-|   |-- mcp_server.py             本地日程、待办和笔记，版本复核与事务写入 SQLite
-|   `-- tools.py                  stdio 客户端和工具发现
+|   |-- memory.py                 双路 observe 30+30→10 对齐与 recall 50+50→20→5、按活跃空间校验 CLI 读写、版本/有效期/重复来源与语义遗忘
+|   |-- retrieval.py              统一混合检索内核（sqlite-vec vec0 / NumPy 前置过滤、BM25、RRF 精确专名保留位）与旧审计兼容导出
+|   |-- evidence.py               只读来源快照、遗忘墓碑过滤与三路提纯证据图（event_id + 向量 kNN + BM25，无手工 NOISE）
+|   |-- dreams.py                 独立记忆进程、source_cache 增量向量缓存、同源提纯图选择与校验、复用后台补建与遗忘续跑
+|   |-- insights.py               Web 建议双路 20+20→RRF 15 与标题+归纳+引文精排（最多 2 条）、追问锁定原签名与原向量
+|   |-- mcp_server.py             本地日程、待办和笔记（同事务 notes_fts 2:1、600/80 分块 MaxSim、词法降级与幂等写入）
+|   `-- tools.py                  stdio 客户端、按账号 env 透传配置（密钥不进命令行）和工具发现
 |-- evals/
 |   |-- __init__.py
 |   |-- cases/                    dev.jsonl 开发题、paired.jsonl 正式题、holdout.jsonl 独立题
 |   |   |-- always_on.jsonl        持续对话独立合成资料与近似主题干扰项
 |   |   `-- intent.jsonl           100 条独立合成意图题与预设标签
+|   |-- hybrid_probe.py           离线五组混合检索与语义遗忘合成对照（同义、伪词、专名 61 条复现、相邻实体、同义遗忘）
 |   |-- intent.py                 两模型交替串行分类与离线复算
 |   |-- run.py                    隔离业务快照，三组回放与状态判分
 |   |-- manifest.py               记录代码提交、源码修改状态与依赖锁摘要
@@ -149,6 +154,9 @@ digital-assistant/
 |   |-- test_always_on.py         11 轮脚本模型回放和验收判据反例
 |   |-- test_always_on_bench.py   配对初始状态、判分反例和两份发布表离线复核
 |   |-- test_memory.py            记忆版本、排序与压缩
+|   |-- test_lexical_rerank.py    纯 Python 中文分词、vec0/NumPy 前置过滤、61 条专名保留位、四协议 Rerank mock 与出站固定
+|   |-- test_hybrid_config_migration.py  Web 千问按量 Embedding 必填校验、Rerank 配置、零网络迁移、无损空间切换与跨账号断点补建
+|   |-- test_hybrid_seven_lines.py 七条业务线端到端验收（记忆、建议、千轮历史、MCP 笔记、语义遗忘、后台图谱、日报兴趣）
 |   `-- test_tools.py             跨进程读写与重放
 `-- .local/                      运行与评测数据，禁止提交
 ```
@@ -176,3 +184,4 @@ digital-assistant/
 
 - 运行 `uv run --locked python -m evals.sequence_probe` 进行本机合成消息对照，需本地 v0.0.5 标签。设置 → 开发者选项可开启后续 Web 请求检查。
 - 运行 `uv run --locked python -m evals.page_probe` 使用本地 v0.0.6 标签进行两组千轮合成页面对照，使用离线脚本模型。
+- 运行 `uv run --locked python -m evals.hybrid_probe` 执行离线五组混合检索与语义遗忘合成对照（同义、伪词、CS4417 61 条专名保留位、相邻实体、同义遗忘）。新版 Web 必填对话模型与千问 AI 平台北京地域按量 Embedding Key（`qwen3.7-text-embedding-flash`，1024 维，禁止 Token Plan），可选 Cross-Encoder 重排（支持百炼 gte-rerank / BGE / Cohere / Jina）。CLI 与离线评测继续兼容本地 Ollama 与既有嵌入配置。

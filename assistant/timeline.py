@@ -13,9 +13,22 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from assistant import AssistantError, files, inspector
 from assistant.context import dump
+from assistant.forgetting import load_redactions, migrate_legacy_exclusions
+from assistant.indexing import (
+    account_lexicon,
+    delete_vec_rows,
+    get_meta,
+    migrate_checkpoints_db,
+    set_meta,
+    text_version,
+    turn_index_payload,
+    upsert_vec_row,
+)
+from assistant.lexical import index_text
 from assistant.memory import topic_keys
 from assistant.page import Location, describe, locate, snapshot
 from assistant.presentation import present
+from assistant.retrieval import vec_pack
 
 
 def version(value):
@@ -72,6 +85,11 @@ class Timeline:
         self.on_first = None
         self.on_activity = None
         self.activity = "preparing"
+        self.day = ""
+        self.links = set()
+        self.changed = set()
+        self.embedding_client = None
+        self.reranker = None
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(root / "checkpoints.sqlite")
@@ -155,11 +173,77 @@ class Timeline:
                 self.db.execute("""INSERT OR IGNORE INTO web_messages(source,position,role,content)
                 SELECT source,1,'ai',reply FROM web_turns WHERE status='done' AND reply IS NOT NULL""")
                 self.db.execute("INSERT OR IGNORE INTO web_migrations VALUES('messages')")
+        migrate_checkpoints_db(self.db, lexicon=account_lexicon(self.root))
+        migrate_legacy_exclusions(self.root, self.db)
         if not self.db.execute(
             "SELECT 1 FROM conversations WHERE id=?", (conversation,)
         ).fetchone():
             self.close()
             raise Conflict("对话不存在，请刷新列表")
+
+    def _index_turn_fts(self, source: str, presentation: str = "{}") -> None:
+        """Index all messages (human, ai, tool, digest entries) of a completed turn into web_messages_fts."""
+        lex = account_lexicon(self.root)
+        extra_titles = ""
+        if presentation and presentation != "{}":
+            try:
+                pres = json.loads(presentation)
+                titles = [
+                    f"{e.get('title', '')} {e.get('summary', '')}"
+                    for e in pres.get("entries") or []
+                    if isinstance(e, dict)
+                ]
+                if titles:
+                    extra_titles = " " + " ".join(titles)
+            except ValueError:
+                pass
+        rows = self.db.execute(
+            "SELECT id, content FROM web_messages WHERE source=? ORDER BY position",
+            (source,),
+        ).fetchall()
+        for r in rows:
+            body = (r["content"] or "") + extra_titles
+            self.db.execute("DELETE FROM web_messages_fts WHERE rowid=?", (r["id"],))
+            self.db.execute(
+                "INSERT INTO web_messages_fts(rowid, tokens) VALUES(?, ?)",
+                (r["id"], index_text(body, lexicon=lex)),
+            )
+
+    def store_turn_vector(self, source: str, model_id: str, vector: np.ndarray) -> None:
+        """Persist a completed turn's vector into web_turn_vectors and web_turn_vec if still active."""
+        row = self.db.execute(
+            "SELECT seq, request, reply, presentation FROM web_turns WHERE source=? AND status='done'",
+            (source,),
+        ).fetchone()
+        if not row:
+            return
+        red = load_redactions(self.root)
+        if (
+            source in self.revoked()
+            or source in red["redacted_turns"]
+            or source in red["pending_turns"]
+        ):
+            return
+        payload = turn_index_payload(
+            self.db, source, row["request"] or "", row["reply"] or "", row["presentation"] or "{}"
+        )
+        ver = text_version(payload)
+        blob = vec_pack(vector)
+        dim = int(vector.size)
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO web_turn_vectors(seq, source, model, dim, version, embedding) "
+                "VALUES(?, ?, ?, ?, ?, ?)",
+                (int(row["seq"]), source, model_id, dim, ver, blob),
+            )
+            active_model = get_meta(self.db, "active_model")
+            active_dim = get_meta(self.db, "active_dim")
+            if not active_model:
+                set_meta(self.db, "active_model", model_id)
+                set_meta(self.db, "active_dim", str(dim))
+                active_model, active_dim = model_id, str(dim)
+            if active_model == model_id and active_dim == str(dim):
+                upsert_vec_row(self.db, "web_turn_vec", dim, int(row["seq"]), blob)
 
     def set_activity(self, value):
         if self.activity != value:
@@ -181,12 +265,31 @@ class Timeline:
         if self.cid == "main":
             raise Conflict("不能删除主对话")
         with self.db:
+            seqs = [
+                int(r[0])
+                for r in self.db.execute(
+                    "SELECT seq FROM web_turns WHERE conversation=?", (self.cid,)
+                )
+            ]
+            mids = [
+                (int(r[0]),)
+                for r in self.db.execute(
+                    "SELECT m.id FROM web_messages m JOIN web_turns t USING(source) WHERE t.conversation=?",
+                    (self.cid,),
+                )
+            ]
+            if mids:
+                self.db.executemany("DELETE FROM web_messages_fts WHERE rowid=?", mids)
+            if seqs:
+                delete_vec_rows(self.db, "web_turn_vec", seqs)
             for table in (
                 "web_sources",
                 "web_stale",
                 "web_objects",
                 "web_advice",
                 "web_advice_query",
+                "web_turn_vectors",
+                "redacted_turns",
             ):
                 self.db.execute(
                     f"DELETE FROM {table} WHERE source IN (SELECT source FROM web_turns WHERE conversation=?)",
@@ -219,26 +322,16 @@ class Timeline:
         return affected
 
     def removed_advice(self):
-        path = self.root / "memory.sqlite"
-        if not path.exists() or not self.db.execute("SELECT 1 FROM web_advice LIMIT 1").fetchone():
-            return set()
-        with closing(reader(path)) as db:
-            excluded = {}
-            for n, tags in db.execute("SELECT id,topics FROM exclusions ORDER BY id"):
-                excluded.update(dict.fromkeys(json.loads(tags), n))
-        if not excluded:
-            return set()
-        return {
-            s
-            for s, tags, boundary in self.db.execute(
-                "SELECT source,topics,boundary FROM web_advice"
-            )
-            if any(excluded.get(t, 0) > boundary for t in json.loads(tags))
-        }
+        red = load_redactions(self.root)
+        return set(red["redacted_advice"])
 
     def history(self, before=None, *, after=None, anchor=None, day=None):
+        """User-facing transcript: hides confirmed redactions; keeps pending-verification turns browsable."""
         revoked = self.revoked()
-        affected = self.affected(revoked | self.removed_advice())
+        red = load_redactions(self.root)
+        # User can still manually browse pending_turns; only confirmed redacted turns/advice are masked.
+        affected = self.affected(revoked | red["redacted_turns"] | red["redacted_advice"])
+        pending_turns = set(red["pending_turns"])
 
         generated = files.outputs(self.root, self.cid)
 
@@ -254,7 +347,7 @@ class Timeline:
             )
             turns = []
             for row in rows:
-                if row["source"] in revoked:
+                if row["source"] in revoked or row["source"] in red["redacted_requests"]:
                     continue
                 if len(turns) == 50:
                     return turns, turns[-1]["seq"]
@@ -266,8 +359,11 @@ class Timeline:
                     if row["source"].startswith("greeting:")
                     else "chat"
                 )
-                if item.pop("source") in affected:
+                src = item.pop("source")
+                if src in affected:
                     item.update(reply=None, status="hidden")
+                elif src in pending_turns:
+                    item["pending_forget"] = True
                 presentation = json.loads(item.pop("presentation"))
                 if presentation.get("quote") and item["status"] == "done":
                     if invalid is None:
@@ -279,7 +375,11 @@ class Timeline:
                         item["quote"] = {**location.model_dump(), "excerpt": text[:100]}
                 if item["kind"] == "greeting" and item["status"] == "done":
                     item["choices"] = presentation.get("choices")
-                item["attachments"] = json.loads(item["attachments"])
+                item["attachments"] = [
+                    f
+                    for f in json.loads(item["attachments"])
+                    if f["id"] not in red["redacted_attachments"]
+                ]
                 item["outputs"] = (
                     generated.get(row["source"], []) if item["status"] != "hidden" else []
                 )
@@ -297,11 +397,14 @@ class Timeline:
         return {"turns": turns[::-1], "next_before": prev}
 
     def add_exchange(self, source, day, request, reply, *, presentation=None):
+        pres_json = dump(presentation or {})
         with self.db:
-            return self.db.execute(
+            seq = self.db.execute(
                 "INSERT INTO web_turns(conversation,source,day,request,reply,status,updated,presentation) VALUES(?,?,?,?,?,'done',?,?)",
-                (self.cid, source, day, request, reply, time.time(), dump(presentation or {})),
+                (self.cid, source, day, request, reply, time.time(), pres_json),
             ).lastrowid
+            self._index_turn_fts(source, pres_json)
+            return seq
 
     def opening(self):
         row = self.db.execute(
@@ -327,9 +430,15 @@ class Timeline:
             != (self.quote.model_dump() if self.quote else None)
         ):
             raise Conflict("同一消息 ID 对应不同内容")
-        if row["status"] != "done" or source in self.affected(
-            self.revoked() | self.removed_advice()
-        ):
+        red = load_redactions(self.root)
+        blocked = self.affected(
+            self.revoked()
+            | red["redacted_turns"]
+            | red["pending_turns"]
+            | red["redacted_advice"]
+            | red["pending_advice"]
+        )
+        if row["status"] != "done" or source in blocked:
             raise Conflict("消息正在处理、中断或已失效，请核对历史记录")
         return row["reply"]
 
@@ -417,18 +526,39 @@ class Timeline:
             table = {"calendar": "events", "todo": "todos", "note": "notes"}[name.split("_")[0]]
             self.objects[f"{table}:{value['id']}"] = version(value) if name != "note_save" else ""
 
+    def _object_blocked(self, key: str, current) -> bool:
+        if current is None:
+            return True
+        if isinstance(current, list):
+            return False
+        cur_ver = version(current)
+        for mapping in (self.redacted_objects, self.pending_objects):
+            vers = mapping.get(key)
+            if vers and ("" in vers or cur_ver in vers):
+                return True
+        return False
+
     def refresh(self, day):
+        """Compute assistant-side blocked turns via persisted tombstones & provenance (zero online topic_keys scans)."""
         revoked = self.revoked()
+        red = load_redactions(self.root)
+        self.redacted_turns = set(red["redacted_turns"])
+        self.pending_turns = set(red["pending_turns"])
+        self.redacted_attachments = set(red["redacted_attachments"])
+        self.pending_attachments = set(red["pending_attachments"])
+        self.redacted_titles = set(red["redacted_titles"])
+        self.pending_titles = set(red["pending_titles"])
+        self.redacted_objects = dict(red["redacted_objects"])
+        self.pending_objects = dict(red["pending_objects"])
+        # Keep boundary attribute for web_advice inserts.
+        self.boundary = 0
         outdated = set()
         self.changed = set()
-        self.excluded = set()
-        self.boundary = 0
         path = self.root / "memory.sqlite"
         if path.exists():
             with closing(reader(path)) as db:
-                for n, tags in db.execute("SELECT id,topics FROM exclusions ORDER BY id"):
-                    self.boundary = n
-                    self.excluded.update(json.loads(tags))
+                row = db.execute("SELECT coalesce(max(id),0) FROM exclusions").fetchone()
+                self.boundary = int(row[0]) if row else 0
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='expiry'").fetchone():
                     outdated.update(
                         row[0]
@@ -461,38 +591,44 @@ class Timeline:
                         if isinstance(current, list)
                         else current and current["day"] < day
                     )
-                    if current is None or self.excluded.intersection(topic_keys(dump(current))):
-                        outdated.add(source)
+                    if self._object_blocked(key, current):
+                        if current is not None and version(current) in self.pending_objects.get(
+                            key, set()
+                        ):
+                            self.pending_turns.add(source)
+                        else:
+                            outdated.add(source)
                     elif expired or (fingerprint and version(current) != fingerprint):
                         self.changed.add(source)
         if self.changed:
             outdated.update(
                 s for (s,) in self.db.execute("SELECT source FROM web_advice") if s in self.changed
             )
-        if self.excluded:
-            for src, presentation, uploads in self.db.execute(
-                "SELECT source,presentation,attachments FROM web_turns WHERE presentation<>'{}' OR attachments<>'[]'"
-            ):
-                names = [f["name"] for f in json.loads(uploads)]
-                if self.excluded.intersection(topic_keys(presentation + dump(names))):
-                    outdated.add(src)
-            for src, content, meta in self.db.execute(
-                "SELECT source,content,meta FROM web_messages WHERE role='tool' OR meta<>'{}'"
-            ):
-                if self.excluded.intersection(topic_keys(content + meta)):
-                    outdated.add(src)
-        invalid = self.affected(revoked | outdated | self.removed_advice())
+        # Confirmed tombstones become permanently stale in web_stale.
+        confirmed_invalid = self.affected(
+            revoked | outdated | self.redacted_turns | red["redacted_advice"]
+        )
         already = {r[0] for r in self.db.execute("SELECT source FROM web_stale")}
-        if invalid - already:
+        if confirmed_invalid - already:
             with self.db:
                 self.db.executemany(
-                    "INSERT INTO web_stale VALUES(?)", [(s,) for s in invalid - already]
+                    "INSERT OR IGNORE INTO web_stale VALUES(?)",
+                    [(s,) for s in confirmed_invalid - already],
                 )
                 self.db.executemany(
                     "UPDATE conversations SET summary='',revision=revision+1 WHERE id IN (SELECT conversation FROM web_turns WHERE source=?)",
-                    [(v,) for v in invalid - already],
+                    [(v,) for v in confirmed_invalid - already],
                 )
-        return already | invalid
+        # Pending tombstones block assistant references dynamically (WITHOUT writing to web_stale so
+        # unrelated items can be cleanly restored once semantic verification finishes!).
+        pending_blocked = self.affected(self.pending_turns | red["pending_advice"])
+        if pending_blocked:
+            with self.db:
+                self.db.executemany(
+                    "UPDATE conversations SET summary='',revision=revision+1 WHERE summary<>'' AND id IN (SELECT conversation FROM web_turns WHERE source=?)",
+                    [(v,) for v in pending_blocked],
+                )
+        return already | confirmed_invalid | pending_blocked
 
     def restore(self, text, day):
         invalid = self.refresh(day)
@@ -507,16 +643,17 @@ class Timeline:
         self.through = state["through_seq"]
         self.window = []
         messages = []
+        blocked_att = self.redacted_attachments | self.pending_attachments
         rows = self.db.execute(
             """SELECT * FROM web_turns WHERE conversation=? AND seq>? AND status='done' ORDER BY seq""",
             (self.cid, self.through),
         ).fetchall()
         for row in rows:
             source = row["source"]
-            if source in invalid or (
-                self.excluded
-                and self.excluded.intersection(topic_keys(row["request"] + row["reply"]))
-            ):
+            if source in invalid:
+                continue
+            uploads = json.loads(row["attachments"])
+            if any(f.get("id") in blocked_att for f in uploads):
                 continue
             self.window.append(row["seq"])
             group = self.sequence(source)
@@ -548,6 +685,8 @@ class Timeline:
             messages.extend(group)
         if self.page_context:
             self.page_snapshot = snapshot(self, invalid, outputs)
+        if any(f["id"] in blocked_att for f in self.attachments):
+            raise Conflict("附件已失效或正在核验")
         self.current_files = self.attachments
         active = self.live_objects(day, json.loads(state["active"]))
         return {
@@ -567,10 +706,11 @@ class Timeline:
             for kind, table in (("calendar", "events"), ("todo", "todos"), ("note", "notes")):
                 if kind not in stored:
                     continue
-                obj = business(db, f"{table}:{stored[kind]['id']}")
+                key = f"{table}:{stored[kind]['id']}"
+                obj = business(db, key)
                 if (
                     obj
-                    and not self.excluded.intersection(topic_keys(obj["title"]))
+                    and not self._object_blocked(key, obj)
                     and (kind != "calendar" or obj["day"] >= day)
                 ):
                     active[kind] = {k: v for k, v in obj.items() if k != "body"}
@@ -640,6 +780,10 @@ class Timeline:
                 "UPDATE web_turns SET reply=?,status='done',updated=? WHERE source=?",
                 (result["messages"][-1].text, time.time(), source),
             )
+            row = self.db.execute(
+                "SELECT presentation FROM web_turns WHERE source=?", (source,)
+            ).fetchone()
+            self._index_turn_fts(source, row[0] if row else "{}")
             self.db.execute(
                 "UPDATE conversations SET summary=CASE WHEN revision=? THEN ? ELSE '' END,through_seq=?,active=?,updated=? WHERE id=?",
                 (

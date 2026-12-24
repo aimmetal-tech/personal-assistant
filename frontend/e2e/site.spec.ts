@@ -91,7 +91,16 @@ async function guide(page: Page, reuseModel = false) {
   }
   await expect(page.getByRole("status")).toHaveText("连接成功");
   await click("继续");
-  await click("稍后开启");
+  if (!reuseModel) {
+    await expect(
+      page.getByRole("button", { name: "验证并保存" }),
+    ).toBeDisabled();
+    await page.getByLabel("千问按量 Embedding Key").fill("preview-embed-key");
+    await page.getByLabel(/我已知晓并同意/).check();
+    await click("验证并保存");
+  }
+  await expect(page.getByRole("status")).toContainText("验证通过");
+  await click("继续");
   await click("稍后开启");
   await expect(page.getByText("很高兴认识你，小明")).toBeVisible();
   await page.route(
@@ -997,4 +1006,23 @@ test("inspect only opt-in requests", async ({ page }) => {
   await dialog.locator("summary").first().click();
   await expect(dialog.getByText("发送时的页面", { exact: true })).toBeVisible();
   await expect(dialog).toContainText("visible_messages");
+});
+
+test("pending forget never announces completion", async ({ page }) => {
+  await register(page);
+  await page.route("**/api/chat", (route) =>
+    route.fulfill({ json: { forgotten: true, forget_pending: true } }),
+  );
+  await page.route("**/api/history*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), pending_forgets: 1 },
+    });
+  });
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.fill("忘掉复习时间");
+  await input.press("Enter");
+  await expect(page.getByText(/助理暂时不能引用/)).toBeVisible();
+  await expect(page.getByText("已处理遗忘请求")).toHaveCount(0);
 });

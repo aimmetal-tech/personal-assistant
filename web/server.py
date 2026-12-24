@@ -34,13 +34,28 @@ from starlette.staticfiles import StaticFiles
 
 from assistant import AssistantError, feeds, files, inspector, search
 from assistant.__main__ import SERVICE_ERRORS, error_message
-from assistant.embeddings import OLLAMA_MODEL, embedding_client
+from assistant.embeddings import embedding_client
+from assistant.forgetting import pending_forget_count, resume_forget_tasks
 from assistant.graph import assistant
+from assistant.indexing import backfill_account, backfill_status
 from assistant.intent import endpoint as intent_endpoint
-from assistant.model import chat_model
+from assistant.model import Usage, chat_model
 from assistant.office import preview
+from assistant.outbound import chat_http
 from assistant.page import PageContext
-from assistant.settings import GROUPS, read_settings, service, write_settings
+from assistant.rerank import rerank_client, validate_rerank_config
+from assistant.settings import (
+    GROUPS,
+    QIANWEN_EMBEDDING_DIM,
+    QIANWEN_EMBEDDING_MODEL,
+    QIANWEN_EMBEDDING_URL,
+    is_qianwen_embedding_config,
+    read_settings,
+    service,
+    validate_qianwen_embedding_key,
+    validate_qianwen_embedding_url,
+    write_settings,
+)
 from assistant.timeline import Conflict, Timeline, exclusive, reader
 from web import digests, profile, providers
 from web.accounts import ENDPOINTS, ROOT, Account
@@ -48,7 +63,7 @@ from web.auth import database, portal
 
 STATIC = Path(__file__).parent / "dist"
 PROFILE = Path(".local/profile")
-DAILY = ("LLM", "EMBEDDING", "INTENT")
+DAILY = ("LLM", "EMBEDDING", "INTENT", "RERANK")
 
 
 def has_local_memory():
@@ -59,8 +74,17 @@ def has_local_memory():
         return db.execute("SELECT 1 FROM facts LIMIT 1").fetchone() is not None
 
 
+def _qianwen_identity():
+    import hashlib
+
+    svc = hashlib.sha256(QIANWEN_EMBEDDING_URL.encode()).hexdigest()[:16]
+    return f"openai:{svc}:{QIANWEN_EMBEDDING_MODEL}"
+
+
 def public_settings(account=None):
     saved = account.load() if account else read_settings()
+    directory = account.root if account else PROFILE
+    prof = profile.view(saved)
     result = {}
     for group in DAILY:
         names = GROUPS[group]
@@ -74,27 +98,102 @@ def public_settings(account=None):
                     address = ""
             except httpx.InvalidURL:
                 address = ""
+        if group == "EMBEDDING":
+            valid_qw = is_qianwen_embedding_config(saved)
+            result[group] = {
+                "url": QIANWEN_EMBEDDING_URL,
+                "keySet": valid_qw,
+                "saved": valid_qw,
+                "model": QIANWEN_EMBEDDING_MODEL,
+                "dim": QIANWEN_EMBEDDING_DIM,
+                "tested": prof["embeddingTested"],
+                "confirmed": prof["embeddingConfirmed"],
+                "local": False,
+                "backfill": backfill_status(directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM)
+                if directory.exists()
+                else {"total": 0, "done": 0, "pending": 0, "ready": True, "domains": {}},
+            }
+            if account:
+                result[group]["urls"] = ENDPOINTS[group]
+            continue
         result[group] = {
             "url": address,
             "keySet": bool(values.get(key)),
             "saved": any(name in saved for name in names),
             "model": values.get(model, ""),
         }
+        if group == "RERANK":
+            result[group]["protocol"] = values.get("RERANK_PROTOCOL", "auto") or "auto"
         if account:
             result[group]["urls"] = ENDPOINTS[group]
-        elif group == "EMBEDDING":
-            local = not any(values.get(name) for name in names[:3]) and bool(
-                values.get("OLLAMA_MODEL") or has_local_memory()
-            )
-            result[group]["local"] = local
-            if local:
-                result[group]["model"] = values.get("OLLAMA_MODEL", OLLAMA_MODEL)
     return result
 
 
 async def change_settings(group, data, account=None):
     saved = account.load() if account else read_settings()
     provider = data.get("provider")
+    if group == "EMBEDDING":
+        previous = service("EMBEDDING", saved=saved)
+        if data.get("reset") is True:
+            for name in GROUPS["EMBEDDING"]:
+                saved.pop(name, None)
+            if "BINDINGS" in saved:
+                saved["BINDINGS"].pop("EMBEDDING", None)
+            if isinstance(saved.get("WEB_PROFILE"), dict):
+                saved["WEB_PROFILE"].pop("embedding_tested", None)
+                saved["WEB_PROFILE"].pop("embedding_confirmed", None)
+        else:
+            if data.get("local") is True:
+                raise AssistantError(
+                    "Web 不再支持本地 Ollama，请填写千问北京地域按量 Embedding Key"
+                )
+            if provider is not None:
+                items, bindings = providers.catalog(saved)
+                if not isinstance(provider, str) or provider not in items:
+                    raise AssistantError("请选择已保存的服务商")
+                vals = providers.bound_values(items[provider], "EMBEDDING")
+                validate_qianwen_embedding_url(vals["url"])
+                secret = validate_qianwen_embedding_key(vals["key"])
+                bindings["EMBEDDING"] = provider
+            else:
+                if "BINDINGS" in saved:
+                    saved["BINDINGS"].pop("EMBEDDING", None)
+                raw_url = data.get("url", "")
+                if raw_url:
+                    validate_qianwen_embedding_url(raw_url)
+                raw_model = data.get("model", "")
+                if raw_model and raw_model.strip() != QIANWEN_EMBEDDING_MODEL:
+                    raise AssistantError(f"Web 嵌入模型固定为 {QIANWEN_EMBEDDING_MODEL}")
+                raw_key = data.get("key", "")
+                if not isinstance(raw_key, str):
+                    raise AssistantError("Embedding Key 格式无效")
+                if not raw_key.strip() and is_qianwen_embedding_config(previous):
+                    secret = previous.get("EMBEDDING_API_KEY", "")
+                else:
+                    secret = validate_qianwen_embedding_key(raw_key)
+            if data.get("confirm") is not True:
+                raise AssistantError(
+                    "请先确认同意将旧笔记、历史消息、已发布日报与需重建的长期记忆正文发送至千问按量计费"
+                )
+            for name in GROUPS["EMBEDDING"]:
+                saved.pop(name, None)
+            saved.update(
+                {
+                    "EMBEDDING_BASE_URL": QIANWEN_EMBEDDING_URL,
+                    "EMBEDDING_API_KEY": secret,
+                    "EMBEDDING_MODEL": QIANWEN_EMBEDDING_MODEL,
+                }
+            )
+            await profile.verify_embedding(saved)
+        if account:
+            account.save(saved)
+            return public_settings(account)
+        try:
+            write_settings(saved)
+        except OSError:
+            raise AssistantError("无法写入 ~/.personal_assistant/config.json") from None
+        return public_settings()
+
     if provider is not None:
         items, bindings = providers.catalog(saved)
         if not isinstance(provider, str) or provider not in items:
@@ -109,7 +208,12 @@ async def change_settings(group, data, account=None):
                 raise AssistantError("模型列表无效")
             items[provider]["models"] = list(dict.fromkeys(models))
         bindings[group] = provider
-        data = {**providers.bound_values(items[provider], group), "model": data.get("model")}
+        extra = {"protocol": data.get("protocol", "auto")} if group == "RERANK" else {}
+        data = {
+            **providers.bound_values(items[provider], group),
+            "model": data.get("model"),
+            **extra,
+        }
     elif "BINDINGS" in saved:
         saved["BINDINGS"].pop(group, None)
     previous = service(group, saved=saved)
@@ -126,29 +230,23 @@ async def change_settings(group, data, account=None):
         value = value.strip()
         if account and provider is None and (url not in ENDPOINTS[group] or data.get("local")):
             raise AssistantError("请选择支持的服务")
-        if group == "EMBEDDING" and data.get("local") is True:
-            saved["OLLAMA_MODEL"] = value
-        else:
-            url = url.strip().rstrip("/")
-            if not secret and url == previous.get(base, "").rstrip("/"):
-                secret = previous.get(key, "")
-            if not url or not secret:
-                raise AssistantError("请填写服务地址和 API 密钥，更换地址需重新输入密钥")
-            saved.update({base: url, key: secret, model: value})
-            if group == "LLM":
-                chat_model(settings=saved)
-                await profile.verify(saved)
-            elif group == "INTENT":
-                intent_endpoint(url, secret)
-    if group == "EMBEDDING" and not (account and data.get("reset") is True):
-        async with embedding_client(settings=saved) as client:
-            memory = (account.root if account else PROFILE) / "memory.sqlite"
-            if memory.exists():
-                with closing(sqlite3.connect(memory)) as db:
-                    if db.execute(
-                        "SELECT 1 FROM facts WHERE model<>?", (client.identity,)
-                    ).fetchone():
-                        raise AssistantError("已有记忆使用其他嵌入模型，请保留原配置。")
+        url = url.strip().rstrip("/")
+        if not secret and url == previous.get(base, "").rstrip("/"):
+            secret = previous.get(key, "")
+        if not url or not secret:
+            raise AssistantError("请填写服务地址和 API 密钥，更换地址需重新输入密钥")
+        saved.update({base: url, key: secret, model: value})
+        if group == "LLM":
+            chat_model(settings=saved)
+            await profile.verify(saved)
+        elif group == "INTENT":
+            intent_endpoint(url, secret)
+        elif group == "RERANK":
+            proto = data.get("protocol", "auto")
+            if not isinstance(proto, str):
+                raise AssistantError("重排协议格式无效")
+            _, _, _, resolved_proto = validate_rerank_config(url, secret, value, proto)
+            saved["RERANK_PROTOCOL"] = resolved_proto
     if account:
         account.save(saved)
         return public_settings(account)
@@ -167,14 +265,15 @@ async def chat(timeline, source, text, settings, account=None):
     reply = timeline.receipt(source, text)
     if reply is None:
         day = today()
-        if account and not settings.get("LLM_API_KEY"):
+        if not settings.get("LLM_API_KEY"):
             raise AssistantError("请先配置大模型")
-        if not account and settings.get("WEB_PROFILE", {}).get("version") == 1:
-            settings["WEB_CHAT_ONLY"] = (
-                not service("EMBEDDING", saved=settings) and not has_local_memory()
-            )
+        if not profile.view(settings)["embeddingTested"]:
+            raise AssistantError("请先在设置中配置并验证千问按量 Embedding Key")
         async with assistant(
-            account.root if account else PROFILE, settings=settings, timeline=timeline
+            account.root if account else PROFILE,
+            settings=settings,
+            timeline=timeline,
+            allow_migration=True,
         ) as app:
             try:
                 reply = await app.turn(text, f"web:{timeline.cid}", day, source=source)
@@ -193,9 +292,25 @@ async def chat(timeline, source, text, settings, account=None):
                     message += "。已确认写入 " + "、".join(done) + "，请只补未完成的步骤。"
                 return JSONResponse({"error": message}, status_code=400)
     seq = timeline.db.execute("SELECT seq FROM web_turns WHERE source=?", (source,)).fetchone()[0]
+    pending_cnt = pending_forget_count(timeline.root)
     if source in timeline.revoked():
-        return JSONResponse({"reply": "已处理遗忘请求。", "seq": seq, "forgotten": True})
-    return JSONResponse({"reply": reply, "seq": seq})
+        msg = (
+            "已撤销相关记忆，但部分可疑历史记录待核验，服务恢复后将自动继续，期间助理不会引用。"
+            if pending_cnt > 0
+            else "已处理遗忘请求。"
+        )
+        return JSONResponse(
+            {
+                "reply": msg,
+                "seq": seq,
+                "forgotten": True,
+                "forget_pending": pending_cnt > 0,
+            }
+        )
+    body = {"reply": reply, "seq": seq}
+    if pending_cnt > 0:
+        body["forget_pending"] = True
+    return JSONResponse(body)
 
 
 def reset_assistant(directory, account, instance, saved):
@@ -206,8 +321,15 @@ def reset_assistant(directory, account, instance, saved):
             model_keys = {"PROVIDERS", "BINDINGS"}.union(*GROUPS.values())
             fresh = {key: saved[key] for key in model_keys if key in saved}
             fresh["WEB_INSTANCE"] = instance
-            if profile.view(saved)["tested"]:
-                fresh["WEB_PROFILE"] = {"tested": saved["WEB_PROFILE"]["tested"]}
+            preserved_profile = {}
+            prof_view = profile.view(saved)
+            if prof_view["tested"]:
+                preserved_profile["tested"] = saved["WEB_PROFILE"]["tested"]
+            if prof_view["embeddingTested"]:
+                preserved_profile["embedding_tested"] = saved["WEB_PROFILE"]["embedding_tested"]
+                preserved_profile["embedding_confirmed"] = True
+            if preserved_profile:
+                fresh["WEB_PROFILE"] = preserved_profile
             save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
             for name in (
                 "checkpoints",
@@ -237,6 +359,7 @@ def create_app(host, *, root=None):
 
     titles = {}
     title_slots = asyncio.Semaphore(4)
+    backfills = {}
 
     listeners = {}
 
@@ -248,6 +371,79 @@ def create_app(host, *, root=None):
                     queue.get_nowait()
                 queue.put_nowait({"type": "sync", "history": "*"})
             queue.put_nowait(event)
+
+    async def _run_backfill(uid, directory, account_factory):
+        try:
+            saved = account_factory()
+            if not saved or saved.get("RESETTING") or not profile.view(saved)["embeddingTested"]:
+                return
+            with exclusive(directory, "memory-worker"):
+                async with embedding_client(settings=saved) as emb:
+                    await backfill_account(
+                        directory,
+                        emb,
+                        expected_dim=QIANWEN_EMBEDDING_DIM,
+                        should_pause=lambda: (
+                            account_factory() != saved
+                            or not profile.view(account_factory())["embeddingTested"]
+                        ),
+                    )
+                    if pending_forget_count(directory) > 0 and saved.get("LLM_API_KEY"):
+                        async with chat_http(saved) as http, rerank_client(settings=saved) as rr:
+                            usage = Usage(chat_model(settings=saved, http=http))
+                            await resume_forget_tasks(
+                                directory, client=emb, usage=usage, reranker=rr
+                            )
+        except (asyncio.CancelledError, *SERVICE_ERRORS, sqlite3.Error, OSError):
+            return
+        finally:
+            publish(
+                directory,
+                {
+                    "type": "index",
+                    "backfill": backfill_status(
+                        directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM
+                    )
+                    if directory.exists()
+                    else {"total": 0, "done": 0, "pending": 0, "ready": True, "domains": {}},
+                    "pendingForgets": pending_forget_count(directory),
+                },
+            )
+
+    def schedule_backfill(uid, directory):
+        existing = backfills.get(uid)
+        if existing and not existing.done():
+            return
+
+        def load_current():
+            if root is not None:
+                with closing(database(root)) as db:
+                    return Account(root, db, uid).load()
+            return read_settings()
+
+        task = asyncio.create_task(_run_backfill(uid, directory, load_current))
+        backfills[uid] = task
+
+        def cleanup(_):
+            if backfills.get(uid) is task:
+                backfills.pop(uid, None)
+
+        task.add_done_callback(cleanup)
+
+    async def index_loop():
+        while True:
+            await asyncio.sleep(30)
+            for uid in owners():
+                directory = (root / "users" / uid) if root is not None else PROFILE
+                if not directory.exists():
+                    continue
+                if (
+                    pending_forget_count(directory) > 0
+                    or not backfill_status(directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM)[
+                        "ready"
+                    ]
+                ):
+                    schedule_backfill(uid, directory)
 
     def conversations(uid, directory, t):
         activities = {}
@@ -368,6 +564,7 @@ def create_app(host, *, root=None):
             if (
                 not info.get("subscriptions")
                 or not profile.view(saved)["tested"]
+                or not profile.embedding_ready(saved)
                 or info.get("greeting")
             ):
                 return False
@@ -403,10 +600,11 @@ def create_app(host, *, root=None):
     async def lifespan(app):
         async with storage(app):
             worker = asyncio.create_task(digests.scheduler(owners, run_digest))
+            indexer = asyncio.create_task(index_loop())
             try:
                 yield
             finally:
-                tasks = [worker, *titles.values()]
+                tasks = [worker, indexer, *titles.values(), *backfills.values()]
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
@@ -471,9 +669,25 @@ def create_app(host, *, root=None):
                     or any(folder == directory for folder, _ in titles)
                 ):
                     raise Conflict("夸夸正在处理请求，请稍后重试")
+                bf = backfills.pop(uid, None)
+                if bf and not bf.done():
+                    bf.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await bf
                 reset_assistant(directory, account, uuid4().hex, saved)
                 publish(directory, {"type": "reset"})
                 return JSONResponse({})
+            if path == "/api/index/status":
+                return JSONResponse(
+                    {
+                        "backfill": backfill_status(
+                            directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM
+                        )
+                        if directory.exists()
+                        else {"total": 0, "done": 0, "pending": 0, "ready": True, "domains": {}},
+                        "pendingForgets": pending_forget_count(directory),
+                    }
+                )
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
             if path == "/api/settings/inspector":
@@ -651,6 +865,8 @@ def create_app(host, *, root=None):
                         return JSONResponse(profile.view(saved))
                     if not profile.view(saved)["tested"]:
                         raise AssistantError("请先完成识图测试")
+                    if not profile.view(saved)["embeddingTested"]:
+                        raise AssistantError("请先配置并验证千问按量 Embedding Key")
                     source = saved["WEB_PROFILE"]["greeting"]
                     with closing(Timeline(directory)) as timeline:
                         if timeline.receipt(source, "") is None:
@@ -673,9 +889,15 @@ def create_app(host, *, root=None):
                     else:
                         write_settings(saved)
                     return JSONResponse(profile.view(saved))
-            if path in ("/api/profile", "/api/settings/LLM/test", "/api/onboarding/complete"):
+            if path in (
+                "/api/profile",
+                "/api/settings/LLM/test",
+                "/api/settings/EMBEDDING/test",
+                "/api/settings/RERANK/test",
+                "/api/onboarding/complete",
+            ):
                 async with (
-                    slots if path == "/api/settings/LLM/test" else nullcontext(),
+                    slots if path.endswith("/test") else nullcontext(),
                     config_lock,
                 ):
                     saved = account.load() if account else read_settings()
@@ -684,6 +906,108 @@ def create_app(host, *, root=None):
                     if path == "/api/settings/LLM/test":
                         await profile.test_connection(saved)
                         saved.setdefault("WEB_PROFILE", {})["tested"] = profile.signature(saved)
+                    elif path == "/api/settings/EMBEDDING/test":
+                        body = await request.json() if await request.body() else {}
+                        if not isinstance(body, dict):
+                            raise AssistantError("请求格式无效")
+                        if body.get("confirm") is not True:
+                            raise AssistantError(
+                                "请先确认同意将旧笔记、历史消息、已发布日报与需重建的长期记忆正文发送至千问按量计费"
+                            )
+                        raw_key = body.get("key", "")
+                        if isinstance(raw_key, str) and raw_key.strip():
+                            secret = validate_qianwen_embedding_key(raw_key)
+                        elif is_qianwen_embedding_config(saved):
+                            secret = saved["EMBEDDING_API_KEY"]
+                        else:
+                            raise AssistantError("请填写千问按量 Embedding Key")
+                        test_cfg = (
+                            saved.__class__(saved) if isinstance(saved, dict) else dict(saved)
+                        )
+                        test_cfg.update(
+                            {
+                                "EMBEDDING_BASE_URL": QIANWEN_EMBEDDING_URL,
+                                "EMBEDDING_API_KEY": secret,
+                                "EMBEDDING_MODEL": QIANWEN_EMBEDDING_MODEL,
+                            }
+                        )
+                        await profile.verify_embedding(test_cfg)
+                        saved.update(
+                            {
+                                "EMBEDDING_BASE_URL": QIANWEN_EMBEDDING_URL,
+                                "EMBEDDING_API_KEY": secret,
+                                "EMBEDDING_MODEL": QIANWEN_EMBEDDING_MODEL,
+                            }
+                        )
+                        saved.setdefault("WEB_PROFILE", {}).update(
+                            embedding_tested=test_cfg["WEB_PROFILE"]["embedding_tested"],
+                            embedding_confirmed=True,
+                        )
+                        if account:
+                            account.save(saved)
+                        else:
+                            write_settings(saved)
+                        schedule_backfill(uid, directory)
+                        return JSONResponse(
+                            {
+                                "profile": profile.view(saved),
+                                "settings": public_settings(account),
+                            }
+                        )
+                    elif path == "/api/settings/RERANK/test":
+                        body = await request.json() if await request.body() else {}
+                        if not isinstance(body, dict):
+                            raise AssistantError("请求格式无效")
+                        test_cfg = (
+                            saved.__class__(saved) if isinstance(saved, dict) else dict(saved)
+                        )
+                        if body.get("provider"):
+                            items, _ = providers.catalog(saved)
+                            pid = body["provider"]
+                            if not isinstance(pid, str) or pid not in items:
+                                raise AssistantError("请选择已保存的服务商")
+                            vals = providers.bound_values(items[pid], "RERANK")
+                            url, key = vals["url"], vals["key"]
+                            model_name = body.get("model", "")
+                            proto = body.get("protocol", "auto")
+                        elif body.get("url") or body.get("model") or body.get("key"):
+                            prev = service("RERANK", saved=saved)
+                            url = (
+                                (body.get("url") or prev.get("RERANK_BASE_URL", ""))
+                                .strip()
+                                .rstrip("/")
+                            )
+                            key = (body.get("key") or "").strip()
+                            if not key and url == prev.get("RERANK_BASE_URL", "").rstrip("/"):
+                                key = prev.get("RERANK_API_KEY", "")
+                            model_name = (body.get("model") or prev.get("RERANK_MODEL", "")).strip()
+                            proto = body.get("protocol") or prev.get("RERANK_PROTOCOL", "auto")
+                        else:
+                            prev = service("RERANK", saved=saved)
+                            url = prev.get("RERANK_BASE_URL", "")
+                            key = prev.get("RERANK_API_KEY", "")
+                            model_name = prev.get("RERANK_MODEL", "")
+                            proto = prev.get("RERANK_PROTOCOL", "auto")
+                        endpoint, clean_key, clean_model, resolved_proto = validate_rerank_config(
+                            url, key, model_name, proto
+                        )
+                        test_cfg.update(
+                            {
+                                "RERANK_BASE_URL": endpoint,
+                                "RERANK_API_KEY": clean_key,
+                                "RERANK_MODEL": clean_model,
+                                "RERANK_PROTOCOL": resolved_proto,
+                            }
+                        )
+                        async with rerank_client(settings=test_cfg) as rr:
+                            results = await rr.verify()
+                        return JSONResponse(
+                            {
+                                "ok": True,
+                                "protocol": resolved_proto,
+                                "scores": [round(r.score, 4) for r in results],
+                            }
+                        )
                     elif path == "/api/onboarding/complete":
                         body = await request.json()
                         profile.complete(saved)
@@ -764,6 +1088,7 @@ def create_app(host, *, root=None):
                             if src in refs and turn["status"] == "done":
                                 turn["trace_id"] = refs[src]
                     result["pending"] = busy(timeline.cid)
+                    result["pending_forgets"] = pending_forget_count(directory)
                     return JSONResponse(result)
 
                 cid = request.query_params.get("conversation_id", "main")
@@ -831,6 +1156,8 @@ def create_app(host, *, root=None):
                                 and not profile.view(settings)["tested"]
                             ):
                                 raise AssistantError("请先在设置中完成识图测试")
+                            if not profile.view(settings)["embeddingTested"]:
+                                raise AssistantError("请先在设置中配置并验证千问按量 Embedding Key")
                             timeline.attachments = [files.get(directory, cid, i) for i in ids]
                             if "page_context" in data:
                                 timeline.page_context = PageContext.parse(data["page_context"])
@@ -897,7 +1224,10 @@ def create_app(host, *, root=None):
                     raise Conflict("对话处理中，请稍后切换嵌入模型")
                 changing.add(uid)
                 try:
-                    return JSONResponse(await change_settings(group, data, account))
+                    updated = await change_settings(group, data, account)
+                    if updated["EMBEDDING"]["tested"]:
+                        schedule_backfill(uid, directory)
+                    return JSONResponse(updated)
                 finally:
                     changing.remove(uid)
         except (json.JSONDecodeError, UnicodeError):
@@ -923,6 +1253,9 @@ def create_app(host, *, root=None):
             Route("/api/assistant/reset", api, methods=["POST"]),
             Route("/api/profile", api, methods=["GET", "PUT"]),
             Route("/api/settings/LLM/test", api, methods=["POST"]),
+            Route("/api/settings/EMBEDDING/test", api, methods=["POST"]),
+            Route("/api/settings/RERANK/test", api, methods=["POST"]),
+            Route("/api/index/status", api, methods=["GET"]),
             Route("/api/onboarding/greeting", api, methods=["POST"]),
             Route("/api/onboarding/complete", api, methods=["POST"]),
             Route("/api/settings/inspector", api, methods=["GET", "PUT"]),

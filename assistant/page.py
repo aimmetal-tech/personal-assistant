@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from assistant import AssistantError
 from assistant.context import dump
 from assistant.history import linked_file
-from assistant.memory import topic_keys
 from assistant.presentation import digest_ref, file_ref
 
 Index = Annotated[int, Field(gt=0, le=2**63 - 1)]
@@ -57,8 +56,15 @@ def locate(t, location, invalid):
     ).fetchone()
     if not row or row["source"] in invalid or (location.role == "user" and not row["request"]):
         return None
-    if t.excluded and t.excluded.intersection(topic_keys(row["request"] + row["reply"])):
-        return None
+    blocked_att = getattr(t, "redacted_attachments", set()) | getattr(
+        t, "pending_attachments", set()
+    )
+    if blocked_att:
+        try:
+            if any(f.get("id") in blocked_att for f in json.loads(row["attachments"] or "[]")):
+                return None
+        except ValueError:
+            pass
     return row
 
 
@@ -122,9 +128,15 @@ def snapshot(t, invalid, outputs):
         actions += ["选择名字", "自己取名"]
     if not page.at_latest:
         actions.append("回到最新")
+    first_turn = t.db.execute(
+        "SELECT source FROM web_turns WHERE conversation=? ORDER BY seq ASC LIMIT 1",
+        (t.cid,),
+    ).fetchone()
+    blocked_titles = getattr(t, "redacted_titles", set()) | getattr(t, "pending_titles", set())
+    title_hidden = t.cid in blocked_titles or (first_turn is not None and first_turn[0] in invalid)
     result = {
         "conversation_id": t.cid,
-        "title": None if t.excluded.intersection(topic_keys(t.page_title)) else t.page_title,
+        "title": None if title_hidden else t.page_title,
         "activity": page.activity,
         "at_latest": page.at_latest,
         "available_actions": actions,

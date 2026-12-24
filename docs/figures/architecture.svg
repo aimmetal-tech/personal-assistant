@@ -1,88 +1,124 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="668" viewBox="0 0 1120 668" role="img" aria-labelledby="title desc">
-  <title id="title">Always-on 私人助理的网页、存储与独立整理进程</title>
-  <desc id="desc">网页通过 LangGraph 处理请求，与三个来源库交互，业务写入由本地 MCP 执行。后台只读三个来源库，在独立归纳库发布结果。网页按需复核来源，采用归纳后整轮只读。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="720" viewBox="0 0 1120 720" role="img" aria-labelledby="title desc">
+  <title id="title">夸夸统一混合检索、语义遗忘与多库原位索引架构</title>
+  <desc id="desc">Web 强制配置对话模型与千问北京按量 Embedding（1024 维），可选 Cross-Encoder 重排。四座 SQLite 原位维护 FTS5 与 sqlite-vec/NumPy 索引，支持无损后台补建、语义遗忘墓碑与七条业务线。</desc>
   <defs>
-    <marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#456695"/></marker>
-    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#08776b"/></marker>
+    <marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#2563eb"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#0d9488"/></marker>
+    <marker id="amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#d97706"/></marker>
     <style>
-      text { font-family: "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 18px; fill: #425875 }
-      .head { font-weight: 700; font-size: 23px; fill: #17324e }
-      .label { font-weight: 600; font-size: 20px; fill: #1e416e }
-      .db { font: 600 18px Consolas, monospace; fill: #193756 }
-      .sub { font-size: 16px }
-      .link { fill: none; stroke: #456695; stroke-width: 2.5; marker-end: url(#blue) }
+      text { font-family: "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 16px; fill: #334155 }
+      .head { font-weight: 700; font-size: 21px; fill: #0f172a }
+      .label { font-weight: 700; font-size: 17px; fill: #1e3a8a }
+      .db { font: 700 16px Consolas, monospace; fill: #0f172a }
+      .sub { font-size: 13.5px; fill: #475569 }
+      .mono { font: 600 13px Consolas, monospace; fill: #0d9488 }
+      .link { fill: none; stroke: #2563eb; stroke-width: 2.2; marker-end: url(#blue) }
       .both { marker-start: url(#blue) }
-      .read { fill: none; stroke: #08776b; stroke-width: 2.5; marker-end: url(#green) }
-      .teal { fill: #006b60 }
+      .read { fill: none; stroke: #0d9488; stroke-width: 2.2; marker-end: url(#green) }
+      .teal { fill: #0f766e }
+      .warn { fill: #b45309 }
     </style>
   </defs>
-  <rect width="1120" height="668" rx="20" fill="#f6f8fc"/>
-  <rect x="24" y="22" width="1072" height="203" rx="18" fill="#e6eefc"/>
-  <text x="48" y="64" class="head">前台 · uv run web</text>
-  <text x="1068" y="62" text-anchor="end">单一时间线 · 同一请求 ID 复用有效回执</text>
+  <rect width="1120" height="720" rx="20" fill="#f8fafc"/>
+
+  <!-- Top Web Runtime Band -->
+  <rect x="24" y="20" width="1072" height="210" rx="16" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="44" y="54" class="head">前台 · uv run web（必填：对话模型 + 千问北京按量 qwen3.7-text-embedding-flash 1024 维；可选：Reranker）</text>
   <g text-anchor="middle">
-    <g stroke="#acc2e6" fill="#fff">
-      <rect x="46" y="90" width="224" height="108" rx="12"/>
-      <rect x="314" y="90" width="224" height="108" rx="12"/>
-      <rect x="582" y="90" width="224" height="108" rx="12"/>
-      <rect x="850" y="90" width="224" height="108" rx="12"/>
+    <g stroke="#93c5fd" fill="#ffffff">
+      <rect x="44" y="76" width="236" height="134" rx="12"/>
+      <rect x="308" y="76" width="236" height="134" rx="12"/>
+      <rect x="572" y="76" width="236" height="134" rx="12"/>
+      <rect x="836" y="76" width="236" height="134" rx="12"/>
     </g>
-    <text x="158" y="131" class="label">恢复当前上下文</text>
-    <text x="158" y="166">近期消息与有效对象</text>
-    <text x="426" y="131" class="label">提取与召回</text>
-    <text x="426" y="166">偏好、纠正、遗忘</text>
-    <text x="694" y="131" class="label">LangGraph 决策</text>
-    <text x="694" y="166">按需调用 MCP 工具</text>
-    <text x="962" y="131" class="label">归纳复核</text>
-    <text x="962" y="166">采用后整轮只读</text>
-    <path class="link" d="M270 144H312"/>
-    <path class="link" d="M538 144H580"/>
-    <path class="link" d="M850 144H808"/>
-    <path class="link both" d="M158 200V293"/>
-    <path class="link both" d="M426 200V293"/>
-    <path class="link both" d="M694 200V293"/>
-    <path class="read" d="M962 294V200"/>
-    <text x="170" y="257" text-anchor="start" class="sub">按轮保存</text>
-    <text x="438" y="257" text-anchor="start" class="sub">事实与来源</text>
-    <text x="706" y="257" text-anchor="start" class="sub">工具回执</text>
-    <text x="974" y="257" text-anchor="start" class="sub teal">最多两条</text>
-    <g fill="#fff" stroke="#c3d0e4">
-      <rect x="34" y="295" width="248" height="122" rx="12"/>
-      <rect x="302" y="295" width="248" height="122" rx="12"/>
-      <rect x="570" y="295" width="248" height="122" rx="12"/>
-      <rect x="838" y="295" width="248" height="122" rx="12" fill="#f2fcf9" stroke="#8cc7bc"/>
-    </g>
-    <text x="158" y="334" class="db">checkpoints.sqlite</text>
-    <text x="158" y="367">网页轮次、摘要进度</text>
-    <text x="158" y="394" class="sub">终端检查点单独保存</text>
-    <text x="426" y="334" class="db">memory.sqlite</text>
-    <text x="426" y="367">事实版本、向量与 FTS5</text>
-    <text x="426" y="394" class="sub">重述、撤销与排除边界</text>
-    <text x="694" y="334" class="db">tools.sqlite</text>
-    <text x="694" y="367">日程、待办与笔记</text>
-    <text x="694" y="394" class="sub">9 个本地工具</text>
-    <text x="962" y="334" class="db teal">dreams.sqlite</text>
-    <text x="962" y="367">归纳、证据与版本</text>
-    <text x="962" y="394" class="sub">批次进度与实际用量</text>
+    <text x="162" y="106" class="label">① 长期记忆 + ⑤ 语义遗忘</text>
+    <text x="162" y="132" class="sub">observe 30+30 → RRF 10</text>
+    <text x="162" y="154" class="sub">recall 50+50 → RRF 20 → 5</text>
+    <text x="162" y="176" class="sub">遗忘 50∪50 核验 + 待处理任务</text>
+    <text x="162" y="198" class="mono">专名保留位 · 墓碑 O(1) 过滤</text>
+
+    <text x="426" y="106" class="label">③ 会话历史与日报回查</text>
+    <text x="426" y="132" class="sub">作用域与 digests_only 前置</text>
+    <text x="426" y="154" class="sub">双路 30+30 → RRF 15 扩窗分页</text>
+    <text x="426" y="176" class="sub">空查时间倒序 · 工具结果索引</text>
+    <text x="426" y="198" class="mono">web_messages_fts + vec0</text>
+
+    <text x="690" y="106" class="label">④ MCP 笔记混合搜索</text>
+    <text x="690" y="132" class="sub">同事务 notes + notes_fts (2:1)</text>
+    <text x="690" y="154" class="sub">600 字/80 重叠分块 MaxSim</text>
+    <text x="690" y="176" class="sub">双路 30+30 → 精排最匹配段落</text>
+    <text x="690" y="198" class="mono">按账号 env 隔离 · 故障 BM25</text>
+
+    <text x="954" y="106" class="label">② 主动建议 + ⑦ 日报兴趣</text>
+    <text x="954" y="132" class="sub">意图门控 · 建议 20+20→15→2</text>
+    <text x="954" y="154" class="sub">标题+归纳+引文精排消歧</text>
+    <text x="954" y="176" class="sub">兴趣 15+15 → RRF 4（免精排）</text>
+    <text x="954" y="198" class="mono">追问锁定签名与原问题向量</text>
   </g>
-  <g stroke="#08776b" stroke-width="2.5" fill="none">
-    <path d="M158 417V450H694V417"/>
-    <path d="M426 417V491" class="read"/>
-  </g>
-  <text x="440" y="477" class="teal sub">只读有效输入、当前事实与业务记录</text>
-  <path class="read" d="M962 493V419"/>
-  <text x="976" y="460" class="teal sub">发布</text>
-  <rect x="24" y="493" width="1072" height="152" rx="18" fill="#dff3ee"/>
-  <text x="48" y="535" class="head teal">后台 · uv run memory-worker</text>
-  <text x="1068" y="533" text-anchor="end" class="teal">与网页独立启停 · 每分钟检查</text>
+
+  <!-- Arrows down to 4 SQLite Databases -->
+  <path class="link both" d="M162 210V284"/>
+  <path class="link both" d="M426 210V284"/>
+  <path class="link both" d="M690 210V284"/>
+  <path class="read" d="M954 284V210"/>
+
+  <!-- SQLite In-Place Hybrid Storage Band -->
   <g text-anchor="middle">
-    <text x="196" y="579" class="label teal">识别变化</text>
-    <text x="196" y="611">空闲 5 分钟，间隔 30 分钟</text>
-    <path d="M360 585H425" class="read"/>
-    <text x="560" y="579" class="label teal">跨来源整理</text>
-    <text x="560" y="611">每批最多 10 个证据片段</text>
-    <path d="M695 585H760" class="read"/>
-    <text x="924" y="579" class="label teal">提交前再次核对</text>
-    <text x="924" y="611">引文、有效期、来源版本</text>
+    <rect x="34" y="286" width="256" height="148" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.6"/>
+    <text x="162" y="316" class="db">memory.sqlite</text>
+    <text x="162" y="344" class="sub">facts · expiry · repetitions</text>
+    <text x="162" y="368" class="sub">facts_fts (中文词法 + labels)</text>
+    <text x="162" y="392" class="sub">fact_vectors + facts_vec (vec0)</text>
+    <text x="162" y="416" class="mono">新空间校验完整后原子切换</text>
+
+    <rect x="300" y="286" width="256" height="148" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.6"/>
+    <text x="428" y="316" class="db">checkpoints.sqlite</text>
+    <text x="428" y="344" class="sub">web_turns · web_messages</text>
+    <text x="428" y="368" class="sub">web_messages_fts + web_turn_vec</text>
+    <text x="428" y="392" class="sub">redacted_turns · forget_tasks</text>
+    <text x="428" y="416" class="mono">按来源/对象版本索引过滤</text>
+
+    <rect x="566" y="286" width="256" height="148" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.6"/>
+    <text x="694" y="316" class="db">tools.sqlite</text>
+    <text x="694" y="344" class="sub">events · todos · notes · operations</text>
+    <text x="694" y="368" class="sub">notes_fts (BM25F 标题 2:1 正文)</text>
+    <text x="694" y="392" class="sub">note_chunks + note_chunks_vec</text>
+    <text x="694" y="416" class="mono">原件保留 · 幂等写入</text>
+
+    <rect x="832" y="286" width="256" height="148" rx="12" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.6"/>
+    <text x="960" y="316" class="db teal">dreams.sqlite</text>
+    <text x="960" y="344" class="sub">source_cache (增量版本与向量)</text>
+    <text x="960" y="368" class="sub">insights · insights_fts</text>
+    <text x="960" y="392" class="sub">progress · runs (用量与状态)</text>
+    <text x="960" y="416" class="mono">只读三库 · 提纯图同源校验</text>
+  </g>
+
+  <!-- Background Workers Band -->
+  <g stroke="#0d9488" stroke-width="2" fill="none">
+    <path d="M162 434V470H694V434"/>
+    <path d="M428 434V502" class="read"/>
+  </g>
+  <path class="read" d="M960 502V436"/>
+  <rect x="24" y="504" width="1072" height="196" rx="16" fill="#ecfdf5" stroke="#99f6e4"/>
+  <text x="44" y="538" class="head teal">后台调度 · memory-worker / 账号补建引擎（assistant/indexing.py + forgetting.py + dreams.py）</text>
+
+  <g text-anchor="middle">
+    <rect x="44" y="556" width="324" height="122" rx="12" fill="#ffffff" stroke="#99f6e4"/>
+    <text x="206" y="584" class="label teal">自动分批补建与断点续跑</text>
+    <text x="206" y="610" class="sub">保存千问 Key 验证后自动启动</text>
+    <text x="206" y="632" class="sub">网络在事务外 · 写入前复核撤销与版本</text>
+    <text x="206" y="656" class="mono">支持暂停、重启、无损空间切换</text>
+
+    <rect x="398" y="556" width="324" height="122" rx="12" fill="#ffffff" stroke="#99f6e4"/>
+    <text x="560" y="584" class="label teal">⑤ 待核验遗忘自动续跑</text>
+    <text x="560" y="610" class="sub">核验故障期间用户可看、助理全拦截</text>
+    <text x="560" y="632" class="sub">服务恢复后跨重启幂等续跑</text>
+    <text x="560" y="656" class="mono">确认复述转 redacted · 恢复无关项</text>
+
+    <rect x="752" y="556" width="320" height="122" rx="12" fill="#ffffff" stroke="#99f6e4"/>
+    <text x="912" y="584" class="label teal">⑥ 三路提纯图后台整理</text>
+    <text x="912" y="610" class="sub">event_id 强边 + 向量 kNN + BM25</text>
+    <text x="912" y="632" class="sub">语义提纯去相邻误连 · BFS ≤ 10</text>
+    <text x="912" y="656" class="mono">无手工 NOISE · 校验复用同一提纯图</text>
   </g>
 </svg>

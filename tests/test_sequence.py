@@ -73,6 +73,9 @@ def test_forgotten_name_only_in_choices(tmp_path):
                 "INSERT INTO exclusions(key,scope,topics,source,boundary) VALUES('k','s',?,'forget',1)",
                 (json.dumps(list(topic_keys("星星"))),),
             )
+        with t.db:
+            t.db.execute("DELETE FROM web_migrations WHERE name='legacy_exclusions_v1'")
+    with closing(Timeline(tmp_path)) as t:
         assert not t.restore("名字", "day")["messages"]
 
 
@@ -265,13 +268,16 @@ def test_forgotten_side_title(tmp_path):
         closing(Timeline(tmp_path, main.create_side())) as side,
         closing(Memory(tmp_path / "memory.sqlite", None)) as mem,
     ):
+        cid = side.cid
         with side.db:
-            side.db.execute("UPDATE conversations SET title='练琴记录' WHERE id=?", (side.cid,))
+            side.db.execute("UPDATE conversations SET title='练琴记录' WHERE id=?", (cid,))
+            side.db.execute("DELETE FROM web_migrations WHERE name='legacy_exclusions_v1'")
         with mem.db:
             mem.db.execute(
                 "INSERT INTO exclusions(key,scope,topics,source,boundary) VALUES('k','s',?,'forget',1)",
                 (json.dumps(list(topic_keys("练琴"))),),
             )
+    with closing(Timeline(tmp_path, cid)) as side:
         side.page_context = PageContext()
         side.begin("next", "继续", "day")
         assert not side.page_snapshot["title"]

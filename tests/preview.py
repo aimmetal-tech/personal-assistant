@@ -152,6 +152,8 @@ def serve(root):
     with (
         patch("assistant.outbound.public_ip", lambda address: True),
         patch("web.profile.test_connection"),
+        patch("web.profile.test_embedding"),
+        patch("web.server.backfill_account", return_value={"paused": False}),
         patch("web.profile.chosen_name", return_value=None),
         patch("web.server.chat", preview_chat),
         patch("web.digests.process", return_value=False),

@@ -4,13 +4,14 @@ import asyncio
 import copy
 import hashlib
 import json
+import sqlite3
 import time
 from contextlib import asynccontextmanager, closing, nullcontext
-from dataclasses import asdict
 from pathlib import Path
 from typing import TypedDict
 from uuid import uuid4
 
+import httpx
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import ToolException
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -20,14 +21,15 @@ from langgraph.prebuilt import ToolNode
 from assistant import AssistantError, files, inspector
 from assistant.context import PAGE_POLICY, compose, dump, estimate, turns
 from assistant.embeddings import embedding_client
+from assistant.indexing import turn_index_payload
 from assistant.insights import has_candidates
-from assistant.insights import select as recommendations
+from assistant.insights import select_async as recommendations
 from assistant.intent import classify
 from assistant.memory import Memory
 from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http
 from assistant.presentation import file_ref
-from assistant.retrieval import eligible, rank
+from assistant.rerank import rerank_client
 from assistant.settings import UserSettings
 from assistant.tools import local_tools
 from assistant.webtools import web_tools
@@ -107,10 +109,15 @@ class Assistant:
         *,
         timeline=None,
         settings=None,
+        reranker=None,
     ):
         self.settings = settings
         self.timeline = timeline
         self.memory = memory
+        self.reranker = reranker
+        if timeline is not None:
+            timeline.embedding_client = memory.client
+            timeline.reranker = reranker
         self.usage = Usage(model)
         self.external = web_tools(timeline, settings) if timeline and timeline.on_activity else {}
         tools = {**tools, **self.external}
@@ -159,7 +166,13 @@ class Assistant:
         if self.variant == "C":
             if self.timeline:
                 self.timeline.set_activity("memory")
-            self.vector = (await self.memory.client.embed([text]))[0]
+            try:
+                self.vector = (await self.memory.client.embed([text]))[0]
+            except (AssistantError, httpx.HTTPError, OSError):
+                if not self.timeline:
+                    raise
+                self.vector = None
+                self.trace["index_degraded"] = "embedding_unavailable"
             related = [m for m in history if isinstance(m, HumanMessage)][-6:]
             recent = [m.additional_kwargs.get("original_request", m.text) for m in related]
             before = len(self.usage.calls)
@@ -171,6 +184,8 @@ class Assistant:
                 recent,
                 trace=self.trace,
                 day=state["day"],
+                reranker=self.reranker,
+                require_verification=self.timeline is not None,
             )
             if self.timeline:
                 dependencies = {
@@ -191,7 +206,13 @@ class Assistant:
         messages = [*history, HumanMessage(text, id=state["source"])]
         self.advice_vector = None
         self.previous_advice = None
-        if self.timeline and self.variant == "C" and not updates and not self.clarify:
+        if (
+            self.timeline
+            and self.variant == "C"
+            and self.vector is not None
+            and not updates
+            and not self.clarify
+        ):
             await self.route_advice(text)
         if self.clarify:
             # A clarification bypasses compose, but it can quote the extractor's context.
@@ -243,12 +264,29 @@ class Assistant:
     async def recall(self, state):
         self.memories = []
         if self.variant == "C":
-            rows, scores = self.memory.search(state["request"], self.vector)
+            rows, result = await self.memory.hybrid_recall(
+                state["request"],
+                self.vector,
+                reranker=self.reranker,
+            )
             self.trace["candidates"] = [
-                {**asdict(s), "source": rows[s.row_id]["source"]} for s in scores
+                {
+                    "row_id": c.item_id,
+                    "semantic": round(c.vector_score, 6),
+                    "bm25_rank": c.bm25_rank,
+                    "vector_rank": c.vector_rank,
+                    "rrf": round(c.rrf_score, 6),
+                    "rerank": round(c.rerank_score, 6) if c.rerank_score is not None else None,
+                    "exact_reserved": c.exact_reserved,
+                    "source": rows[c.item_id]["source"],
+                }
+                for c in result.fused
             ]
-            matches = [s for s in scores if eligible(s, self.memory.client.model)]
-            self.memories = [self.memory.describe(rows[s.row_id]) for s in rank(matches)[:5]]
+            self.trace["retrieval"] = {
+                "mode": result.mode,
+                "degraded": result.degraded,
+            }
+            self.memories = [self.memory.describe(rows[c.item_id]) for c in result.selected]
         return {}
 
     async def build(self, state):
@@ -303,13 +341,14 @@ class Assistant:
                 current_header += "仅在本次任务需要时使用匹配的偏好，回复中不要列出其他记忆。"
             supports = []
             if self.advice_vector is not None:
-                supports = recommendations(
+                supports = await recommendations(
                     self.timeline,
                     state["request"],
                     self.advice_vector,
                     self.memory.client.identity,
                     self.trace,
                     previous=self.previous_advice,
+                    reranker=self.reranker,
                 )
             full = self.variant == "B"
             ctx = await compose(
@@ -454,7 +493,11 @@ class Assistant:
             and any(op["action"] == "forget" for op in self.trace["memory_ops"])
         ):
             # The final model text may repeat details from an existing calendar entry.
-            reply = AIMessage("已处理遗忘请求。")
+            reply = AIMessage(
+                "已撤销确定记录，其他相关记录仍在核验。"
+                if any(op.get("pending") for op in self.trace["memory_ops"])
+                else "已处理遗忘请求。"
+            )
         return {"messages": [*state["messages"], reply]}
 
     async def execute(self, state, config):
@@ -562,6 +605,8 @@ class Assistant:
             first = len(self.usage.calls)
             embedding_calls = self.memory.client.calls if self.memory.client is not None else []
             first_embed = len(embedding_calls)
+            rerank_calls = self.reranker.calls if self.reranker is not None else []
+            first_rerank = len(rerank_calls)
             self.trace = {"contexts": [], "tools": []}
             request = {"request": text, "source": source or uuid4().hex, "day": day}
             if history is not None:
@@ -580,6 +625,37 @@ class Assistant:
                     try:
                         result = await self.graph.ainvoke(request, config)
                         self.timeline.finish(result)
+                        if self.memory.client is not None and request[
+                            "source"
+                        ] not in self.timeline.refresh(day):
+                            try:
+                                row = self.timeline.db.execute(
+                                    "SELECT request, reply, presentation FROM web_turns WHERE source=? AND status='done'",
+                                    (request["source"],),
+                                ).fetchone()
+                                if row:
+                                    payload = turn_index_payload(
+                                        self.timeline.db,
+                                        request["source"],
+                                        row["request"] or "",
+                                        row["reply"] or "",
+                                        row["presentation"] or "{}",
+                                    )
+                                    if payload:
+                                        vec = (await self.memory.client.embed([payload[:2400]]))[0]
+                                        self.timeline.store_turn_vector(
+                                            request["source"], self.memory.client.identity, vec
+                                        )
+                            except (
+                                AssistantError,
+                                ValueError,
+                                TypeError,
+                                RuntimeError,
+                                sqlite3.Error,
+                                httpx.HTTPError,
+                                OSError,
+                            ):
+                                self.trace.setdefault("index_degraded", "turn_vector_deferred")
                     finally:
                         self.timeline.recover()
                 else:
@@ -590,24 +666,35 @@ class Assistant:
                 self.trace.update(
                     calls=self.usage.calls[first:],
                     embeddings=embedding_calls[first_embed:],
+                    reranks=rerank_calls[first_rerank:],
                     elapsed=round(time.perf_counter() - start, 3),
                 )
             return result["messages"][-1].text
 
 
 @asynccontextmanager
-async def assistant(root: Path, *, deepseek=False, settings=None, timeline=None):
+async def assistant(
+    root: Path, *, deepseek=False, settings=None, timeline=None, allow_migration=False
+):
     root.mkdir(parents=True, exist_ok=True)
     chat_only = isinstance(settings, UserSettings) and not settings.get("EMBEDDING_API_KEY")
-    if timeline and settings and settings.get("WEB_CHAT_ONLY"):
-        chat_only = True
     embeddings = nullcontext() if chat_only else embedding_client(settings=settings)
-    async with chat_http(settings) as http, embeddings as client:
+    async with (
+        chat_http(settings) as http,
+        embeddings as client,
+        rerank_client(settings=settings) as reranker,
+    ):
         model = chat_model(deepseek=deepseek, settings=settings, http=http)
         # Check the saved embedding space before launching the MCP process.
-        with closing(Memory(root / "memory.sqlite", client)) as memory:
+        with closing(
+            Memory(root / "memory.sqlite", client, allow_migration=allow_migration)
+        ) as memory:
             async with (
-                local_tools(root / "tools.sqlite") as tools,
+                (
+                    local_tools(root / "tools.sqlite", settings=settings)
+                    if settings
+                    else local_tools(root / "tools.sqlite")
+                ) as tools,
                 (
                     nullcontext(None)
                     if timeline
@@ -623,4 +710,5 @@ async def assistant(root: Path, *, deepseek=False, settings=None, timeline=None)
                     budget=16384 if timeline else 8192,
                     timeline=timeline,
                     settings=settings,
+                    reranker=reranker,
                 )

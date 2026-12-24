@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Eye,
+  EyeOff,
   LoaderCircle,
   LogOut,
   Settings2,
@@ -12,6 +14,12 @@ import { api, message, type Config, type Group, type Profile } from "@/lib/api";
 import type { Theme } from "@/lib/theme";
 import { Avatar } from "./Avatar";
 import { fields, ProfileField } from "./ProfileFields";
+import { Input } from "./ui/input";
+import {
+  QIANWEN_EMBEDDING_DIM,
+  QIANWEN_EMBEDDING_MODEL,
+  QIANWEN_EMBEDDING_URL,
+} from "./settings/data";
 const Settings = lazy(() =>
   import("./settings/Settings").then((m) => ({ default: m.Settings })),
 );
@@ -23,7 +31,7 @@ const titles = [
   "你最近想实现什么？",
   "你喜欢我怎样与你交流？",
   "选择我的对话模型",
-  "开启长期记忆",
+  "配置千问按量嵌入服务",
   "开启主动建议",
 ];
 const groups: Group[] = ["LLM", "EMBEDDING", "INTENT"];
@@ -39,9 +47,14 @@ export function Guide({
   setTheme: (t: Theme) => void;
 }) {
   const [daily, setDaily] = useState(true);
-  const { step, tested } = c.profile;
+  const { step, tested, embeddingTested } = c.profile;
   const [values, change] = useState(c.profile.fields);
   const [editing, edit] = useState(false);
+  const [embedKey, setEmbedKey] = useState("");
+  const [showEmbedKey, setShowEmbedKey] = useState(false);
+  const [embedConfirm, setEmbedConfirm] = useState(
+    c.profile.embeddingConfirmed,
+  );
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
   const reduced = useReducedMotion();
@@ -50,9 +63,14 @@ export function Guide({
   const provider = c.catalog.providers.find(
     (p) => p.id === c.catalog.bindings[group],
   );
-  const ready = service && (service.keySet || service.local);
+  const ready =
+    group === "EMBEDDING"
+      ? embeddingTested
+      : Boolean(service && service.keySet);
   const needsTest = step === 6 && !tested;
-  const optional = step === 7 || step === 8;
+  const needsEmbedVerify = step === 7 && !embeddingTested;
+  const optional = step === 8;
+
   async function run(task: () => Promise<void>) {
     wait(true);
     fail("");
@@ -75,9 +93,28 @@ export function Guide({
       update({ ...c, profile });
     });
   }
+  function verifyEmbedding() {
+    void run(async () => {
+      const settings = await api<Config["settings"]>("settings/EMBEDDING", {
+        key: embedKey,
+        confirm: embedConfirm,
+      });
+      const profile = await api<Profile>("profile");
+      setEmbedKey("");
+      update({ ...c, settings, profile });
+    });
+  }
   function proceed() {
     if (step === 9 && !tested) {
       move(6);
+      return;
+    }
+    if (step === 9 && !embeddingTested) {
+      move(7);
+      return;
+    }
+    if (needsEmbedVerify) {
+      verifyEmbedding();
       return;
     }
     if (step === 9 || needsTest) {
@@ -178,7 +215,75 @@ export function Guide({
               change={change}
             />
           )}
-          {service && (
+          {step === 7 && (
+            <div className="grid gap-4 rounded-2xl border bg-background p-5 text-left">
+              <div className="text-xs text-muted-foreground space-y-1">
+                <div>
+                  固定模型：
+                  <strong className="text-foreground">
+                    {QIANWEN_EMBEDDING_MODEL}
+                  </strong>{" "}
+                  （{QIANWEN_EMBEDDING_DIM} 维）
+                </div>
+                <div className="truncate" title={QIANWEN_EMBEDDING_URL}>
+                  北京按量端点：{QIANWEN_EMBEDDING_URL}
+                </div>
+                <div>
+                  禁止使用 Token Plan 密钥和端点，仅填写按量 Embedding Key。
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="guide-embed-key">千问按量 Embedding Key</label>
+                <div className="relative">
+                  <Input
+                    id="guide-embed-key"
+                    className="pr-10"
+                    autoComplete="new-password"
+                    type={showEmbedKey ? "text" : "password"}
+                    placeholder={
+                      c.settings.EMBEDDING?.keySet
+                        ? "已配置，留空复用当前密钥"
+                        : "请输入千问北京地域按量 Embedding Key"
+                    }
+                    value={embedKey}
+                    onChange={(e) => {
+                      setEmbedKey(e.target.value);
+                      fail("");
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showEmbedKey ? "隐藏密钥" : "显示密钥"}
+                    onClick={() => setShowEmbedKey(!showEmbedKey)}
+                    className="absolute right-3 top-2.5"
+                  >
+                    {showEmbedKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+              <label className="flex items-start gap-2 text-xs text-muted-foreground leading-5">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={embedConfirm}
+                  onChange={(e) => setEmbedConfirm(e.target.checked)}
+                />
+                <span>
+                  我已知晓并同意：验证和保存后自动后台补算会将旧笔记、历史消息、已发布日报与需重建的长期记忆正文发送给千问北京地域按量接口并产生按量费用。
+                </span>
+              </label>
+              {embeddingTested && (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1 text-sm text-primary"
+                >
+                  <Check className="size-4" />
+                  千问按量 Embedding 验证通过，已自动开启后台索引补建
+                </span>
+              )}
+            </div>
+          )}
+          {service && step !== 7 && (
             <>
               <button
                 type="button"
@@ -195,8 +300,7 @@ export function Guide({
                         {service.model}
                       </strong>
                       <span className="block truncate text-muted-foreground mt-1">
-                        {provider?.name ||
-                          (service.local ? "本机 Ollama" : service.url)}
+                        {provider?.name || service.url}
                       </span>
                     </>
                   ) : (
@@ -218,13 +322,8 @@ export function Guide({
                   ) : (
                     "测试会发送两张合成图片，产生一次模型用量。"
                   )
-                ) : step === 7 ? (
-                  "嵌入模型让我记住对话中的偏好。" +
-                  (c.user?.enabled
-                    ? "后台整理已开启，配置后会额外调用模型并产生费用。"
-                    : "")
                 ) : (
-                  "意图识别模型帮我在合适时引用后台整理的建议，需要先开启长期记忆。"
+                  "意图识别模型帮我在合适时引用后台整理的建议（可选）。"
                 )}
               </div>
             </>
@@ -279,23 +378,30 @@ export function Guide({
             disabled={
               busy ||
               (needsTest && !ready) ||
+              (needsEmbedVerify &&
+                (!embedConfirm ||
+                  (!embedKey.trim() && !c.settings.EMBEDDING?.keySet))) ||
               (step === 2 && !values.userName.trim())
             }
           >
             {busy ? <LoaderCircle className="animate-spin" /> : null}
             {step === 9
-              ? tested
+              ? tested && embeddingTested
                 ? "开始聊天"
-                : "返回测试对话模型"
+                : !tested
+                  ? "返回测试对话模型"
+                  : "返回配置嵌入密钥"
               : needsTest
                 ? "测试连接"
-                : optional && !ready
-                  ? "稍后开启"
-                  : step >= 3 &&
-                      step <= 5 &&
-                      !values[fields[step - 1][0]].trim()
-                    ? "跳过"
-                    : "继续"}
+                : needsEmbedVerify
+                  ? "验证并保存"
+                  : optional && !ready
+                    ? "稍后开启"
+                    : step >= 3 &&
+                        step <= 5 &&
+                        !values[fields[step - 1][0]].trim()
+                      ? "跳过"
+                      : "继续"}
             <ArrowRight />
           </Button>
         </motion.fieldset>
@@ -306,11 +412,7 @@ export function Guide({
             {...mode}
             config={c}
             guided={group}
-            initial={
-              c.catalog.providers.length || (group === "EMBEDDING" && !c.user)
-                ? group
-                : "providers"
-            }
+            initial={c.catalog.providers.length ? group : "providers"}
             update={update}
             close={() => edit(false)}
           />

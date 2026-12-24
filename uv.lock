@@ -244,6 +244,7 @@ dependencies = [
     { name = "python-docx" },
     { name = "python-dotenv" },
     { name = "python-pptx" },
+    { name = "sqlite-vec" },
     { name = "starlette" },
     { name = "uvicorn" },
 ]
@@ -276,6 +277,7 @@ requires-dist = [
     { name = "python-docx", specifier = ">=1.2.0" },
     { name = "python-dotenv", specifier = ">=1,<2" },
     { name = "python-pptx", specifier = ">=1.0.2" },
+    { name = "sqlite-vec", specifier = ">=0.1.9,<1" },
     { name = "starlette", specifier = ">=1,<2" },
     { name = "uvicorn", specifier = ">=0.58,<1" },
 ]

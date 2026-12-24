@@ -11,7 +11,10 @@ from uuid import uuid4
 
 from cryptography.fernet import Fernet
 
-from assistant.context import dump
+
+def dump(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
 
 current = ContextVar("inspection", default=None)
 pending = ContextVar("model_call", default=None)

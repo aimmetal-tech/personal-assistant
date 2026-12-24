@@ -23,6 +23,8 @@ export default function App() {
       .then((c) => {
         update(c);
         if (c.profile.completed && !c.profile.tested) open("LLM");
+        else if (c.profile.completed && !c.profile.embeddingTested)
+          open("EMBEDDING");
         else if (c.profile.completed && !c.profile.subscriptions)
           open("subscriptions");
       })

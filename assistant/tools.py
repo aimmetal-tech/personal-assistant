@@ -1,5 +1,6 @@
-"""Local MCP transport shared by the CLI and evaluation runner."""
+"""Local MCP transport shared by the CLI, Web, and evaluation runner."""
 
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -7,16 +8,36 @@ from pathlib import Path
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
 
+from assistant.settings import GROUPS, UserSettings, service
+
+
+def _mcp_env(settings=None) -> dict[str, str]:
+    """Pass only per-account embedding/rerank config via subprocess env (never argv or logs)."""
+    env = {"PYTHONUTF8": "1"}
+    # Propagate essential Windows/POSIX runtime vars for subprocess startup without leaking host secrets.
+    for keep in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATH", "HOME", "USERPROFILE"):
+        if keep in os.environ:
+            env[keep] = os.environ[keep]
+    if isinstance(settings, UserSettings):
+        env["MCP_ISOLATED_ACCOUNT"] = "1"
+    for group in ("EMBEDDING", "RERANK"):
+        values = service(group, saved=settings)
+        for key in GROUPS[group]:
+            val = values.get(key)
+            if isinstance(val, str) and val.strip():
+                env[key] = val.strip()
+    return env
+
 
 @asynccontextmanager
-async def local_tools(database: Path):
+async def local_tools(database: Path, *, settings=None):
     client = MultiServerMCPClient(
         {
             "personal": {
                 "transport": "stdio",
                 "command": sys.executable,
                 "args": ["-m", "assistant.mcp_server", str(database.resolve())],
-                "env": {"PYTHONUTF8": "1"},
+                "env": _mcp_env(settings),
             }
         }
     )

@@ -248,7 +248,12 @@ async def test_indirect_answer_cannot_replay_after_forgetting(tmp_path, embeddin
         app = Assistant(ScriptedModel(["早饭喝豆浆"]), store, tools, InMemorySaver())
         history = [HumanMessage("我喜欢豆浆", id="p"), AIMessage("已了解")]
         request = "查一下明天的日程"
-        app.memory.search = lambda *args: ({}, [])
+        from assistant.retrieval import HybridResult
+
+        async def no_recall(*args, **kwargs):
+            return {}, HybridResult([], [], "standard")
+
+        app.memory.hybrid_recall = no_recall
         await app.turn(request, "a", "2026-12-22", source="r", history=history)
         assert not app.trace["contexts"][0]["selected"]
         await store.apply(
@@ -259,3 +264,25 @@ async def test_indirect_answer_cannot_replay_after_forgetting(tmp_path, embeddin
         with pytest.raises(ValueError, match="已遗忘"):
             await app.turn(request, "a", "2026-12-22", source="r")
         store.close()
+
+
+async def test_web_embedding_outage_still_reaches_tool_loop(tmp_path):
+    from assistant import AssistantError
+    from assistant.timeline import Timeline
+
+    class Offline:
+        identity = "offline"
+        calls = ()
+
+        async def embed(self, texts):
+            raise AssistantError("嵌入服务暂不可用")
+
+    with (
+        closing(Timeline(tmp_path)) as timeline,
+        closing(Memory(tmp_path / "memory.sqlite", Offline())) as memory,
+    ):
+        model = ScriptedModel(["已收到"])
+        app = Assistant(model, memory, {}, None, timeline=timeline)
+        assert await app.turn("你好", "web:main", "2026-12-24", source="web:offline") == "已收到"
+        assert app.trace["index_degraded"] == "embedding_unavailable"
+        assert timeline.db.execute("SELECT count(*) FROM web_turn_vectors").fetchone()[0] == 0

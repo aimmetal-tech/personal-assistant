@@ -11,7 +11,13 @@ import numpy as np
 
 from assistant import AssistantError
 from assistant.outbound import PublicTransport
-from assistant.settings import UserSettings, service
+from assistant.settings import (
+    QIANWEN_EMBEDDING_DIM,
+    QIANWEN_EMBEDDING_MODEL,
+    QIANWEN_EMBEDDING_URL,
+    UserSettings,
+    service,
+)
 
 OLLAMA_MODEL = "qwen3-embedding:0.6b"
 
@@ -104,10 +110,29 @@ class Embeddings:
             vectors = vectors.astype(np.float32)
         except (TypeError, ValueError, OverflowError):
             raise AssistantError("嵌入向量格式错误") from None
+        if (
+            self.model == QIANWEN_EMBEDDING_MODEL
+            and self.endpoint == QIANWEN_EMBEDDING_URL
+            and vectors.shape[1] != QIANWEN_EMBEDDING_DIM
+        ):
+            raise AssistantError("千问嵌入向量维度必须为 1024")
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
         if (norms == 0).any() or not np.isfinite(norms).all():
             raise AssistantError("嵌入向量范数无效")
         return vectors / norms
+
+
+async def verify_embedding(client: Embeddings, *, expected_dim: int | None = None) -> int:
+    """Validate auth, vector count, dimension, finiteness, and non-zero norm with minimal input."""
+    vectors = await client.embed(["连接测试"])
+    if vectors.ndim != 2 or vectors.shape[0] != 1:
+        raise AssistantError("嵌入服务返回向量数量不匹配")
+    dim = int(vectors.shape[1])
+    if expected_dim is not None and dim != expected_dim:
+        raise AssistantError(f"嵌入向量维度不匹配，期望 {expected_dim} 维，实际返回 {dim} 维")
+    if not np.isfinite(vectors).all() or float(np.linalg.norm(vectors[0])) <= 0:
+        raise AssistantError("嵌入向量存在无效数值或零向量")
+    return dim
 
 
 @asynccontextmanager
@@ -116,7 +141,9 @@ async def embedding_client(*, transport=None, settings=None):
     names = ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY", "EMBEDDING_MODEL")
     values = [config.get(name, "").strip() for name in names]
     if not any(values):
-        async with httpx.AsyncClient(trust_env=False, timeout=120, transport=transport) as http:
+        async with httpx.AsyncClient(
+            trust_env=False, timeout=120, transport=transport, follow_redirects=False
+        ) as http:
             yield Embeddings(http, config.get("OLLAMA_MODEL", OLLAMA_MODEL))
         return
     if not all(values):
@@ -133,9 +160,12 @@ async def embedding_client(*, transport=None, settings=None):
     endpoint = str(url).rstrip("/")
     if not endpoint.endswith("/embeddings"):
         endpoint += "/embeddings"
-    if isinstance(settings, UserSettings):
+    if isinstance(settings, UserSettings) and transport is None:
         transport = PublicTransport()
     async with httpx.AsyncClient(
-        timeout=120, transport=transport, trust_env=not isinstance(settings, UserSettings)
+        timeout=120,
+        transport=transport,
+        trust_env=not isinstance(settings, UserSettings),
+        follow_redirects=False,
     ) as http:
         yield Embeddings(http, model, endpoint, key)

@@ -1,4 +1,4 @@
-"""Account-scoped configuration and the production memory scheduler."""
+"""Account-scoped configuration and the production memory & index scheduler."""
 
 import asyncio
 import json
@@ -12,7 +12,17 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from assistant.__main__ import SERVICE_ERRORS
 from assistant.dreams import Worker
-from assistant.settings import UserSettings
+from assistant.embeddings import embedding_client
+from assistant.forgetting import pending_forget_count, resume_forget_tasks
+from assistant.indexing import backfill_account
+from assistant.model import Usage, chat_model
+from assistant.outbound import chat_http
+from assistant.rerank import rerank_client
+from assistant.settings import (
+    QIANWEN_EMBEDDING_DIM,
+    QIANWEN_EMBEDDING_URL,
+    UserSettings,
+)
 from assistant.timeline import exclusive
 from web.auth import database
 
@@ -20,8 +30,13 @@ ROOT = Path("/data")
 BAILIAN = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 ENDPOINTS = {
     "LLM": ["https://api.deepseek.com/anthropic", "https://dashscope.aliyuncs.com/apps/anthropic"],
-    "EMBEDDING": [BAILIAN],
+    "EMBEDDING": [QIANWEN_EMBEDDING_URL],
     "INTENT": [BAILIAN],
+    "RERANK": [
+        "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank",
+        "https://api.cohere.com/v2/rerank",
+        "https://api.jina.ai/v1/rerank",
+    ],
 }
 
 
@@ -50,19 +65,37 @@ class Account:
 
 
 async def sweep(root, db):
-    for (uid,) in db.execute(
-        "SELECT id FROM users WHERE enabled AND settings IS NOT NULL"
-    ).fetchall():
+    for (uid,) in db.execute("SELECT id FROM users WHERE settings IS NOT NULL").fetchall():
         Path("/tmp/worker.heartbeat").write_text(str(time.time()))
         account = Account(root, db, uid)
         try:
-            if not account.root.is_dir() or not account.load().ready:
+            if not account.root.is_dir():
                 continue
-            with (
-                exclusive(account.root, "memory-worker"),
-                closing(Worker(account.root, load=account.load)) as worker,
-            ):
-                await worker.tick()
+            saved = account.load()
+            if saved.get("RESETTING"):
+                continue
+            # Resume background index backfill and pending forget tasks whenever valid embedding/LLM exist.
+            from web.profile import embedding_ready
+
+            if not embedding_ready(saved):
+                continue
+            with exclusive(account.root, "memory-worker"):
+                async with embedding_client(settings=saved) as emb:
+                    await backfill_account(
+                        account.root,
+                        emb,
+                        expected_dim=QIANWEN_EMBEDDING_DIM,
+                        should_pause=lambda acc=account, cfg=saved: acc.load() != cfg,
+                    )
+                    if pending_forget_count(account.root) > 0 and saved.get("LLM_API_KEY"):
+                        async with chat_http(saved) as http, rerank_client(settings=saved) as rr:
+                            usage = Usage(chat_model(settings=saved, http=http))
+                            await resume_forget_tasks(
+                                account.root, client=emb, usage=usage, reranker=rr
+                            )
+                if saved.ready:
+                    with closing(Worker(account.root, load=account.load)) as worker:
+                        await worker.tick()
         except (*SERVICE_ERRORS, sqlite3.Error, InvalidToken) as exc:
             print("整理失败", uid, type(exc).__name__, flush=True)
 

@@ -3,6 +3,7 @@ import { Subscriptions } from "./Subscriptions";
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import {
+  ArrowUpDown,
   Box,
   Brain,
   Check,
@@ -44,10 +45,14 @@ import {
   type Provider,
 } from "@/lib/api";
 import {
+  QIANWEN_EMBEDDING_DIM,
+  QIANWEN_EMBEDDING_MODEL,
+  QIANWEN_EMBEDDING_URL,
   binding,
   changed,
   labels,
   presets,
+  rerankProtocols,
   selectProvider,
   type Binding,
 } from "./data";
@@ -72,6 +77,7 @@ const icons = {
   LLM: Cpu,
   EMBEDDING: Layers,
   INTENT: Network,
+  RERANK: ArrowUpDown,
   tavily: Network,
   subscriptions: Layers,
   worker: Brain,
@@ -107,6 +113,10 @@ export function Settings({
   const [tab, go] = useState(initial);
   const [searchKey, inputSearchKey] = useState("");
   const [searchOn, setSearchOn] = useState(false);
+  const [embedKey, setEmbedKey] = useState("");
+  const [embedConfirm, setEmbedConfirm] = useState(
+    c.profile.embeddingConfirmed,
+  );
   useEffect(() => {
     if (tab === "tavily")
       void api<{ enabled: boolean }>("tavily")
@@ -132,6 +142,9 @@ export function Settings({
       return fields.some(([k]) => values[k] !== c.profile.fields[k]);
     if (t === "providers") return !!draft && !!base && changed(draft, base);
     if (t === "worker") return !!c.user && worker !== c.user.enabled;
+    if (t === "EMBEDDING") {
+      return !!embedKey.trim() || embedConfirm !== c.profile.embeddingConfirmed;
+    }
     if (t in labels) {
       const g = t as Group,
         v = drafts[g],
@@ -140,6 +153,8 @@ export function Settings({
         !!v &&
         (v.model !== b.model ||
           v.provider !== b.provider ||
+          (g === "RERANK" &&
+            (v.protocol ?? "auto") !== (b.protocol ?? "auto")) ||
           (!!v.models &&
             JSON.stringify(v.models) !==
               JSON.stringify(
@@ -180,7 +195,10 @@ export function Settings({
   function reset() {
     if (tab === "profile") change(c.profile.fields);
     if (tab === "providers") open(base?.id ? base : null);
-    if (group) revise({ ...drafts, [group]: undefined });
+    if (tab === "EMBEDDING") {
+      setEmbedKey("");
+      setEmbedConfirm(c.profile.embeddingConfirmed);
+    } else if (group) revise({ ...drafts, [group]: undefined });
     if (tab === "worker") enable(!!c.user?.enabled);
     note("");
     fail("");
@@ -259,18 +277,24 @@ export function Settings({
         } catch {
           fail("服务商已更新，请刷新页面同步配置");
         }
+      } else if (group === "EMBEDDING") {
+        const settings = await api<Config["settings"]>(
+          "settings/EMBEDDING",
+          clear ? { reset: true } : { key: embedKey, confirm: embedConfirm },
+        );
+        const profile = await api<Config["profile"]>("profile");
+        setEmbedKey("");
+        setEmbedConfirm(profile.embeddingConfirmed);
+        update({ ...c, settings, profile });
+        if (guided && !clear) close();
       } else if (group && model) {
-        const data = clear
-          ? { reset: true }
-          : model.provider === "ollama"
-            ? { local: true, model: model.model }
-            : model;
+        const data = clear ? { reset: true } : model;
         const settings = await api<Config["settings"]>(
           "settings/" + group,
           data,
         );
         const bindings = { ...c.catalog.bindings };
-        if (clear || model.provider === "ollama") delete bindings[group];
+        if (clear) delete bindings[group];
         else bindings[group] = model.provider;
         const rows = providers.map((p) =>
           model.models && !clear && p.id === model.provider
@@ -314,7 +338,7 @@ export function Settings({
       void save(true);
   }
   function field(
-    k: "name" | "url" | "chatPath" | "apiPath" | "modelsPath",
+    k: "name" | "url" | "chatPath" | "apiPath" | "modelsPath" | "rerankPath",
     title: string,
     placeholder = "",
   ) {
@@ -323,7 +347,7 @@ export function Settings({
         <label className="field">
           {title}
           <Input
-            value={draft[k]}
+            value={draft[k] ?? ""}
             placeholder={placeholder}
             onChange={(e) => {
               const addressChanged =
@@ -532,6 +556,11 @@ export function Settings({
                         )}
                         {field("apiPath", "OpenAI 兼容基础路径")}
                         {field("modelsPath", "模型列表路径")}
+                        {field(
+                          "rerankPath",
+                          "重排接口路径",
+                          "/v1/rerank 或百炼重排路径",
+                        )}
                       </div>
                     </details>
                     <div className="flex items-center gap-3">
@@ -544,7 +573,91 @@ export function Settings({
                     </div>
                   </>
                 ))}
-              {group && model && (
+              {group === "EMBEDDING" && (
+                <>
+                  <div className="rounded-xl border bg-muted/40 p-4 text-xs text-muted-foreground space-y-1.5">
+                    <div>
+                      固定服务：千问 AI 平台北京地域按量 Embedding（
+                      <strong className="text-foreground">
+                        {QIANWEN_EMBEDDING_MODEL}
+                      </strong>
+                      ，{QIANWEN_EMBEDDING_DIM} 维）
+                    </div>
+                    <div className="break-all">
+                      固定地址：{QIANWEN_EMBEDDING_URL}
+                    </div>
+                    <div>
+                      禁止使用 Token Plan 密钥和端点。仅填写按量 Embedding Key。
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="settings-embed-key">
+                      千问按量 Embedding Key
+                    </label>
+                    <div className="relative">
+                      <Input
+                        id="settings-embed-key"
+                        className="pr-10"
+                        autoComplete="new-password"
+                        type={showKey ? "text" : "password"}
+                        placeholder={
+                          c.settings.EMBEDDING?.keySet
+                            ? "已配置，留空复用同地址密钥"
+                            : "输入千问北京地域按量 Embedding Key"
+                        }
+                        value={embedKey}
+                        onChange={(e) => {
+                          setEmbedKey(e.target.value);
+                          note("");
+                        }}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showKey ? "隐藏密钥" : "显示密钥"}
+                        onClick={() => show(!showKey)}
+                        className="absolute right-3 top-2.5"
+                      >
+                        {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+                  <label className="flex items-start gap-2 text-xs text-muted-foreground leading-5">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={embedConfirm}
+                      onChange={(e) => setEmbedConfirm(e.target.checked)}
+                    />
+                    <span>
+                      我已知晓并同意：验证与保存后自动后台补算会将旧笔记、历史消息、已发布日报与需重建的长期记忆正文发送至千问并按量计费。
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      disabled={
+                        !embedConfirm ||
+                        (!embedKey.trim() && !c.settings.EMBEDDING?.keySet)
+                      }
+                      onClick={() => void save()}
+                    >
+                      验证并保存
+                    </Button>
+                    {c.settings.EMBEDDING?.saved && (
+                      <Button variant="ghost" onClick={remove}>
+                        清除密钥
+                      </Button>
+                    )}
+                  </div>
+                  {c.settings.EMBEDDING?.backfill && (
+                    <div className="text-xs text-muted-foreground">
+                      {c.settings.EMBEDDING.backfill.ready
+                        ? `索引状态：已就绪（共 ${c.settings.EMBEDDING.backfill.total} 项）`
+                        : `后台分批补建中：已完成 ${c.settings.EMBEDDING.backfill.done} / ${c.settings.EMBEDDING.backfill.total} 项`}
+                    </div>
+                  )}
+                </>
+              )}
+              {group && group !== "EMBEDDING" && model && (
                 <>
                   <label className="field">
                     服务商
@@ -561,13 +674,10 @@ export function Settings({
                       }}
                     >
                       <option value="" disabled>
-                        {c.settings[group].keySet
+                        {c.settings[group]?.keySet
                           ? "当前使用本机配置"
                           : "选择服务商"}
                       </option>
-                      {!c.user && group === "EMBEDDING" && (
-                        <option value="ollama">本机 Ollama</option>
-                      )}
                       {providers.map((p) => (
                         <option value={p.id} key={p.id}>
                           {p.name}
@@ -600,7 +710,36 @@ export function Settings({
                         )}
                     </>
                   )}
-                  {!current && model.provider !== "ollama" && (
+                  {group === "RERANK" && (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        可选配置。未配置时采用标准模式（双路召回 + RRF +
+                        语义门控）；配置后启用增强模式（加 Cross-Encoder
+                        精排，超时自动回退标准模式）。
+                      </p>
+                      <label className="field">
+                        重排协议
+                        <select
+                          className="border h-10 px-3 rounded-lg bg-background"
+                          value={model.protocol ?? "auto"}
+                          onChange={(e) => {
+                            revise({
+                              ...drafts,
+                              RERANK: { ...model, protocol: e.target.value },
+                            });
+                            note("");
+                          }}
+                        >
+                          {rerankProtocols.map(([id, label]) => (
+                            <option value={id} key={id}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  {!current && (
                     <Button
                       variant="outline"
                       onClick={() => select("providers")}
@@ -609,44 +748,49 @@ export function Settings({
                       管理服务商
                     </Button>
                   )}
-                  {model.provider === "ollama" ? (
-                    <label className="field">
-                      模型 ID
-                      <Input
+                  <div className="field">
+                    模型
+                    {current ? (
+                      <ModelPicker
                         value={model.model}
-                        onChange={(e) =>
+                        models={model.models ?? current.models}
+                        onChange={(v) => {
                           revise({
                             ...drafts,
-                            [group]: { ...model, model: e.target.value },
-                          })
-                        }
+                            [group]: { ...model, model: v },
+                          });
+                          note("");
+                        }}
                       />
-                    </label>
-                  ) : (
-                    <div className="field">
-                      模型
-                      {current ? (
-                        <ModelPicker
-                          value={model.model}
-                          models={model.models ?? current.models}
-                          onChange={(v) => {
-                            revise({
-                              ...drafts,
-                              [group]: { ...model, model: v },
-                            });
-                            note("");
-                          }}
-                        />
-                      ) : (
-                        <span className="text-muted-foreground">
-                          {model.model || "未选择"}
-                        </span>
-                      )}
-                    </div>
-                  )}
+                    ) : (
+                      <span className="text-muted-foreground">
+                        {model.model || "未选择"}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    {current && detectButton(current)}
-                    {c.settings[group].saved && (
+                    <div className="flex flex-wrap gap-2">
+                      {current && detectButton(current)}
+                      {group === "RERANK" &&
+                        (current || c.settings.RERANK?.keySet) && (
+                          <Button
+                            variant="outline"
+                            onClick={() =>
+                              run(async () => {
+                                await api("settings/RERANK/test", {
+                                  provider: model.provider || undefined,
+                                  model: model.model,
+                                  protocol: model.protocol ?? "auto",
+                                });
+                                note("重排服务测试通过");
+                              })
+                            }
+                          >
+                            测试重排连接
+                          </Button>
+                        )}
+                    </div>
+                    {c.settings[group]?.saved && (
                       <Button variant="ghost" onClick={remove}>
                         {c.user ? "解除绑定" : "恢复默认"}
                       </Button>

@@ -28,6 +28,8 @@ async def browser(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 
     monkeypatch.setattr("web.profile.test_connection", AsyncMock())
+    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.server.backfill_account", AsyncMock(return_value={"paused": False}))
     host = "127.0.0.1:8090"
     app = server.create_app(host)
     async with (
@@ -72,6 +74,18 @@ async def test_web_onboarding(browser, monkeypatch):
             )
 
         async def ainvoke(self, messages):
+            if "负责提取" in messages[0].text:
+                return AIMessage(
+                    "",
+                    tool_calls=[
+                        {
+                            "name": "record_facts",
+                            "id": "m",
+                            "args": {"facts": [], "clarify": "", "task_only": True},
+                        }
+                    ],
+                    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                )
             prompts.append(messages[0].content)
             return AIMessage(
                 self.reply,
@@ -80,11 +94,36 @@ async def test_web_onboarding(browser, monkeypatch):
 
     monkeypatch.setattr("web.profile.chat_model", lambda **kwargs: Model())
     monkeypatch.setattr("assistant.graph.chat_model", lambda **kwargs: Model())
+    from contextlib import asynccontextmanager
+
+    import numpy as np
+
+    class FakeEmb:
+        model = identity = "test"
+
+        def __init__(self):
+            self.calls = []
+
+        async def embed(self, texts):
+            return np.array([[1.0, 0.0]] * len(texts), dtype=np.float32)
+
+    @asynccontextmanager
+    async def fake_emb_ctx(**kwargs):
+        yield FakeEmb()
+
+    monkeypatch.setattr("assistant.graph.embedding_client", fake_emb_ctx)
     assert (await browser.get("/api/profile")).json()["tested"]
     Model.reply = "你好"
     assert (await browser.post(check, json={})).json()["tested"]
     assert (await browser.post("/api/settings/LLM", json={**payload, "key": "new-key"})).is_success
     assert (await browser.get("/api/profile")).json()["tested"]
+    assert (await browser.post(finish, json={})).status_code == 400
+    assert (
+        await browser.post(
+            "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
+        )
+    ).is_success
+    assert (await browser.get("/api/profile")).json()["embeddingTested"]
     assert all("小明" not in p for p in prompts)
     assert not (await browser.get("/api/history")).json()["turns"]
     assert (await browser.post(finish, json={})).json()["completed"]
@@ -198,17 +237,21 @@ async def test_settings_round_trip_and_no_key_transfer(browser, monkeypatch):
     with pytest.raises(ValueError, match="LLM_API_KEY"):
         chat_model()
     assert chat_model(settings=settings.read_settings())["api_key"] == "mock-chat-key"
-    embedding = {"url": "https://vector.invalid/v1", "key": "mock-embed-key", "model": "embed"}
-    assert (await browser.post("/api/settings/EMBEDDING", json=embedding)).is_success
-    async with embedding_client() as client:
-        assert client.model == "embed" and client.api_key == "mock-embed-key"
     assert (
-        await browser.post("/api/settings/EMBEDDING", json={"local": True, "model": "local-v2"})
+        await browser.post(
+            "/api/settings/EMBEDDING", json={"key": "mock-embed-key", "confirm": True}
+        )
     ).is_success
     async with embedding_client() as client:
-        assert client.model == "local-v2" and not client.api_key
+        assert (
+            client.model == settings.QIANWEN_EMBEDDING_MODEL and client.api_key == "mock-embed-key"
+        )
+    assert (
+        await browser.post("/api/settings/EMBEDDING", json={"local": True, "model": "local-v2"})
+    ).status_code == 400
     assert "mock-" not in (await browser.get("/api/settings")).text
     assert (await browser.post(path, json={"reset": True})).is_success
+    assert (await browser.post("/api/settings/EMBEDDING", json={"reset": True})).is_success
     assert "mock-" not in settings.CONFIG.read_text(encoding="utf-8")
 
 
@@ -285,16 +328,16 @@ async def test_bad_intent_settings_do_not_replace_secret(browser):
 
 async def test_incompatible_embedding_reset_preserves_key(browser, embeddings):
     path = "/api/settings/EMBEDDING"
-    config = {"url": "https://vector.invalid/v1", "key": "vector-key", "model": "embed"}
-    assert (await browser.post(path, json=config)).is_success
-    async with embedding_client() as client:
-        embeddings.identity = client.identity
+    assert (await browser.post(path, json={"key": "vector-key", "confirm": True})).is_success
     with closing(Memory(server.PROFILE / "memory.sqlite", embeddings)) as memory:
         fact = Fact(action="add", key="饮品", scope="早餐", value="茶", evidence="茶", labels=[])
         await memory.apply("source", "茶", [fact])
-    for update in ({"reset": True}, {"local": True, "model": "local-v2"}):
-        assert (await browser.post(path, json=update)).status_code == 400
-        assert settings.read_settings()["EMBEDDING_API_KEY"] == "vector-key"
+    # Switching to local Ollama is rejected in Web and preserves existing Qianwen key.
+    assert (await browser.post(path, json={"local": True, "model": "local-v2"})).status_code == 400
+    assert settings.read_settings()["EMBEDDING_API_KEY"] == "vector-key"
+    # Re-verifying with Qianwen Beijing succeeds losslessly even with old Ollama facts in DB.
+    assert (await browser.post(path, json={"key": "vector-key-2", "confirm": True})).is_success
+    assert settings.read_settings()["EMBEDDING_API_KEY"] == "vector-key-2"
 
 
 async def test_optional_custom_judges_and_frozen_recount(browser, tmp_path, capsys, monkeypatch):
@@ -392,6 +435,17 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
 
     monkeypatch.setattr("assistant.graph.chat_model", lambda **kwargs: Model())
     monkeypatch.setattr("assistant.graph.embedding_client", local)
+    assert (
+        await browser.post(
+            "/api/settings/LLM",
+            json={"url": "https://example.invalid", "model": "chat", "key": "llm-key"},
+        )
+    ).is_success
+    assert (
+        await browser.post(
+            "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
+        )
+    ).is_success
     data = {"request_id": str(uuid4()), "text": "列出我的待办事项"}
     response = await browser.post("/api/chat", json=data)
     assert response.json() == {"reply": "暂无待办", "seq": 1}
@@ -412,9 +466,20 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
 
 async def test_chat_failure_does_not_leak(browser, monkeypatch):
     assert (await browser.post("/api/chat", json={})).status_code == 400
+    assert (
+        await browser.post(
+            "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
+        )
+    ).is_success
     data = {"request_id": str(uuid4()), "text": "查询日程"}
     response = await browser.post("/api/chat", json=data)
-    assert response.status_code == 400 and "LLM_API_KEY" in response.text
+    assert response.status_code == 400 and ("LLM" in response.text or "大模型" in response.text)
+    assert (
+        await browser.post(
+            "/api/settings/LLM",
+            json={"url": "https://example.invalid", "model": "chat", "key": "llm-key"},
+        )
+    ).is_success
 
     class Interrupted:
         def __init__(self):
@@ -450,6 +515,17 @@ async def test_parallel_read_and_duplicate(browser, monkeypatch):
         yield Slow()
 
     monkeypatch.setattr(server, "assistant", slow)
+    assert (
+        await browser.post(
+            "/api/settings/LLM",
+            json={"url": "https://example.invalid", "model": "chat", "key": "llm-key"},
+        )
+    ).is_success
+    assert (
+        await browser.post(
+            "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
+        )
+    ).is_success
     data = {"request_id": str(uuid4()), "text": "查询日程"}
     first = asyncio.create_task(browser.post("/api/chat", json=data))
     await asyncio.wait_for(started.wait(), 2)
@@ -585,6 +661,11 @@ async def test_parallel_conversations(browser, monkeypatch):
         return server.JSONResponse({})
 
     monkeypatch.setattr(server, "chat", chat)
+    assert (
+        await browser.post(
+            "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
+        )
+    ).is_success
     tasks = [
         asyncio.create_task(
             browser.post(
@@ -675,6 +756,11 @@ async def test_side_title(browser, monkeypatch, action):
 
     monkeypatch.setattr(server.profile, "conversation_title", title)
     monkeypatch.setattr(server, "chat", chat)
+    assert (
+        await browser.post(
+            "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
+        )
+    ).is_success
     for text in ["首条消息", "第二条"]:
         async with asyncio.timeout(2):
             assert (

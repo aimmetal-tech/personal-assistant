@@ -12,9 +12,18 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from PIL import Image, ImageDraw, ImageFont
 
 from assistant import AssistantError
+from assistant.embeddings import embedding_client
+from assistant.embeddings import verify_embedding as _verify_embedding
 from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http
-from assistant.settings import service
+from assistant.settings import (
+    QIANWEN_EMBEDDING_DIM,
+    QIANWEN_EMBEDDING_MODEL,
+    is_qianwen_embedding_config,
+    service,
+    validate_qianwen_embedding_key,
+    validate_qianwen_embedding_url,
+)
 
 LIMITS = {
     "assistantName": 24,
@@ -31,6 +40,25 @@ def signature(saved):
     ).hexdigest()
 
 
+def embedding_signature(saved):
+    cfg = service("EMBEDDING", saved=saved)
+    canonical = {
+        "url": cfg.get("EMBEDDING_BASE_URL", "").strip().rstrip("/"),
+        "key": cfg.get("EMBEDDING_API_KEY", "").strip(),
+        "model": cfg.get("EMBEDDING_MODEL", "").strip(),
+    }
+    return hashlib.sha256(b"embed-v1:" + json.dumps(canonical, sort_keys=True).encode()).hexdigest()
+
+
+def embedding_ready(saved):
+    state = saved.get("WEB_PROFILE", {})
+    return (
+        is_qianwen_embedding_config(saved)
+        and bool(state.get("embedding_confirmed"))
+        and state.get("embedding_tested") == embedding_signature(saved)
+    )
+
+
 def view(saved):
     state = saved.get("WEB_PROFILE", {})
     return {
@@ -42,6 +70,8 @@ def view(saved):
         "greeting": bool(state.get("greeting")),
         "completed": state.get("version") == 1,
         "tested": state.get("tested") == signature(saved),
+        "embeddingTested": embedding_ready(saved),
+        "embeddingConfirmed": bool(state.get("embedding_confirmed")),
     }
 
 
@@ -123,10 +153,29 @@ def update(saved, data):
     state.update(fields=values, step=step)
 
 
+async def test_embedding(saved):
+    cfg = service("EMBEDDING", saved=saved)
+    validate_qianwen_embedding_url(cfg.get("EMBEDDING_BASE_URL", ""))
+    validate_qianwen_embedding_key(cfg.get("EMBEDDING_API_KEY", ""))
+    if (cfg.get("EMBEDDING_MODEL") or "").strip() != QIANWEN_EMBEDDING_MODEL:
+        raise AssistantError(f"Web 嵌入模型固定为 {QIANWEN_EMBEDDING_MODEL}")
+    async with embedding_client(settings=saved) as client:
+        await _verify_embedding(client, expected_dim=QIANWEN_EMBEDDING_DIM)
+
+
+async def verify_embedding(saved):
+    await test_embedding(saved)
+    state = saved.setdefault("WEB_PROFILE", {})
+    state["embedding_tested"] = embedding_signature(saved)
+    state["embedding_confirmed"] = True
+
+
 def complete(saved):
     current = view(saved)
     if not current["tested"]:
         raise AssistantError("请先测试当前对话模型")
+    if not current["embeddingTested"]:
+        raise AssistantError("请先配置并验证千问按量 Embedding Key")
     if not current["fields"]["userName"]:
         raise AssistantError("请填写你的称呼")
     if not current["completed"]:

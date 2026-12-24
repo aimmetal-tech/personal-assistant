@@ -251,12 +251,15 @@ async def test_account_isolation(tmp_path, monkeypatch):
 
 async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
     import asyncio
+    from unittest.mock import AsyncMock
     from uuid import uuid4
 
     from starlette.responses import JSONResponse
 
     from web import server
 
+    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.server.backfill_account", AsyncMock(return_value={"paused": False}))
     async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
         client,
         sent,
@@ -277,6 +280,13 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
             client.cookies.clear()
             await register(client, sent, email)
             uid = (await client.get("/api/auth/me")).json()["uid"]
+            assert (
+                await client.post(
+                    "/api/settings/EMBEDDING",
+                    json={"key": "sk-qw-payg-test", "confirm": True},
+                    headers={"X-Account": uid},
+                )
+            ).is_success
             uids.append(uid)
             requests.append(
                 client.build_request("POST", "/api/chat", json=req, headers={"X-Account": uid})
@@ -285,8 +295,10 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
         assert [result.json()["reply"] for result in results] == uids
 
 
-async def test_llm_only_switch_and_refresh_during_reply(tmp_path, monkeypatch):
+async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embeddings):
     import asyncio
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
     from uuid import uuid4
 
     from langchain_core.messages import AIMessage
@@ -314,6 +326,18 @@ async def test_llm_only_switch_and_refresh_during_reply(tmp_path, monkeypatch):
             )
 
         async def ainvoke(self, messages):
+            if "负责提取" in messages[0].text:
+                return AIMessage(
+                    "",
+                    tool_calls=[
+                        {
+                            "name": "record_facts",
+                            "id": "ext",
+                            "args": {"facts": [], "clarify": "", "task_only": True},
+                        }
+                    ],
+                    usage_metadata={"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},
+                )
             started.set()
             await release.wait()
             return AIMessage(
@@ -321,7 +345,14 @@ async def test_llm_only_switch_and_refresh_during_reply(tmp_path, monkeypatch):
                 usage_metadata={"input_tokens": 5, "output_tokens": 1, "total_tokens": 6},
             )
 
+    @asynccontextmanager
+    async def mock_emb(**kwargs):
+        yield embeddings
+
     monkeypatch.setattr("assistant.graph.chat_model", Model)
+    monkeypatch.setattr("assistant.graph.embedding_client", mock_emb)
+    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.server.backfill_account", AsyncMock(return_value={"paused": False}))
     async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
         client,
         sent,
@@ -331,6 +362,11 @@ async def test_llm_only_switch_and_refresh_during_reply(tmp_path, monkeypatch):
         client.headers["X-Account"] = (await client.get("/api/auth/me")).json()["uid"]
         data = {"model": "first", "url": ENDPOINTS["LLM"][0], "key": "test-only"}
         assert (await client.post("/api/settings/LLM", json=data)).is_success
+        assert (
+            await client.post(
+                "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
+            )
+        ).is_success
         req = {"text": "你好", "request_id": str(uuid4())}
         task = asyncio.create_task(client.post("/api/chat", json=req))
         try:
