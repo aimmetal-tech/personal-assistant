@@ -66,6 +66,7 @@ from web.chat.events import Events
 from web.chat.runtime import ChatRuntime
 from web.conversations.titles import Titles
 from web.documents import routes as documents
+from web.inspection import routes as inspection
 
 STATIC = Path(__file__).parent / "dist"
 
@@ -585,28 +586,9 @@ def create_app(host, *, root=None):
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
             if path == "/api/settings/inspector":
-                enabled = None
-                if request.method == "PUT":
-                    body = await request.json()
-                    if not isinstance(body, dict) or type(body.get("enabled")) != bool:
-                        raise AssistantError("请选择是否记录上下文")
-                    enabled = body["enabled"]
-                return JSONResponse({"enabled": inspector.configure(directory, enabled)})
+                return await inspection.settings(request)
             if path.startswith("/api/context/traces"):
-                if request.method == "DELETE":
-                    inspector.clear(directory)
-                    return JSONResponse({})
-                if "trace_id" in request.path_params:
-                    result = inspector.detail(
-                        directory, request.path_params["trace_id"], account is not None
-                    )
-                    if not result:
-                        return JSONResponse({"error": "记录不存在或已过期"}, status_code=404)
-                    return JSONResponse(result)
-                before = int(request.query_params.get("before", 2**63 - 1))
-                if not 0 < before < 2**63:
-                    raise AssistantError("无效游标")
-                return JSONResponse(inspector.groups(directory, before))
+                return await inspection.traces(request)
             if path == "/api/tavily":
                 async with config_lock:
                     saved = account.load() if account else read_settings()

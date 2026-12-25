@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-17 · Web 文档接口仅处理会话内上传、下载与预览。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+18 · Web 检查器接口与聊天请求处理分离。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 
