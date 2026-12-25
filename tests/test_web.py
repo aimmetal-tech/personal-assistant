@@ -18,11 +18,12 @@ from evals.judge.__main__ import main
 from evals.judge.client import Endpoint
 from evals.judge.report import report
 from web import server
+from web.accounts import account as account_config
 
 
 @pytest.fixture
 async def browser(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "PROFILE", tmp_path / "records")
+    monkeypatch.setattr(account_config, "PROFILE", tmp_path / "records")
     for fields in settings.GROUPS.values():
         for name in fields:
             monkeypatch.delenv(name, raising=False)
@@ -153,7 +154,7 @@ async def test_web_onboarding(browser, monkeypatch):
     ).status_code == 409
     stale = {"fields": {**profile["fields"], "userName": "旧页面"}, "step": 2, "guided": True}
     assert (await browser.put("/api/profile", json=stale)).json()["fields"]["userName"] == "小明"
-    with closing(Memory(server.PROFILE / "memory.sqlite", None)):
+    with closing(Memory(account_config.PROFILE / "memory.sqlite", None)):
         assert not (await browser.get("/api/settings")).json()["EMBEDDING"]["local"]
     for goal in ("准备面试", "学游泳", ""):
         profile["fields"]["goals"] = goal
@@ -353,7 +354,7 @@ async def test_web_classification_uses_only_site(monkeypatch, production, legacy
 async def test_incompatible_embedding_reset_preserves_key(browser, embeddings):
     path = "/api/settings/EMBEDDING"
     assert (await browser.post(path, json={"key": "vector-key", "confirm": True})).is_success
-    with closing(Memory(server.PROFILE / "memory.sqlite", embeddings)) as memory:
+    with closing(Memory(account_config.PROFILE / "memory.sqlite", embeddings)) as memory:
         fact = Fact(action="add", key="饮品", scope="早餐", value="茶", evidence="茶", labels=[])
         await memory.apply("source", "茶", [fact])
     # Switching to local Ollama is rejected in Web and preserves existing Qianwen key.
@@ -481,7 +482,7 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
         assert (await browser.get("/api/history?before=" + invalid)).status_code == 400
     rows = (await browser.get("/api/history")).json()["turns"]
     assert len(rows) == 1 and rows[0]["request"] == data["text"] and rows[0]["reply"] == "暂无待办"
-    with closing(sqlite3.connect(server.PROFILE / "memory.sqlite")) as db:
+    with closing(sqlite3.connect(account_config.PROFILE / "memory.sqlite")) as db:
         db.execute("UPDATE processed SET revoked=1")
         db.commit()
     assert (await browser.get("/api/history")).json()["turns"] == []
@@ -818,7 +819,7 @@ async def test_side_title(browser, monkeypatch, action):
 
 
 async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
-    root = server.PROFILE
+    root = account_config.PROFILE
     reset = "/api/assistant/reset"
     args = {"confirm": True}
     for name in ("tools", "dreams", "memory"):
@@ -844,7 +845,7 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
         other = root.parent / "other"
         other.mkdir()
         (other / "memory.sqlite").write_bytes(b"keep")
-        m.setattr(server, "PROFILE", other)
+        m.setattr(account_config, "PROFILE", other)
         assert (await browser.get("/api/profile")).status_code == 400
         assert (other / "memory.sqlite").read_bytes() == b"keep"
     assert (await browser.get("/api/profile")).is_success
@@ -905,7 +906,7 @@ async def test_subscriptions_http_and_time_tool_share_preferences(browser, monke
     path = "/api/subscriptions"
     saved = await browser.put(path, json={"enabled": True, "fixed": "08:10", "focus": "科技"})
     assert saved.json()["fixed"] == "08:10"
-    with closing(Timeline(server.PROFILE)) as timeline:
+    with closing(Timeline(account_config.PROFILE)) as timeline:
         tools = web_tools(timeline, settings.read_settings())
         result = await tools["time_schedule"].ainvoke({"enabled": True, "fixed": "20:10"})
         assert json.loads(result)["focus"] == "科技"

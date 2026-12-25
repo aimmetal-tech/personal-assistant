@@ -1,3 +1,5 @@
+from web.accounts import account as account_config
+
 """Tests for mandatory Web Qianwen Embedding config, optional Reranker config, migrations, cross-account isolation, and resumable backfill."""
 
 import json
@@ -63,7 +65,7 @@ def test_qianwen_key_and_url_validation_rejects_token_plan_and_wrong_hosts():
 
 @pytest.fixture
 async def web_client(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "PROFILE", tmp_path / "profile")
+    monkeypatch.setattr(account_config, "PROFILE", tmp_path / "profile")
     for fields in settings.GROUPS.values():
         for name in fields:
             monkeypatch.delenv(name, raising=False)
@@ -191,7 +193,7 @@ async def test_web_mandatory_qianwen_embedding_onboarding_legacy_browsing_and_re
         await web_client.post("/api/settings/EMBEDDING", json={"key": "", "confirm": True})
     ).status_code == 400
     assert not any("old-key" in auth for auth, _ in embed_calls)
-    with closing(Timeline(server.PROFILE)) as tl:
+    with closing(Timeline(account_config.PROFILE)) as tl:
         tl.add_exchange("web:legacy-1", "2026-12-20", "旧记录提问", "旧记录回答")
     assert (await web_client.get("/api/history")).json()["turns"][0]["request"] == "旧记录提问"
     assert (

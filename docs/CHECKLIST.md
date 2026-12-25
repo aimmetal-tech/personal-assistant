@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-15 · accounts 管理账号配置和生产 Worker，保留 python -m web.accounts。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+16 · 聊天并发、账号请求、SSE 监听和标题任务均随应用实例创建与释放。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

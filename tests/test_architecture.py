@@ -50,3 +50,50 @@ def test_storage_scope():
                     assert not (node.module or "").startswith("sqlalchemy"), path
                 elif isinstance(node, ast.Import):
                     assert not any(n.name.startswith("sqlalchemy") for n in node.names), path
+
+
+async def test_event_queue_is_per_instance_and_resyncs_after_overflow(tmp_path, monkeypatch):
+    from starlette.requests import Request
+
+    from web.accounts import account
+
+    monkeypatch.setattr(account, "PROFILE", tmp_path)
+    app = server.create_app("localhost")
+    other = server.create_app("localhost")
+    req = Request(
+        {
+            "app": app,
+            "type": "http",
+            "path": "/api/events",
+            "method": "GET",
+            "headers": [(b"x-assistant", b"web")],
+            "query_string": b"",
+        }
+    )
+    endpoint = next(r.endpoint for r in app.routes if r.path == "/api/events")
+    stream = (await endpoint(req)).body_iterator
+
+    async def event():
+        frame = await anext(stream)
+        assert frame.startswith("data: ") and frame.endswith("\n\n")
+        return json.loads(frame[6:])
+
+    initial = await event()
+    assert initial == {
+        "type": "sync",
+        "history": "*",
+        "rows": [
+            {"id": "main", "title": "主对话", "pending": False, "activity": None, "titling": False}
+        ],
+    }
+    other.state.events.publish(tmp_path, {"type": "reset"})
+    app.state.events.publish(tmp_path, {"type": "phase", "id": "main", "activity": "thinking"})
+    assert await event() == {"type": "phase", "id": "main", "activity": "thinking"}
+    for i in range(65):
+        app.state.events.publish(tmp_path, {"type": "index", "i": i})
+    assert await event() == initial
+    assert await event() == {"type": "index", "i": 64}
+    app.state.events.publish(tmp_path, {"type": "reset"})
+    assert await event() == {"type": "reset"}
+    assert await anext(stream, None) is None
+    assert not app.state.events.listeners

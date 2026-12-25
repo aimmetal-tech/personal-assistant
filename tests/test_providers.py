@@ -12,6 +12,7 @@ from assistant.models import endpoints, settings
 from assistant.models.chat import Usage, chat_model
 from assistant.network.outbound import MessagesTransport, PublicTransport, chat_http, public_ip
 from web import profile, providers, server
+from web.accounts import account as account_config
 
 DEEP = {
     "url": "https://api.deepseek.com/anthropic",
@@ -109,7 +110,7 @@ def test_endpoint_resolution():
 
 
 async def test_catalog(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "PROFILE", tmp_path)
+    monkeypatch.setattr(account_config, "PROFILE", tmp_path)
     from unittest.mock import AsyncMock
 
     monkeypatch.setattr("web.profile.test_connection", AsyncMock())

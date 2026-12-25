@@ -4,7 +4,7 @@
 
 ## 当前迁移
 
-15 · accounts 管理账号配置和生产 Worker，保留 python -m web.accounts。
+16 · 聊天并发、账号请求、SSE 监听和标题任务均随应用实例创建与释放。
 
 ## 订阅持久化 S2
 

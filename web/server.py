@@ -1,5 +1,3 @@
-"""Serve only the local UI and its same-origin API."""
-
 import asyncio
 import json
 import os
@@ -9,19 +7,15 @@ import sqlite3
 import subprocess
 import time
 import webbrowser
-from collections import Counter
 from contextlib import (
-    ExitStack,
     asynccontextmanager,
     closing,
-    contextmanager,
     nullcontext,
     suppress,
 )
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
-from weakref import WeakValueDictionary
 
 import httpx
 import uvicorn
@@ -65,16 +59,19 @@ from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery
 from web import digests, profile, providers
-from web.accounts.account import ENDPOINTS, ROOT, Account
+from web.accounts import account as account_config
+from web.accounts.account import ENDPOINTS, ROOT, Account, AccountRequests
 from web.auth.database import database
 from web.auth.portal import portal
+from web.chat.events import Events
+from web.chat.runtime import ChatRuntime
+from web.conversations.titles import Titles
 
 STATIC = Path(__file__).parent / "dist"
-PROFILE = Path(".local/profile")
 
 
 def has_local_memory():
-    path = PROFILE / "memory.sqlite"
+    path = account_config.PROFILE / "memory.sqlite"
     if not path.exists():
         return False
     with closing(reader(path)) as db:
@@ -90,7 +87,7 @@ def _qianwen_identity():
 
 def public_settings(account=None):
     raw = account.load() if account else read_settings()
-    directory = account.root if account else PROFILE
+    directory = account.root if account else account_config.PROFILE
     saved = web_settings(raw)
     prof = profile.view(saved)
     result = {}
@@ -293,7 +290,7 @@ async def chat(timeline, source, text, settings, account=None):
         if not profile.view(settings)["embeddingTested"]:
             raise AssistantError("请先在设置中配置并验证千问按量 Embedding Key")
         async with assistant(
-            account.root if account else PROFILE,
+            account.root if account else account_config.PROFILE,
             settings=settings,
             timeline=timeline,
             allow_migration=True,
@@ -373,27 +370,11 @@ def reset_assistant(directory, account, instance, saved):
 
 
 def create_app(host, *, root=None):
-    active = Counter()
-    locks = WeakValueDictionary()
-    config_locks = WeakValueDictionary()
-    slots = asyncio.Semaphore(4)
-    pending = {}
-    changing = set()
-
-    titles = {}
-    title_slots = asyncio.Semaphore(4)
+    accounts = AccountRequests()
+    runtime_chat = ChatRuntime()
+    events = Events()
+    titles = Titles(events.publish)
     backfills = {}
-
-    listeners = {}
-
-    def publish(directory, event):
-        for queue in listeners.get(directory, ()):
-            if queue.full():
-                # A slow tab can resynchronize from the current snapshot.
-                while not queue.empty():
-                    queue.get_nowait()
-                queue.put_nowait({"type": "sync", "history": "*"})
-            queue.put_nowait(event)
 
     async def _run_backfill(uid, directory, account_factory):
         try:
@@ -411,7 +392,7 @@ def create_app(host, *, root=None):
         except (asyncio.CancelledError, *SERVICE_ERRORS, sqlite3.Error, OSError):
             return
         finally:
-            publish(
+            events.publish(
                 directory,
                 {
                     "type": "index",
@@ -448,7 +429,7 @@ def create_app(host, *, root=None):
         while True:
             await asyncio.sleep(30)
             for uid in owners():
-                directory = (root / "users" / uid) if root is not None else PROFILE
+                directory = (root / "users" / uid) if root is not None else account_config.PROFILE
                 if not directory.exists():
                     continue
                 if (
@@ -459,110 +440,6 @@ def create_app(host, *, root=None):
                 ):
                     schedule_backfill(uid, directory)
 
-    def conversations(uid, directory, t):
-        activities = {}
-        for (owner, _), (conversation, running) in pending.items():
-            if owner == uid:
-                if running is None:
-                    activities.setdefault(conversation, "queued")
-                else:
-                    activities[conversation] = running.activity
-        return [
-            {
-                **dict(row),
-                "pending": row["id"] in activities,
-                "activity": activities.get(row["id"]),
-                "titling": (directory, row["id"]) in titles,
-            }
-            for row in t.db.execute(
-                "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
-            )
-        ]
-
-    async def events(request, uid, directory):
-        queue = asyncio.Queue(maxsize=64)
-        group = listeners.setdefault(directory, set())
-        group.add(queue)
-        queue.put_nowait({"type": "sync", "history": "*"})
-        try:
-            while True:
-                try:
-                    event = await asyncio.wait_for(queue.get(), 15)
-                except TimeoutError:
-                    yield ": heartbeat\n\n"
-                    continue
-                if (
-                    root is not None
-                    and not request.state.accounts.execute(
-                        "SELECT 1 FROM sessions WHERE digest=? AND user=? AND expires>unixepoch()",
-                        (request.state.session, uid),
-                    ).fetchone()
-                ):
-                    return
-                if event["type"] == "sync":
-                    with closing(Timeline(directory)) as timeline:
-                        event = {**event, "rows": conversations(uid, directory, timeline)}
-                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-                if event["type"] == "reset":
-                    return
-        finally:
-            group.remove(queue)
-            if not group:
-                del listeners[directory]
-
-    async def generate(directory, cid, settings, text):
-        try:
-            async with title_slots:
-                title, usage = await profile.conversation_title(settings, text)
-        except SERVICE_ERRORS:
-            return
-        with closing(sqlite3.connect(directory / "checkpoints.sqlite")) as db, db:
-            db.execute(
-                "INSERT INTO title_usage SELECT id,? FROM conversations WHERE id=?",
-                (json.dumps(usage), cid),
-            )
-            if title:
-                db.execute(
-                    "UPDATE conversations SET title=?,title_source='model' WHERE id=? AND title_source='fallback'",
-                    (title, cid),
-                )
-
-    def schedule_title(directory, cid, settings, text):
-        key = (directory, cid)
-        task = asyncio.create_task(generate(directory, cid, settings, text))
-        titles[key] = task
-
-        def done(_):
-            titles.pop(key)
-            publish(directory, {"type": "sync"})
-
-        task.add_done_callback(done)
-        publish(directory, {"type": "sync"})
-
-    writers = {}
-
-    @contextmanager
-    def writer(directory):
-        # The memory worker probes this lock while any conversation is live.
-        if directory not in writers:
-            stack = ExitStack()
-            stack.enter_context(exclusive(directory, "web"))
-            writers[directory] = stack, 0
-        stack, count = writers[directory]
-        writers[directory] = stack, count + 1
-        try:
-            if not count:
-                with closing(Timeline(directory)) as t:
-                    t.recover_all()
-            yield
-        finally:
-            stack, count = writers[directory]
-            if count == 1:
-                del writers[directory]
-                stack.close()
-            else:
-                writers[directory] = stack, count - 1
-
     digest_busy = set()
 
     async def run_digest(uid, cache, manual=False):
@@ -572,7 +449,7 @@ def create_app(host, *, root=None):
             return False
         with closing(database(root)) if root else nullcontext() as db:
             account = Account(root, db, uid) if root else None
-            directory = account.root if account else PROFILE
+            directory = account.root if account else account_config.PROFILE
             saved = account.load() if account else read_settings()
             saved = web_settings(saved)
             info = saved.get("WEB_PROFILE", {})
@@ -587,7 +464,7 @@ def create_app(host, *, root=None):
             try:
 
                 def phase(label):
-                    publish(directory, {"type": "digest", "activity": label})
+                    events.publish(directory, {"type": "digest", "activity": label})
 
                 with inspector.capture(directory, "main", None, account is not None):
                     sent = await delivery.process(
@@ -596,14 +473,14 @@ def create_app(host, *, root=None):
                         cache,
                         manual,
                         phase,
-                        locks.setdefault((uid, "main"), asyncio.Lock()),
+                        runtime_chat.lock(uid, "main"),
                     )
                 if sent:
-                    publish(directory, {"type": "sync", "history": "main"})
+                    events.publish(directory, {"type": "sync", "history": "main"})
                 return sent
             finally:
                 digest_busy.remove(uid)
-                publish(directory, {"type": "digest", "activity": None})
+                events.publish(directory, {"type": "digest", "activity": None})
 
     def owners():
         if root is None:
@@ -619,7 +496,7 @@ def create_app(host, *, root=None):
             try:
                 yield
             finally:
-                tasks = [worker, indexer, *titles.values(), *backfills.values()]
+                tasks = [worker, indexer, *titles.tasks.values(), *backfills.values()]
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
@@ -630,9 +507,9 @@ def create_app(host, *, root=None):
             with exclusive(root, "web"):
                 yield
             return
-        with exclusive(PROFILE, "web"):
+        with exclusive(account_config.PROFILE, "web"):
             if not read_settings().get("RESETTING"):
-                with closing(Timeline(PROFILE)) as timeline:
+                with closing(Timeline(account_config.PROFILE)) as timeline:
                     timeline.recover_all()
             yield
 
@@ -649,14 +526,14 @@ def create_app(host, *, root=None):
             if request.headers.get("x-account") != uid:
                 return JSONResponse({"error": "登录账号已变更，请刷新"}, status_code=401)
             account = Account(root, request.state.accounts, uid)
-        directory = account.root if account else PROFILE
+        directory = account.root if account else account_config.PROFILE
 
-        def busy(cid):
-            return any(owner == uid and value == cid for (owner, _), (value, _) in pending.items())
-
-        lock = locks.setdefault((uid, "main"), asyncio.Lock())
-        config_lock = config_locks.setdefault(uid, asyncio.Lock())
-        active[uid] += 1
+        request.state.uid = uid
+        request.state.directory = directory
+        request.state.account = account
+        lock = runtime_chat.lock(uid, "main")
+        config_lock = accounts.config_lock(uid)
+        accounts.active[uid] += 1
         try:
             path = request.url.path
             resetting = path == "/api/assistant/reset"
@@ -680,8 +557,8 @@ def create_app(host, *, root=None):
             if resetting:
                 if (
                     uid in digest_busy
-                    or active[uid] > 1
-                    or any(folder == directory for folder, _ in titles)
+                    or accounts.active[uid] > 1
+                    or any(folder == directory for folder, _ in titles.tasks)
                 ):
                     raise Conflict("夸夸正在处理请求，请稍后重试")
                 bf = backfills.pop(uid, None)
@@ -690,7 +567,7 @@ def create_app(host, *, root=None):
                     with suppress(asyncio.CancelledError):
                         await bf
                 reset_assistant(directory, account, uuid4().hex, saved)
-                publish(directory, {"type": "reset"})
+                events.publish(directory, {"type": "reset"})
                 return JSONResponse({})
             if path == "/api/index/status":
                 return JSONResponse(
@@ -836,7 +713,7 @@ def create_app(host, *, root=None):
                 return JSONResponse(row)
             if path == "/api/events":
                 return StreamingResponse(
-                    events(request, uid, directory),
+                    events.events(request, uid, directory),
                     media_type="text/event-stream",
                     headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
                 )
@@ -849,10 +726,12 @@ def create_app(host, *, root=None):
                         raise AssistantError("请输入 1 到 64 个字符的标题")
                 with closing(Timeline(directory, cid)) as t:
                     if request.method == "GET":
-                        return JSONResponse(conversations(uid, directory, t))
+                        return JSONResponse(
+                            events.conversations(uid, directory, t, runtime_chat, titles)
+                        )
                     if request.method == "POST":
                         new_id = t.create_side()
-                        publish(directory, {"type": "sync"})
+                        events.publish(directory, {"type": "sync"})
                         return JSONResponse({"id": new_id})
                     if cid == "main":
                         raise Conflict("主对话不能删除或重命名")
@@ -863,15 +742,15 @@ def create_app(host, *, root=None):
                                 (title.strip(), cid),
                             )
                     else:
-                        if busy(cid) or locks.setdefault((uid, cid), asyncio.Lock()).locked():
+                        if runtime_chat.busy(uid, cid) or runtime_chat.lock(uid, cid).locked():
                             raise Conflict("对话正在处理中，请稍后再试")
                         files.remove(directory, cid)
                         inspector.clear(directory, cid)
                         t.delete_side()
-                    publish(directory, {"type": "sync"})
+                    events.publish(directory, {"type": "sync"})
                     return JSONResponse({})
             if path == "/api/onboarding/greeting":
-                async with lock, slots, config_lock:
+                async with lock, runtime_chat.slots, config_lock:
                     saved = account.load() if account else read_settings()
                     runtime = web_settings(saved)
                     if not profile.view(runtime)["greeting"]:
@@ -910,7 +789,7 @@ def create_app(host, *, root=None):
                 "/api/onboarding/complete",
             ):
                 async with (
-                    slots if path.endswith("/test") else nullcontext(),
+                    runtime_chat.slots if path.endswith("/test") else nullcontext(),
                     config_lock,
                 ):
                     saved = account.load() if account else read_settings()
@@ -922,7 +801,7 @@ def create_app(host, *, root=None):
                         await profile.test_connection(runtime)
                         saved.setdefault("WEB_PROFILE", {})["tested"] = profile.signature(runtime)
                     elif path == "/api/settings/EMBEDDING/test":
-                        if any(owner == uid for owner, _ in pending):
+                        if runtime_chat.active(uid):
                             raise Conflict("对话处理中，请稍后切换嵌入模型")
                         body = await request.json() if await request.body() else {}
                         if not isinstance(body, dict):
@@ -1093,13 +972,13 @@ def create_app(host, *, root=None):
                             ).fetchone()[0]
                             if src in refs and turn["status"] == "done":
                                 turn["trace_id"] = refs[src]
-                    result["pending"] = busy(timeline.cid)
+                    result["pending"] = runtime_chat.busy(uid, timeline.cid)
                     result["pending_forgets"] = pending_forget_count(directory)
                     return JSONResponse(result)
 
                 cid = request.query_params.get("conversation_id", "main")
                 with closing(Timeline(directory, cid)) as timeline:
-                    if not busy(cid):
+                    if not runtime_chat.busy(uid, cid):
                         timeline.recover()
                     return history(timeline)
             data = await request.json()
@@ -1128,33 +1007,33 @@ def create_app(host, *, root=None):
                     source = "web:" + str(UUID(key))
                 except ValueError:
                     raise AssistantError("请求 ID 无效") from None
-                if (uid, source) in pending:
+                if (uid, source) in runtime_chat.pending:
                     return JSONResponse({"error": "消息正在处理", "pending": True}, status_code=409)
                 cid = data.get("conversation_id", "main")
                 if not isinstance(cid, str):
                     raise AssistantError("对话 ID 无效")
-                if uid in changing:
+                if uid in accounts.changing:
                     raise Conflict("正在切换嵌入模型，请稍后再试")
-                lock = locks.setdefault((uid, cid), asyncio.Lock())
+                lock = runtime_chat.lock(uid, cid)
                 sent_at = time.time()
-                pending[uid, source] = cid, None
-                publish(directory, {"type": "sync", "history": cid})
+                runtime_chat.pending[uid, source] = cid, None
+                events.publish(directory, {"type": "sync", "history": cid})
                 try:
-                    async with lock, slots:
+                    async with lock, runtime_chat.slots:
                         settings = account.runtime() if account else web_settings(read_settings())
                         with (
-                            writer(directory) if account else nullcontext(),
+                            runtime_chat.writer(directory) if account else nullcontext(),
                             closing(Timeline(directory, cid)) as timeline,
                             inspector.capture(directory, cid, source, account is not None),
                         ):
                             timeline.sent_at = sent_at
-                            pending[uid, source] = cid, timeline
-                            timeline.on_activity = lambda phase: publish(
+                            runtime_chat.pending[uid, source] = cid, timeline
+                            timeline.on_activity = lambda phase: events.publish(
                                 directory, {"type": "phase", "id": cid, "activity": phase}
                             )
                             timeline.on_activity(timeline.activity)
                             timeline.recover()
-                            timeline.on_first = lambda text: schedule_title(
+                            timeline.on_first = lambda text: titles.schedule(
                                 directory, cid, settings, text
                             )
                             if (
@@ -1209,8 +1088,8 @@ def create_app(host, *, root=None):
                                     )
                             return await chat(timeline, source, text.strip(), settings, account)
                 finally:
-                    del pending[uid, source]
-                    publish(directory, {"type": "sync", "history": cid})
+                    del runtime_chat.pending[uid, source]
+                    events.publish(directory, {"type": "sync", "history": cid})
             group = request.path_params["group"]
             if account and group == "worker":
                 if not isinstance(data.get("enabled"), bool):
@@ -1226,16 +1105,16 @@ def create_app(host, *, root=None):
             async with config_lock:
                 if group != "EMBEDDING":
                     return JSONResponse(await change_settings(group, data, account))
-                if any(owner == uid for owner, _ in pending):
+                if runtime_chat.active(uid):
                     raise Conflict("对话处理中，请稍后切换嵌入模型")
-                changing.add(uid)
+                accounts.changing.add(uid)
                 try:
                     updated = await change_settings(group, data, account)
                     if updated["EMBEDDING"]["tested"]:
                         schedule_backfill(uid, directory)
                     return JSONResponse(updated)
                 finally:
-                    changing.remove(uid)
+                    accounts.changing.remove(uid)
         except (json.JSONDecodeError, UnicodeError):
             return JSONResponse({"error": "请求格式无效"}, status_code=400)
         except Conflict as error:
@@ -1244,9 +1123,9 @@ def create_app(host, *, root=None):
             return JSONResponse({"error": error_message(error)}, status_code=400)
 
         finally:
-            active[uid] -= 1
-            if not active[uid]:
-                del active[uid]
+            accounts.active[uid] -= 1
+            if not accounts.active[uid]:
+                del accounts.active[uid]
 
     app = Starlette(
         lifespan=lifespan,
@@ -1285,6 +1164,11 @@ def create_app(host, *, root=None):
             Route("/api/chat", api, methods=["POST"]),
         ],
     )
+
+    app.state.chat = runtime_chat
+    app.state.events = events
+    app.state.titles = titles
+    app.state.requests = accounts
 
     async def local_only(request, call_next):
         origin = request.headers.get("origin")

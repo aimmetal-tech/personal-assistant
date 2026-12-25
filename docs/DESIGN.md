@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- 聊天并发、账号请求、SSE 监听和标题任务均随应用实例创建与释放。
 - accounts 管理账号配置和生产 Worker，保留 python -m web.accounts。
 - auth 包管理登录会话、账号表及旧密码列迁移。
 - agent 拥有图与工具授权，cli 负责终端交互和自检，Assistant 根包仅保留异常与命令入口。

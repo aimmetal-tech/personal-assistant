@@ -1,8 +1,9 @@
-"""Account-scoped configuration and the production memory & index scheduler."""
-
+import asyncio
 import json
 import os
+from collections import Counter
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -49,3 +50,16 @@ class Account:
         blob = self.cipher.encrypt(json.dumps({"uid": self.uid, "settings": settings}).encode())
         with self.db:
             self.db.execute("UPDATE users SET settings=? WHERE id=?", (blob, self.uid))
+
+
+class AccountRequests:
+    def __init__(self):
+        self._locks = WeakValueDictionary()
+        self.active = Counter()
+        self.changing = set()
+
+    def config_lock(self, uid):
+        return self._locks.setdefault(uid, asyncio.Lock())
+
+
+PROFILE = Path(".local/profile")
