@@ -403,9 +403,9 @@ class Memory:
         stage = forget and self.root and (require_verification or verifier is not None)
         task_id = None
         if stage and "privacy" not in {row[1] for row in self.db.execute("PRAGMA database_list")}:
-            from assistant.timeline import Timeline
+            from assistant.checkpoints.database import open_checkpoints
 
-            Timeline(self.root).close()
+            open_checkpoints(self.root).close()
             self.db.execute(
                 "ATTACH DATABASE ? AS privacy", (str(self.root / "checkpoints.sqlite"),)
             )

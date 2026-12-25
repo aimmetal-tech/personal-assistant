@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-05 · 检索原语归 retrieval，冻结排序复算入口随迁。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+06 · checkpoints 统一初始化会话库与旧版排除记录迁移，保留触发器和事务顺序。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

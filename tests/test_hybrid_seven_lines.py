@@ -702,7 +702,7 @@ async def test_line7_digests_interests_custom_key_and_bm25_fallback(tmp_path, mo
 async def test_pending_forget_interruption_blocks_backfill_and_mcp_until_restart(tmp_path):
     import asyncio
 
-    from assistant.retrieval.indexing import backfill_account
+    from assistant.retrieval.backfill import backfill_account
 
     emb = SemanticEmbeddings()
     with closing(Timeline(tmp_path)) as tl:

@@ -34,7 +34,8 @@ from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings, read_settings, web_settings
 from assistant.models.verification import embedding_ready, vision_ready
 from assistant.network.outbound import chat_http
-from assistant.retrieval.indexing import account_lexicon, backfill_account
+from assistant.retrieval.backfill import backfill_account
+from assistant.retrieval.indexing import account_lexicon
 from assistant.retrieval.lexical import index_text
 from assistant.retrieval.ranking import vec_pack, vec_unpack
 from assistant.timeline import exclusive, reader, version

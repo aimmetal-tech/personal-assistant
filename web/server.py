@@ -59,7 +59,7 @@ from assistant.models.settings import (
 from assistant.network.outbound import chat_http
 from assistant.office import preview
 from assistant.page import PageContext
-from assistant.retrieval.indexing import backfill_account, backfill_status
+from assistant.retrieval.backfill import backfill_account, backfill_status
 from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery

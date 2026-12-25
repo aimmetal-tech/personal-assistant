@@ -23,7 +23,7 @@ from assistant.models.settings import (
     web_settings,
 )
 from assistant.network.outbound import chat_http
-from assistant.retrieval.indexing import backfill_account
+from assistant.retrieval.backfill import backfill_account
 from assistant.timeline import exclusive
 from web.auth import database
 

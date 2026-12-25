@@ -21,9 +21,9 @@ from assistant import AssistantError
 from assistant.models.embeddings import embedding_client
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import GROUPS, UserSettings
+from assistant.retrieval.backfill import blocked_objects
 from assistant.retrieval.indexing import (
     account_lexicon,
-    blocked_objects,
     get_meta,
     index_note_in_tx,
     migrate_tools_db,

@@ -22,10 +22,9 @@ from assistant.models.settings import (
     validate_qianwen_embedding_key,
     validate_qianwen_embedding_url,
 )
+from assistant.retrieval.backfill import backfill_account, backfill_status
 from assistant.retrieval.indexing import (
     account_lexicon,
-    backfill_account,
-    backfill_status,
     get_meta,
     migrate_checkpoints_db,
     migrate_memory_db,
