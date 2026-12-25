@@ -43,6 +43,7 @@ from web.auth.database import database
 from web.auth.portal import portal
 from web.chat.events import Events
 from web.chat.runtime import ChatRuntime
+from web.conversations import routes as conversation_routes
 from web.conversations.titles import Titles
 from web.documents import routes as documents
 from web.inspection import routes as inspection
@@ -215,37 +216,7 @@ def create_app(host, *, root=None):
                     headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
                 )
             if path.startswith("/api/conversations"):
-                cid = request.path_params.get("cid", "main")
-                if request.method == "PATCH":
-                    data = await request.json()
-                    title = data.get("title") if isinstance(data, dict) else None
-                    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 64:
-                        raise AssistantError("请输入 1 到 64 个字符的标题")
-                with closing(Timeline(directory, cid)) as t:
-                    if request.method == "GET":
-                        return JSONResponse(
-                            events.conversations(uid, directory, t, runtime_chat, titles)
-                        )
-                    if request.method == "POST":
-                        new_id = t.create_side()
-                        events.publish(directory, {"type": "sync"})
-                        return JSONResponse({"id": new_id})
-                    if cid == "main":
-                        raise Conflict("主对话不能删除或重命名")
-                    if request.method == "PATCH":
-                        with t.db:
-                            t.db.execute(
-                                "UPDATE conversations SET title=?,title_source='manual' WHERE id=?",
-                                (title.strip(), cid),
-                            )
-                    else:
-                        if runtime_chat.busy(uid, cid) or runtime_chat.lock(uid, cid).locked():
-                            raise Conflict("对话正在处理中，请稍后再试")
-                        files.remove(directory, cid)
-                        inspector.clear(directory, cid)
-                        t.delete_side()
-                    events.publish(directory, {"type": "sync"})
-                    return JSONResponse({})
+                return await conversation_routes.manage(request)
             if path == "/api/onboarding/greeting":
                 return await onboarding.greeting(request)
             if path in (
@@ -262,41 +233,7 @@ def create_app(host, *, root=None):
                 if request.url.path == "/api/settings":
                     return await settings_routes.settings(request)
 
-                def history(timeline):
-                    params = request.query_params
-                    cursors = {}
-                    for field in ("before", "after", "anchor"):
-                        value = params.get(field)
-                        if value is not None:
-                            if (
-                                cursors
-                                or not value.isascii()
-                                or not value.isdecimal()
-                                or len(value) > 19
-                                or not 0 < int(value) < 2**63
-                            ):
-                                raise AssistantError("无效的历史游标")
-                            cursors[field] = int(value)
-                    result = timeline.history(day=today(), **cursors)
-                    refs = {
-                        r["source"]: r["id"] for r in inspector.groups(directory, cid=timeline.cid)
-                    }
-                    if refs:
-                        for turn in result["turns"]:
-                            src = timeline.db.execute(
-                                "SELECT source FROM web_turns WHERE seq=?", (turn["seq"],)
-                            ).fetchone()[0]
-                            if src in refs and turn["status"] == "done":
-                                turn["trace_id"] = refs[src]
-                    result["pending"] = runtime_chat.busy(uid, timeline.cid)
-                    result["pending_forgets"] = pending_forget_count(directory)
-                    return JSONResponse(result)
-
-                cid = request.query_params.get("conversation_id", "main")
-                with closing(Timeline(directory, cid)) as timeline:
-                    if not runtime_chat.busy(uid, cid):
-                        timeline.recover()
-                    return history(timeline)
+                return await conversation_routes.read_history(request)
             if request.url.path == "/api/chat":
                 data = await request.json()
                 if not isinstance(data, dict):

@@ -17,7 +17,7 @@ digital-assistant/
 |   |-- accounts/  __main__.py, account.py, worker.py
 |   |-- auth/  database.py, portal.py
 |   |-- chat/  events.py, runtime.py
-|   |-- conversations/  titles.py
+|   |-- conversations/  routes.py, titles.py
 |   |-- documents/  routes.py
 |   |-- inspection/  routes.py
 |   |-- memory/  routes.py, scheduler.py

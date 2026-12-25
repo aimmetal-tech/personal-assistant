@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-23 · reset 负责清除与恢复，保留重置意图、模型和授权状态。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+24 · Web 会话接口管理分页、重命名与删除，保留并发会话约束。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 
