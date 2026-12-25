@@ -4,7 +4,7 @@
 
 ## 当前迁移
 
-12 · insights 负责归纳与在线建议，memory-worker 保留原命令。
+13 · agent 拥有图与工具授权，cli 负责终端交互和自检，Assistant 根包仅保留异常与命令入口。
 
 ## 订阅持久化 S2
 

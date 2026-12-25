@@ -33,11 +33,11 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from assistant import AssistantError
+from assistant.agent.graph import assistant
 from assistant.conversations.page import PageContext
 from assistant.conversations.timeline import Conflict, Timeline, exclusive, reader
 from assistant.documents import files
 from assistant.documents.office import preview
-from assistant.graph import assistant
 from assistant.inspection import traces as inspector
 from assistant.memory.backfill import backfill_status
 from assistant.memory.maintenance import advance_account

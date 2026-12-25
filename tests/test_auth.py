@@ -351,8 +351,8 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
     async def mock_emb(**kwargs):
         yield embeddings
 
-    monkeypatch.setattr("assistant.graph.chat_model", Model)
-    monkeypatch.setattr("assistant.graph.embedding_client", mock_emb)
+    monkeypatch.setattr("assistant.agent.graph.chat_model", Model)
+    monkeypatch.setattr("assistant.agent.graph.embedding_client", mock_emb)
     monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})

@@ -6,9 +6,9 @@ import json
 from contextlib import closing
 from pathlib import Path
 
+from assistant.agent.webtools import web_tools
 from assistant.conversations.timeline import Timeline
 from assistant.mcp_server.server import make_server
-from assistant.webtools import web_tools
 from web import server
 
 ROOT = Path(__file__).parents[1]

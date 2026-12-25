@@ -84,7 +84,7 @@ async def test_read_compressed_tools(tmp_path):
 
     from langchain_core.tools import ToolException
 
-    from assistant.webtools import web_tools
+    from assistant.agent.webtools import web_tools
 
     with closing(Timeline(tmp_path)) as t:
         state = t.begin("q", "新闻", "today")
@@ -110,7 +110,7 @@ async def test_read_compressed_tools(tmp_path):
 async def test_published_digest_read(tmp_path):
     from langchain_core.tools import ToolException
 
-    from assistant.webtools import web_tools
+    from assistant.agent.webtools import web_tools
 
     with closing(Timeline(tmp_path)) as t:
         t.add_exchange("digest:legacy", "day", "", "旧" * 3400)
@@ -153,8 +153,8 @@ async def test_published_digest_read(tmp_path):
 async def test_read_preview_is_scoped_and_versioned(tmp_path, monkeypatch):
     from langchain_core.tools import ToolException
 
+    from assistant.agent.webtools import web_tools
     from assistant.documents.office import preview
-    from assistant.webtools import web_tools
 
     monkeypatch.delenv("OFFICE_RENDER_URL", raising=False)
     monkeypatch.setattr(preview, "render", lambda root, row, index: b"preview" + bytes([index]))
@@ -193,8 +193,8 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
 
     from langchain_core.tools import ToolException
 
+    from assistant.agent.webtools import web_tools
     from assistant.documents import files
-    from assistant.webtools import web_tools
     from web.profile import challenge
 
     monkeypatch.delenv("OFFICE_RENDER_URL", raising=False)
@@ -223,8 +223,8 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
 
 async def test_visible_locations_stay_scoped_after_compression(tmp_path):
     from assistant import AssistantError
+    from assistant.agent.graph import Assistant
     from assistant.conversations.page import PageContext
-    from assistant.graph import Assistant
     from assistant.memory.facts import Memory
     from tests.test_timeline import CalendarModel
 

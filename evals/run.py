@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from assistant import AssistantError
-from assistant.graph import Assistant
+from assistant.agent.graph import Assistant
 from assistant.mcp_server.client import local_tools
 from assistant.mcp_server.server import connect
 from assistant.memory.facts import Memory

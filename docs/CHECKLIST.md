@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-12 · insights 负责归纳与在线建议，memory-worker 保留原命令。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+13 · agent 拥有图与工具授权，cli 负责终端交互和自检，Assistant 根包仅保留异常与命令入口。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

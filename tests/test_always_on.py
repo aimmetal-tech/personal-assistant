@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 from langchain_core.messages import AIMessage
 
-from assistant import graph
+from assistant.agent import graph
 from assistant.insights import worker as dreams
 from assistant.insights.evidence import BEIJING
 from assistant.mcp_server.client import local_tools

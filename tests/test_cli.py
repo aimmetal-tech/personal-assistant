@@ -9,7 +9,8 @@ from anthropic import APIStatusError, AsyncAnthropic
 from langchain_core.messages import AIMessage
 
 from assistant import AssistantError
-from assistant import __main__ as cli
+from assistant.cli import check
+from assistant.cli import main as cli
 from assistant.models.chat import Usage, chat_model
 from assistant.models.settings import UserSettings
 from assistant.network.outbound import chat_http
@@ -63,8 +64,8 @@ async def test_preflight_uses_no_profile_and_checks_services_independently(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["assistant", "--check"])
-    monkeypatch.setattr(cli, "chat_model", lambda **kwargs: Chat())
-    monkeypatch.setattr(cli, "embedding_client", client)
+    monkeypatch.setattr(check, "chat_model", lambda **kwargs: Chat())
+    monkeypatch.setattr(check, "embedding_client", client)
     assert await cli.main() == int(mode != "ok")
     out, err = capsys.readouterr()
     assert "嵌入检查通过" in out and not (tmp_path / ".local").exists()

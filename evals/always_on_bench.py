@@ -14,8 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from assistant.agent.graph import assistant
 from assistant.conversations.timeline import Timeline, reader, version
-from assistant.graph import assistant
 from assistant.insights.evidence import BEIJING
 from assistant.insights.worker import Worker
 from assistant.mcp_server.server import connect

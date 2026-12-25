@@ -6,10 +6,10 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from assistant import AssistantError
+from assistant.agent.webtools import web_tools
 from assistant.conversations.timeline import Timeline
 from assistant.subscriptions import _storage
 from assistant.subscriptions import catalog as feeds
-from assistant.webtools import web_tools
 
 
 def test_activity(tmp_path):

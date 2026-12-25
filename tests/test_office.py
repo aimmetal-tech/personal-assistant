@@ -4,9 +4,9 @@ from contextlib import closing
 import pytest
 from langchain_core.tools import ToolException
 
+from assistant.agent.webtools import web_tools
 from assistant.conversations.timeline import Timeline
 from assistant.documents import files
-from assistant.webtools import web_tools
 
 
 @pytest.fixture
@@ -174,7 +174,7 @@ async def test_bad_preview_not_cached(office, tmp_path, monkeypatch):
 async def test_cross_tool_graph_and_replay(tmp_path, monkeypatch):
     from langchain_core.messages import AIMessageChunk
 
-    from assistant.graph import Assistant
+    from assistant.agent.graph import Assistant
     from assistant.memory.facts import Memory
     from assistant.search import tavily as search
 

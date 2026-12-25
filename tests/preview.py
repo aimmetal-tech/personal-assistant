@@ -73,7 +73,7 @@ async def preview_chat(timeline, source, text, settings, account):
         }
     )
     if text == "办公文件验收":
-        from assistant.webtools import web_tools
+        from assistant.agent.webtools import web_tools
 
         tools = web_tools(timeline, settings)
         for skill, action, params in [

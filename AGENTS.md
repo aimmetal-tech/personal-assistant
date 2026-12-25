@@ -16,8 +16,10 @@ digital-assistant/
 |   |-- __init__.py, accounts.py, auth.py, digests.py, profile.py, providers.py, server.py
 |   `-- dist/  前端构建产物
 |-- assistant/
-|   |-- __init__.py, __main__.py, graph.py, webtools.py
+|   |-- __init__.py, __main__.py
+|   |-- agent/  execution.py, graph.py, webtools.py
 |   |-- checkpoints/  database.py, migrations.py
+|   |-- cli/  check.py, main.py
 |   |-- context/  compose.py, messages.py
 |   |-- conversations/  history.py, page.py, presentation.py, timeline.py
 |   |-- documents/  files.py, office/, skills/

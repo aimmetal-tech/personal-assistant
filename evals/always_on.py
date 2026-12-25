@@ -11,8 +11,8 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from assistant.agent.graph import assistant
 from assistant.conversations.timeline import Timeline, reader
-from assistant.graph import assistant
 from assistant.insights.evidence import BEIJING
 from assistant.insights.worker import Worker
 from assistant.models.errors import SERVICE_ERRORS, error_message

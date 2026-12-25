@@ -5,8 +5,8 @@ import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from assistant.agent.graph import Assistant, valid_history
 from assistant.conversations.timeline import Conflict, Timeline, exclusive
-from assistant.graph import Assistant, valid_history
 from assistant.mcp_server.client import local_tools
 from assistant.mcp_server.server import connect
 from assistant.memory.facts import Fact, Memory, topic_keys
@@ -391,7 +391,7 @@ async def test_image_prompt_without_base64_history(tmp_path):
         assert model.prompts[0][-1].content[1]["source"]["type"] == "base64"
         assert "base64" not in str(model.prompts[1])
         assert "photo.png" in str(model.prompts[1])
-        from assistant.webtools import web_tools
+        from assistant.agent.webtools import web_tools
 
         view = web_tools(timeline, {})["attachment_view"]
         await view.ainvoke({"file_id": model_file["id"]})

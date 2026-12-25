@@ -42,7 +42,10 @@ async def run(base, version, reports):
         from assistant.context.messages import estimate, render
     else:
         from assistant.context import estimate, render
-    from assistant.graph import Assistant
+    if version == "current":
+        from assistant.agent.graph import Assistant
+    else:
+        from assistant.graph import Assistant
 
     if version == "current":
         from assistant.memory.facts import Memory

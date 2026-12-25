@@ -18,7 +18,10 @@ async def run(mode, base):
     from langchain_core.messages import AIMessage
     from langchain_core.tools import StructuredTool
 
-    from assistant.graph import Assistant
+    if mode != "baseline":
+        from assistant.agent.graph import Assistant
+    else:
+        from assistant.graph import Assistant
 
     if mode != "baseline":
         from assistant.memory.facts import Memory

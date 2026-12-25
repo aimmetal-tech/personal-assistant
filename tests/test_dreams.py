@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from langchain_core.messages import AIMessage
 
+from assistant.agent.graph import Assistant
 from assistant.conversations.timeline import Timeline
-from assistant.graph import Assistant
 from assistant.insights import worker as dreams
 from assistant.insights.evidence import BEIJING, connected, snapshot
 from assistant.insights.selection import select
@@ -296,7 +296,7 @@ class Daily(FixedReply):
 @pytest.fixture
 def router(monkeypatch):
     classify = AsyncMock(return_value="chat")
-    monkeypatch.setattr("assistant.graph.classify", classify)
+    monkeypatch.setattr("assistant.agent.graph.classify", classify)
     return classify
 
 

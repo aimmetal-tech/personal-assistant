@@ -96,7 +96,7 @@ async def test_web_onboarding(browser, monkeypatch):
             )
 
     monkeypatch.setattr("web.profile.chat_model", lambda **kwargs: Model())
-    monkeypatch.setattr("assistant.graph.chat_model", lambda **kwargs: Model())
+    monkeypatch.setattr("assistant.agent.graph.chat_model", lambda **kwargs: Model())
     from contextlib import asynccontextmanager
 
     import numpy as np
@@ -114,7 +114,7 @@ async def test_web_onboarding(browser, monkeypatch):
     async def fake_emb_ctx(**kwargs):
         yield FakeEmb()
 
-    monkeypatch.setattr("assistant.graph.embedding_client", fake_emb_ctx)
+    monkeypatch.setattr("assistant.agent.graph.embedding_client", fake_emb_ctx)
     assert (await browser.get("/api/profile")).json()["tested"]
     Model.reply = "你好"
     assert (await browser.post(check, json={})).json()["tested"]
@@ -457,8 +457,8 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
     async def local(**kwargs):
         yield embeddings
 
-    monkeypatch.setattr("assistant.graph.chat_model", lambda **kwargs: Model())
-    monkeypatch.setattr("assistant.graph.embedding_client", local)
+    monkeypatch.setattr("assistant.agent.graph.chat_model", lambda **kwargs: Model())
+    monkeypatch.setattr("assistant.agent.graph.embedding_client", local)
     assert (
         await browser.post(
             "/api/settings/LLM",
@@ -857,8 +857,8 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
 
 
 async def test_tavily_user_key(browser, monkeypatch):
+    from assistant.agent.webtools import web_tools
     from assistant.search import tavily as search
-    from assistant.webtools import web_tools
 
     monkeypatch.setenv("TAVILY_API_KEY", "local-only")
     assert not search.key(settings.UserSettings())
@@ -894,9 +894,9 @@ async def test_uploaded_image_is_scoped(browser):
 
 
 async def test_subscriptions_http_and_time_tool_share_preferences(browser, monkeypatch):
+    from assistant.agent.webtools import web_tools
     from assistant.conversations.timeline import Timeline
     from assistant.subscriptions import catalog
-    from assistant.webtools import web_tools
 
     async def fetch(url):
         return "test", {"one": ("item", "https://example.org", "body")}

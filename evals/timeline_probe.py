@@ -11,8 +11,8 @@ import numpy as np
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from assistant.agent.graph import Assistant, valid_history
 from assistant.conversations.timeline import Timeline
-from assistant.graph import Assistant, valid_history
 from assistant.memory.facts import Memory
 
 

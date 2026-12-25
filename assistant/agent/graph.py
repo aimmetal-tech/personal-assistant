@@ -2,7 +2,6 @@
 
 import asyncio
 import copy
-import hashlib
 import json
 import time
 from contextlib import asynccontextmanager, closing, nullcontext
@@ -18,6 +17,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from assistant import AssistantError
+from assistant.agent.execution import PAGE_READERS, prepare_call
+from assistant.agent.webtools import web_tools
 from assistant.context.compose import PAGE_POLICY, compose
 from assistant.context.messages import dump, estimate, turns
 from assistant.conversations.presentation import file_ref
@@ -33,20 +34,6 @@ from assistant.models.embeddings import embedding_client
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings
 from assistant.network.outbound import chat_http
-from assistant.webtools import web_tools
-
-PAGE_READERS = {
-    "history_search",
-    "history_read",
-    "history_tools",
-    "digest_read",
-    "preview_read",
-    "attachment_view",
-    "load_skill",
-    "word_read",
-    "ppt_read",
-    "excel_read",
-}
 
 
 class State(TypedDict, total=False):
@@ -497,38 +484,8 @@ class Assistant:
         records = []
         active = state["active"].copy()
         for call in reply.tool_calls:
-            args = {
-                k: v
-                for k, v in call["args"].items()
-                if k not in ("operation_id", "expected_event") and v is not None
-            }
             name = call["name"]
-            if (
-                self.timeline
-                and self.timeline.advice
-                and name in self.external
-                and name not in PAGE_READERS
-            ):
-                raise AssistantError("整理结果仅用于建议，本轮未执行外部操作")
-            if (
-                self.timeline
-                and name == "calendar_update"
-                and args.get("event_id") not in self.timeline.calendar_candidates
-            ):
-                raise AssistantError("日程 ID 与指定的对象不一致，未修改。")
-            if (
-                name not in self.external
-                and name in self.tools
-                and "operation_id" in self.tools[name].args_schema["properties"]
-            ):
-                if self.timeline and self.timeline.advice:
-                    raise AssistantError("整理结果仅用于建议，本轮未执行写入")
-                key = json.dumps([state["source"], name, args], sort_keys=True)
-                args["operation_id"] = hashlib.sha256(key.encode()).hexdigest()
-                if self.timeline:
-                    self.timeline.record_operation(state["source"], name, args["operation_id"])
-            if self.timeline and name == "calendar_update":
-                args["expected_event"] = self.timeline.calendar_candidates[args["event_id"]]
+            args = prepare_call(call, state["source"], self.tools, self.external, self.timeline)
             msg = AIMessage(content="", tool_calls=[{**call, "args": args}])
             started = time.perf_counter()
             if self.timeline:

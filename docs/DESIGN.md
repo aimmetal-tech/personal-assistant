@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- agent 拥有图与工具授权，cli 负责终端交互和自检，Assistant 根包仅保留异常与命令入口。
 - insights 负责归纳与在线建议，memory-worker 保留原命令。
 - mcp_server 通过包入口保留 stdio 命令，客户端和写事务分开。
 - documents 管理文件和 Office 资源，附件访问授权由 Timeline 核实。
@@ -55,7 +56,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 [模型设置](../assistant/models/settings.py)按服务读取用户目录配置或环境变量。Web 意图分类直接读取服务进程的 `SITE_DASHSCOPE_*`，跳过个人配置和普通环境变量，模型名默认 `tongyi-intent-detect-v3`。评测命令按三裁判名单请求并记录本次名单。离线复算从原清单读取名单。
 
-[命令行入口](../assistant/__main__.py)按北京时间提供当天日期，默认会话为 `main`。`/new` 切换到新会话，`/resume ID` 切回指定会话。每个助理实例按顺序处理请求。终端用 [LangGraph 执行图](../assistant/graph.py)按 `thread_id` 恢复检查点，网页从自己的时间线重建上下文。两者共享同一用户的偏好和业务数据。
+[命令行入口](../assistant/__main__.py)按北京时间提供当天日期，默认会话为 `main`。`/new` 切换到新会话，`/resume ID` 切回指定会话。每个助理实例按顺序处理请求。终端用 [LangGraph 执行图](../assistant/agent/graph.py)按 `thread_id` 恢复检查点，网页从自己的时间线重建上下文。两者共享同一用户的偏好和业务数据。
 
 ![私人助理的 LangGraph 执行路径与 MCP 工具回路](figures/architecture.svg)
 
