@@ -99,6 +99,16 @@ async def preview_chat(timeline, source, text, settings, account):
 
 
 def serve(root):
+    for key in tuple(os.environ):
+        if key.startswith("SITE_"):
+            del os.environ[key]
+    if os.environ.get("PREVIEW_SITE") == "1":
+        os.environ.update(
+            SITE_LLM_BASE_URL="https://site.example",
+            SITE_LLM_API_KEY="synthetic-site-llm",
+            SITE_LLM_MODEL="site-vision",
+            SITE_EMBEDDING_API_KEY="synthetic-site-embedding",
+        )
     if os.environ.get("PREVIEW_FIXTURES") == "1":
         seed_history(root)
     os.environ.update(

@@ -35,7 +35,7 @@ from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http
 from assistant.rerank import rerank_client
 from assistant.retrieval import vec_pack, vec_unpack
-from assistant.settings import UserSettings, read_settings
+from assistant.settings import UserSettings, read_settings, web_settings
 from assistant.timeline import exclusive, reader, version
 
 
@@ -278,14 +278,17 @@ class Worker:
         ]
         return select_batch(sources, waiting, graph=graph)
 
-    def unchanged(self, batch, settings):
+    def config_current(self, settings):
         config = self.load()
-        if config != settings or (isinstance(config, UserSettings) and not config.ready):
+        return config == settings and (not isinstance(config, UserSettings) or config.ready)
+
+    def unchanged(self, batch, settings):
+        if not self.config_current(settings):
             return False
         fresh = snapshot(self.root, self.clock())
         return all(fresh.get(s.key) == s for s in batch)
 
-    async def tick(self):
+    async def tick(self, *, expected=None):
         now = self.clock()
         last = self.activity()
         if last is not None and now - last < 300:
@@ -294,7 +297,15 @@ class Worker:
         if prev is not None and now - prev < 1800:
             return "cooldown"
         settings = self.load()
-        if isinstance(settings, UserSettings) and not settings.ready:
+        if expected is not None and settings != expected:
+            return "stale"
+        if isinstance(settings, UserSettings) or "WEB_PROFILE" in settings:
+            from web.profile import view
+
+            profile = view(settings)
+            if not profile["tested"] or not profile["embeddingTested"]:
+                return "disabled"
+        if settings.get("RESETTING") or (isinstance(settings, UserSettings) and not settings.ready):
             return "disabled"
         if not self.dirty and self.config_version == version(settings):
             return "idle"
@@ -303,8 +314,12 @@ class Worker:
             embedding_client(settings=settings) as embeddings,
             rerank_client(settings=settings) as reranker,
         ):
+            if not self.config_current(settings):
+                return "stale"
             sources = snapshot(self.root, now)
             source_vecs = await self.sync_source_vectors(sources, embeddings, settings=settings)
+            if not self.config_current(settings):
+                return "stale"
             # Only use vector kNN edges when cached vectors have real semantic spread (not constant mock vectors).
             use_vecs = source_vecs
             if len(source_vecs) >= 2:
@@ -403,32 +418,44 @@ class Worker:
                     )
 
 
+async def run_once(root):
+    def load():
+        return web_settings(read_settings())
+
+    raw = read_settings()
+    saved = web_settings(raw)
+    if saved.get("RESETTING"):
+        raise AssistantError("请先打开原本机网页完成夸夸重置")
+    # Reuse background scheduler for index backfill and pending forget verification tasks.
+    from web.profile import embedding_ready, view
+
+    if (saved.keys() - raw.keys() or "WEB_PROFILE" in saved) and not (
+        view(saved)["tested"] and embedding_ready(saved)
+    ):
+        raise AssistantError("请先在网页验证统一模型")
+    if embedding_ready(saved):
+        async with embedding_client(settings=saved) as emb:
+            result = await backfill_account(root, emb, should_pause=lambda: load() != saved)
+            if result["paused"] or load() != saved:
+                return "stale"
+            if pending_forget_count(root) > 0 and saved.get("LLM_API_KEY"):
+                async with (
+                    chat_http(saved) as http,
+                    rerank_client(settings=saved) as rr,
+                ):
+                    usage = Usage(chat_model(settings=saved, http=http))
+                    await resume_forget_tasks(root, client=emb, usage=usage, reranker=rr)
+    with closing(Worker(root, load=load)) as worker:
+        return await worker.tick(expected=saved)
+
+
 async def run(root):
     with exclusive(root, "scheduler"):
         print("记忆整理已启动 · Ctrl+C 停止", flush=True)
         while True:
             try:
                 with exclusive(root, "memory-worker"):
-                    saved = read_settings()
-                    if saved.get("RESETTING"):
-                        raise AssistantError("请先打开原本机网页完成夸夸重置")
-                    # Reuse background scheduler for index backfill and pending forget verification tasks.
-                    from web.profile import embedding_ready
-
-                    if embedding_ready(saved):
-                        async with embedding_client(settings=saved) as emb:
-                            await backfill_account(root, emb)
-                            if pending_forget_count(root) > 0 and saved.get("LLM_API_KEY"):
-                                async with (
-                                    chat_http(saved) as http,
-                                    rerank_client(settings=saved) as rr,
-                                ):
-                                    usage = Usage(chat_model(settings=saved, http=http))
-                                    await resume_forget_tasks(
-                                        root, client=emb, usage=usage, reranker=rr
-                                    )
-                    with closing(Worker(root)) as worker:
-                        status = await worker.tick()
+                    status = await run_once(root)
                 if status in ("done", "stale"):
                     print("记忆整理", status, flush=True)
             except SERVICE_ERRORS as error:

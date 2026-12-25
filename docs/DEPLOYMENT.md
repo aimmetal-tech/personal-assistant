@@ -53,3 +53,18 @@ docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /s
 部署前在生产机预拉 Compose 中 renderer 的固定摘要镜像，在应用环境设置 `COMPOSE_PROFILES=office` 与 `OFFICE_RENDER_URL=http://renderer:3000`。渲染服务只连接 internal 网络，不发布端口。单并发，限制 1 GiB，关闭远程下载、浏览器和 Webhook，并限制 LibreOffice 外链。镜像含 Noto CJK。通过 `docker compose --profile office config -q` 核对。上线文件上传前同时更新 HTTPS 网关的 /api/files 限制和备份脚本。恢复需将 files.sqlite 与同份备份的 files 目录一起恢复，预览可重新生成。
 
 本机可单独运行 `docker run -d --name kuakua-render -p 127.0.0.1:13000:3000 --memory 1g gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996 gotenberg --api-disable-download-from --webhook-disable --chromium-disable-routes --libreoffice-deny-private-ips --libreoffice-deny-public-ips --api-body-limit=32MB --api-timeout=60s`，配置 OFFICE_RENDER_URL=http://127.0.0.1:13000 后启动 Web。指定该环境变量运行 `uv run --locked python -m pytest tests/test_office.py` 才会执行真实渲染用例。未配置时仍可下载文件。
+
+## Web 统一模型
+
+在服务器受限的 `.env` 中按组设置，变量清单见根目录 `.env.example`。Compose 将相同的组注入 web 和 worker。修改后同时重建这两个容器。本机预览真实服务时，向 Web 和 memory-worker 进程注入同一组变量。不要把带密钥的 Compose 展开结果写入日志。
+
+| 用途 | 服务端变量 |
+| --- | --- |
+| 对话 | `SITE_LLM_BASE_URL`、`SITE_LLM_API_KEY`、`SITE_LLM_MODEL`，`SITE_LLM_PROTOCOL` 默认 anthropic，也支持 openai-completions、openai-responses |
+| 向量 | `SITE_EMBEDDING_API_KEY` 仅接受千问北京按量密钥，固定 qwen3.7-text-embedding-flash 和 1024 维 |
+| 可选重排 | `SITE_RERANK_BASE_URL`、`SITE_RERANK_API_KEY`、`SITE_RERANK_MODEL`，`SITE_RERANK_PROTOCOL` 默认 auto |
+| 可选意图分类 | `SITE_DASHSCOPE_BASE_URL`（如 https://dashscope.aliyuncs.com/compatible-mode/v1）、`SITE_DASHSCOPE_API_KEY`，`SITE_DASHSCOPE_INTENT_MODEL` 默认 tongyi-intent-detect-v3 |
+
+意图分类仅由站长提供。升级时将站点专用的地址和密钥注入上述 `SITE_DASHSCOPE_*` 变量。本机 Web 同样只读取进程里的这组变量，旧用户配置、普通 `DASHSCOPE_*` 和项目 `.env` 不会自动接管。地址或密钥缺失、请求失败时跳过当轮建议归纳，聊天和工具保持可用。独立评测继续使用原有配置。
+
+未启用的组留空。对话、向量和重排三组均优先使用账号自定义配置，恢复统一模型只清除对应绑定。配置错误不会换用另一组凭据。识图及向量验证使用合成输入，确认后会向千问发送需补建的资料。站点承担统一模型调用费用，轮换对话或向量密钥后需重新验证对应组。站点密钥不会复制到用户或服务商记录。

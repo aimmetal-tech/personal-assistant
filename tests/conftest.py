@@ -1,9 +1,14 @@
+import os
+
 import numpy as np
 import pytest
 
 
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch, tmp_path):
+    for name in tuple(os.environ):
+        if name.startswith("SITE_"):
+            monkeypatch.delenv(name)
     monkeypatch.setattr("assistant.settings.CONFIG", tmp_path / "profile" / "config.json")
     monkeypatch.setattr("assistant.settings.ENV", tmp_path / ".env")
     monkeypatch.delenv("DASHSCOPE_INTENT_MODEL", raising=False)

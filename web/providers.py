@@ -19,9 +19,13 @@ from assistant.endpoints import (
     openai_base,
 )
 from assistant.outbound import PublicTransport, resolve
-from assistant.settings import GROUPS, QIANWEN_EMBEDDING_HOST, validate_qianwen_embedding_url
+from assistant.settings import (
+    GROUPS,
+    QIANWEN_EMBEDDING_HOST,
+    WEB_MODEL_GROUPS,
+    validate_qianwen_embedding_url,
+)
 
-GROUPS_WEB = ("LLM", "EMBEDDING", "INTENT", "RERANK")
 ProviderProtocol = Literal["openai-completions", "openai-responses", "anthropic"]
 
 _HOST_LABELS = {
@@ -50,6 +54,8 @@ def _unique_id(items: dict, base: str) -> str:
 
 def _migrate_legacy_providers(items: dict, bindings: dict) -> None:
     """Losslessly convert legacy 4-path provider entries into Base URL + protocol records."""
+    # Keep the original API path when splitting a shared legacy provider, but retire its binding.
+    legacy_intent = bindings.pop("INTENT", None)
     legacy_ids = [
         pid
         for pid, item in list(items.items())
@@ -74,7 +80,7 @@ def _migrate_legacy_providers(items: dict, bindings: dict) -> None:
         key = str(item.get("key", ""))
 
         is_llm = bindings.get("LLM") == pid
-        is_intent = bindings.get("INTENT") == pid
+        is_intent = legacy_intent == pid
         is_rerank = bindings.get("RERANK") == pid
 
         if is_llm and (is_intent or is_rerank):
@@ -92,7 +98,6 @@ def _migrate_legacy_providers(items: dict, bindings: dict) -> None:
                     models=list(models),
                     key=key,
                 ).model_dump()
-                bindings["INTENT"] = oid
                 if is_rerank:
                     if rerank_path and rerank_path not in (api_path, api_path + "/rerank"):
                         rid = _unique_id(items, pid + "-rerank")
@@ -119,13 +124,10 @@ def _migrate_legacy_providers(items: dict, bindings: dict) -> None:
                 bindings["RERANK"] = rid
             continue
 
-        if is_intent:
+        if is_rerank:
             protocol: ProviderProtocol = "openai-completions"
-            full_url = (raw_url + api_path) if api_path else raw_url
-        elif is_rerank:
-            protocol = "openai-completions"
             full_url = raw_url + (rerank_path or api_path)
-        elif is_llm or chat_path:
+        elif is_llm or (chat_path and not is_intent):
             protocol = "anthropic"
             full_url = (raw_url + chat_path) if chat_path else raw_url
         else:
@@ -140,7 +142,7 @@ def catalog(saved):
     items = saved.setdefault("PROVIDERS", {})
     bindings = saved.setdefault("BINDINGS", {})
     _migrate_legacy_providers(items, bindings)
-    for group in GROUPS_WEB:
+    for group in WEB_MODEL_GROUPS:
         base, key, _ = GROUPS[group][:3]
         if group in bindings or not saved.get(base) or not saved.get(key):
             continue
@@ -187,10 +189,6 @@ def bound_values(item, group):
     protocol = item.get("protocol", "openai-completions")
     if group == "LLM":
         return {"url": item["url"], "key": item["key"], "protocol": protocol}
-    if group == "INTENT":
-        if protocol == "anthropic":
-            raise AssistantError("意图识别仅支持 OpenAI 兼容服务商")
-        return {"url": openai_base(item["url"]), "key": item["key"]}
     if group == "EMBEDDING":
         return {"url": openai_base(item["url"]), "key": item["key"]}
     return {"url": item["url"], "key": item["key"]}

@@ -293,8 +293,11 @@ def portal(root, origin, application, *, transport=None):
             ).fetchone()
             if not row:
                 return (
-                    RedirectResponse("/login", headers={"Cache-Control": "no-store"})
-                    if path == "/"
+                    RedirectResponse(
+                        "/login?next=settings" if path == "/settings" else "/login",
+                        headers={"Cache-Control": "no-store"},
+                    )
+                    if path in ("/", "/settings")
                     else error("请重新登录", 401)
                 )
             request.state.uid, request.state.email, request.state.enabled = row

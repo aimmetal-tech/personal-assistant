@@ -1,5 +1,11 @@
 import { it, expect } from "vitest";
-import { changed, presets, previewEndpoints, selectProvider } from "./data";
+import {
+  changed,
+  labels,
+  presets,
+  previewEndpoints,
+  selectProvider,
+} from "./data";
 import type { Config } from "@/lib/api";
 
 it("does not confuse a blank key with a replacement", () => {
@@ -64,9 +70,12 @@ it("resolves standard OpenAI, Anthropic, Qianwen, and DeepSeek endpoints", () =>
   });
 });
 
-it("selects DeepSeek only for chat and Bailian defaults for intent and rerank", () => {
+it("only exposes the three user configurable model groups", () => {
+  expect(Object.keys(labels)).toEqual(["LLM", "EMBEDDING", "RERANK"]);
+});
+it("selects DeepSeek only for chat and Bailian defaults for rerank", () => {
   const c = {
-    settings: { LLM: {}, EMBEDDING: {}, INTENT: {}, RERANK: {} },
+    settings: { LLM: {}, EMBEDDING: {}, RERANK: {} },
     catalog: {
       providers: [
         { ...presets[2], id: "ds" },
@@ -77,9 +86,6 @@ it("selects DeepSeek only for chat and Bailian defaults for intent and rerank", 
   } as unknown as Config;
   expect(selectProvider(c, "LLM", "ds").model).toBe("deepseek-flash");
   expect(selectProvider(c, "EMBEDDING", "ds").model).toBe("");
-  expect(selectProvider(c, "INTENT", "bl").model).toBe(
-    "tongyi-intent-detect-v3",
-  );
   expect(selectProvider(c, "RERANK", "bl")).toEqual({
     provider: "bl",
     model: "gte-rerank",

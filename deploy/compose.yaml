@@ -1,3 +1,17 @@
+x-site-models: &site-models
+  SITE_LLM_BASE_URL: ${SITE_LLM_BASE_URL:-}
+  SITE_LLM_API_KEY: ${SITE_LLM_API_KEY:-}
+  SITE_LLM_MODEL: ${SITE_LLM_MODEL:-}
+  SITE_LLM_PROTOCOL: ${SITE_LLM_PROTOCOL:-}
+  SITE_EMBEDDING_API_KEY: ${SITE_EMBEDDING_API_KEY:-}
+  SITE_RERANK_BASE_URL: ${SITE_RERANK_BASE_URL:-}
+  SITE_RERANK_API_KEY: ${SITE_RERANK_API_KEY:-}
+  SITE_RERANK_MODEL: ${SITE_RERANK_MODEL:-}
+  SITE_RERANK_PROTOCOL: ${SITE_RERANK_PROTOCOL:-}
+  SITE_DASHSCOPE_BASE_URL: ${SITE_DASHSCOPE_BASE_URL:-}
+  SITE_DASHSCOPE_API_KEY: ${SITE_DASHSCOPE_API_KEY:-}
+  SITE_DASHSCOPE_INTENT_MODEL: ${SITE_DASHSCOPE_INTENT_MODEL:-}
+
 x-service: &service
   image: ${APP_IMAGE:?set APP_IMAGE}
   restart: unless-stopped
@@ -20,6 +34,7 @@ services:
     networks: [default, feeds, documents]
     mem_limit: 4g
     environment:
+      <<: *site-models
       OFFICE_RENDER_URL: ${OFFICE_RENDER_URL:-}
       RSSHUB_URL: ${RSSHUB_URL:-}
       RSSHUB_KEY: ${RSSHUB_KEY:-}
@@ -49,6 +64,7 @@ services:
     mem_limit: 1536m
     command: [python, -m, web.accounts]
     environment:
+      <<: *site-models
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?}
       OPENBLAS_NUM_THREADS: "1"
     depends_on:

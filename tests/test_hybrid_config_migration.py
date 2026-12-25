@@ -558,3 +558,88 @@ def test_backfill_status_handles_legacy_memory_without_expiry_table(tmp_path):
         )
     status = backfill_status(tmp_path, "new", 1024)
     assert status["total"] == 1 and status["done"] == 0 and status["ready"] is False
+
+
+async def test_site_groups_stay_runtime_only(web_client, monkeypatch):
+    for key, value in {
+        "LLM_BASE_URL": "https://site.example/v1",
+        "LLM_MODEL": "vision",
+        "LLM_PROTOCOL": "openai-responses",
+        "LLM_API_KEY": "synthetic-site-llm",
+        "EMBEDDING_API_KEY": "synthetic-site-embedding",
+        "RERANK_API_KEY": "synthetic-site-rerank",
+        "RERANK_BASE_URL": "https://api.cohere.com/v2/rerank",
+        "RERANK_MODEL": "rerank-v3.5",
+        "DASHSCOPE_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "DASHSCOPE_API_KEY": "synthetic-site-intent",
+    }.items():
+        monkeypatch.setenv("SITE_" + key, value)
+    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr(server, "backfill_account", AsyncMock(return_value={"paused": False}))
+    cfg = (await web_client.get("/api/settings")).json()
+    assert all(item["site"] and not item["saved"] for item in cfg.values())
+    assert "synthetic-site" not in str(cfg)
+    assert (await web_client.get("/api/providers")).json()["providers"] == []
+    assert (await web_client.post("/api/settings/LLM/test", json={})).json()["tested"]
+    response = await web_client.post("/api/settings/EMBEDDING/test", json={"confirm": True})
+    assert response.json()["profile"]["embeddingTested"]
+    assert "synthetic-site" not in str(settings.read_settings())
+    for group, body in [
+        ("LLM", {"url": "https://site.example/v1", "model": "other"}),
+        ("EMBEDDING", {"confirm": True}),
+        ("RERANK/test", {"url": "https://api.cohere.com/v2/rerank", "model": "other"}),
+    ]:
+        assert (await web_client.post("/api/settings/" + group, json=body)).status_code == 400
+    custom = await web_client.post(
+        "/api/settings/LLM",
+        json={"url": "https://custom.example", "model": "user", "key": "user-key"},
+    )
+    assert not custom.json()["LLM"]["site"] and custom.json()["EMBEDDING"]["site"]
+    runtime = settings.web_settings(settings.UserSettings(settings.read_settings()))
+    assert runtime["LLM_PROTOCOL"] == "anthropic"
+    assert runtime["LLM_API_KEY"] == "user-key"
+    assert "DASHSCOPE_API_KEY" not in runtime
+    assert runtime["EMBEDDING_API_KEY"] == "synthetic-site-embedding"
+    reset = await web_client.post("/api/settings/LLM", json={"reset": True})
+    assert reset.json()["LLM"]["site"]
+    assert "synthetic-site" not in str(settings.read_settings())
+    monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "rotated")
+    assert not (await web_client.get("/api/profile")).json()["embeddingTested"]
+    assert not settings.service("LLM", saved=settings.UserSettings())
+
+
+@pytest.mark.parametrize("paused", [True, False])
+async def test_web_backfill_stops_before_forget(web_client, monkeypatch, paused):
+    import asyncio
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("SITE_LLM_API_KEY", "synthetic-chat")
+    monkeypatch.setenv("SITE_LLM_MODEL", "vision")
+    monkeypatch.setenv("SITE_LLM_BASE_URL", "https://site.example")
+    monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic-embed")
+    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr(server, "embedding_client", lambda **_: nullcontext(None))
+    completed = asyncio.Event()
+    chat = Mock(return_value=nullcontext(None))
+    monkeypatch.setattr(server, "chat_http", chat)
+
+    async def interrupt(*args, **kwargs):
+        if not paused:
+            saved = settings.read_settings()
+            saved["WEB_PROFILE"].pop("embedding_confirmed")
+            settings.write_settings(saved)
+        return {"paused": paused}
+
+    def pending(_):
+        completed.set()
+        return 1
+
+    monkeypatch.setattr(server, "pending_forget_count", pending)
+    monkeypatch.setattr(server, "backfill_account", interrupt)
+    assert (await web_client.post("/api/settings/LLM/test", json={})).is_success
+    assert (
+        await web_client.post("/api/settings/EMBEDDING/test", json={"confirm": True})
+    ).is_success
+    await asyncio.wait_for(completed.wait(), timeout=3)
+    chat.assert_not_called()

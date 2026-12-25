@@ -8,7 +8,7 @@ import httpx
 from assistant import AssistantError, inspector
 from assistant.endpoints import intent_url, normalize_base_url
 from assistant.outbound import PublicTransport
-from assistant.settings import UserSettings, service
+from assistant.settings import UserSettings, site_group
 
 INTENTS = {"A": "chat", "B": "task", "C": "explain"}
 TAGS = {
@@ -30,13 +30,13 @@ def endpoint(base, key):
 
 async def classify(query, has_advice, trace, calls, settings=None):
     try:
-        config = service("INTENT", saved=settings)
+        config = site_group("INTENT")
         key = config.get("DASHSCOPE_API_KEY")
         base = config.get("DASHSCOPE_BASE_URL")
-        model = config["DASHSCOPE_INTENT_MODEL"]
         if not key or not base:
             trace["intent_error"] = "unconfigured"
             return None
+        model = config["DASHSCOPE_INTENT_MODEL"]
         url = endpoint(base, key)
     except AssistantError:
         trace["intent_error"] = "configuration"

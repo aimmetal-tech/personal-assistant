@@ -682,3 +682,102 @@ async def test_named_project_keeps_its_own_advice(tmp_path, embeddings, monkeypa
         with closing(connect(tmp_path / "tools.sqlite")) as db, db:
             db.execute("DELETE FROM notes WHERE id=1")
         assert not select(tl, "晨雾摄影布置完成了吗？", vector, embeddings.identity, {}, now=NOW)
+
+
+@pytest.mark.parametrize("production", [False, True])
+async def test_worker_rechecks_web_authorization_before_embedding(
+    tmp_path, monkeypatch, production
+):
+    from assistant.settings import UserSettings, web_settings
+    from web import profile
+
+    monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
+    raw = {"WEB_PROFILE": {}, "LLM_API_KEY": "synthetic-chat"}
+    cfg = web_settings(UserSettings(raw) if production else raw)
+    cfg["WEB_PROFILE"]["tested"] = profile.signature(cfg)
+    assert not profile.embedding_ready(cfg)
+    monkeypatch.setattr(dreams, "chat_http", lambda _: pytest.fail("opened unverified client"))
+    with closing(Worker(tmp_path, load=lambda: cfg)) as worker:
+        assert await worker.tick() == "disabled"
+
+
+@pytest.mark.parametrize("paused", [True, False])
+@pytest.mark.parametrize("production", [True, False])
+async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, paused, production):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    from assistant.settings import UserSettings, web_settings
+    from web import accounts, profile
+
+    monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
+    raw = UserSettings({"WEB_PROFILE": {}, "LLM_API_KEY": "synthetic-chat"})
+    cfg = web_settings(raw)
+    cfg["WEB_PROFILE"].update(
+        tested=profile.signature(cfg),
+        embedding_tested=profile.embedding_signature(cfg),
+        embedding_confirmed=True,
+    )
+    account = Mock(root=tmp_path, runtime=lambda: web_settings(raw))
+    db = Mock()
+    db.execute.return_value.fetchall.return_value = [("uid",)]
+    monkeypatch.setattr(accounts, "Account", lambda *_: account)
+    monkeypatch.setattr(accounts, "Path", Mock())
+    scheduler = accounts if production else dreams
+    monkeypatch.setattr(scheduler, "embedding_client", lambda **_: nullcontext(None))
+
+    async def interrupt(*args, **kwargs):
+        if not paused:
+            raw["WEB_PROFILE"] = {**raw["WEB_PROFILE"], "embedding_confirmed": False}
+        return {"paused": paused}
+
+    monkeypatch.setattr(scheduler, "backfill_account", interrupt)
+    monkeypatch.setattr(scheduler, "pending_forget_count", lambda _: 1)
+    monkeypatch.setattr(
+        scheduler, "chat_http", lambda _: pytest.fail("resumed forget after interruption")
+    )
+    monkeypatch.setattr(
+        scheduler,
+        "Worker",
+        lambda *args, **kwargs: pytest.fail("started worker after interruption"),
+    )
+    if production:
+        await accounts.sweep(tmp_path, db)
+    else:
+        monkeypatch.setattr(dreams, "read_settings", lambda: dict(raw))
+        assert await dreams.run_once(tmp_path) == "stale"
+
+
+async def test_worker_stops_on_account_switch_between_stages(
+    tmp_path, monkeypatch, model, embeddings
+):
+    from assistant.settings import UserSettings, web_settings
+    from web import profile
+
+    monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
+    cfg = web_settings(UserSettings({"LLM_API_KEY": "synthetic-chat"}))
+    cfg["WEB_PROFILE"] = {
+        "tested": profile.signature(cfg),
+        "embedding_tested": profile.embedding_signature(cfg),
+        "embedding_confirmed": True,
+    }
+    populate(tmp_path)
+    turn_clock(tmp_path, NOW)
+    latest = cfg
+
+    async def revoke(texts):
+        nonlocal latest
+        latest = UserSettings(cfg)
+        latest["WEB_PROFILE"] = {**cfg["WEB_PROFILE"], "embedding_confirmed": False}
+        return np.ones((len(texts), 2), dtype=np.float32)
+
+    monkeypatch.setattr(embeddings, "embed", revoke)
+    graph = AsyncMock()
+    monkeypatch.setattr(dreams, "build_evidence_graph_async", graph)
+    with closing(Worker(tmp_path, lambda: NOW + 301, load=lambda: latest)) as worker:
+        assert await worker.tick(expected={**cfg, "LLM_MODEL": "old"}) == "stale"
+        assert await worker.tick(expected=cfg) == "stale"
+        assert latest != cfg
+        assert await worker.tick() == "disabled"
+    graph.assert_not_awaited()
+    assert not model.inputs

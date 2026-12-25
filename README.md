@@ -34,9 +34,11 @@
 uv run web
 ```
 
-首次完成引导后直接进入聊天。要重新创建，请在「设置 → 个人资料 → 重置夸夸」确认。此操作会永久清除当前用户的所有对话、记忆、归纳、日程、待办、笔记、资料、附件、订阅和 Tavily 配置，重置助理名字和沟通偏好。保留登录账号、服务商、模型配置（大模型、千问按量嵌入、意图识别、可选重排）和模型密钥、有效的识图与嵌入验证、后台整理开关。本机模式与终端共用资料，环境变量、外部备份和浏览器主题不受影响。重新完成引导后，夸夸会主动问候并请你为它取名。
+首次完成引导后直接进入聊天。要重新创建，请在「设置 → 个人资料 → 重置夸夸」确认。此操作会永久清除当前用户的所有对话、记忆、归纳、日程、待办、笔记、资料、附件、订阅和 Tavily 配置，重置助理名字和沟通偏好。保留登录账号、服务商、模型配置（大模型、千问按量嵌入、可选重排）和模型密钥、有效的识图与嵌入验证、后台整理开关。本机模式与终端共用资料，环境变量、外部备份和浏览器主题不受影响。重新完成引导后，夸夸会主动问候并请你为它取名。
 
-**新版 Web 必填配置：** 每个 Web 用户必须配置自选对话模型（支持 Anthropic Messages 流式与识图测试）以及自己的**千问 AI 平台北京地域按量 Embedding Key**（固定端点 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/embeddings`，固定模型 `qwen3.7-text-embedding-flash`，1024 维；**禁止使用 Token Plan 密钥和端点**）。Web 不再提供“仅聊天模型”的常规模式。老用户若缺少有效嵌入配置，仍可登录、手动浏览旧历史和修改配置，补填并确认后立即自动开始后台分批补建旧笔记、历史消息、已发布日报与需重建长期记忆的索引（无需额外按钮）。意图识别与 Cross-Encoder 重排（支持百炼 gte-rerank / BGE / Cohere / Jina，超时自动回退标准模式）均为可选。离线合成检索与语义遗忘对照可执行 `uv run --locked python -m evals.hybrid_probe`。
+**Web 模型配置** 站长可按[部署说明](docs/DEPLOYMENT.md)提供统一模型。对话和向量均已提供时，引导中确认并验证即可。若统一向量模型验证失败，可在引导中选择「使用个人密钥」。访问 `/settings` 可逐项自定义或恢复统一模型。未保存的草稿仅在本次页面会话中保留，刷新或退出后清除。
+
+未提供的必需项由用户配置，包括支持识图的对话模型和千问 AI 平台北京地域按量 Embedding Key（固定端点 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/embeddings`，固定模型 `qwen3.7-text-embedding-flash`，1024 维；**禁止使用 Token Plan 密钥和端点**）。Web 不再提供“仅聊天模型”的常规模式。老用户若缺少有效嵌入配置，仍可登录、手动浏览旧历史和修改配置，补填并确认后立即自动开始后台分批补建旧笔记、历史消息、已发布日报与需重建长期记忆的索引（无需额外按钮）。站长提供的意图分类与用户可选的 Cross-Encoder 重排（支持百炼 gte-rerank / BGE / Cohere / Jina，超时自动回退标准模式）均为可选。离线合成检索与语义遗忘对照可执行 `uv run --locked python -m evals.hybrid_probe`。
 
 在左下角「设置 → 服务商管理」添加 DeepSeek、百炼或自定义服务，填写密钥，检测模型列表后保存。再进入各用途搜索或手填模型 ID，分别保存。回复期间切换大模型只影响后续发送的消息。头像工作状态由 SSE 实时推送，回复完成后整段显示。发送时回到最新消息。按 Enter 发送，Shift+Enter 换行。网页默认打开主对话，上滑加载更早消息。终端仍可手动切换会话，CLI 与离线评测继续兼容本机 Ollama（默认 `qwen3-embedding:0.6b`）与既有远程嵌入配置。
 
@@ -66,9 +68,7 @@ uv run --locked python -m tests.preview
 
 整理结果和用量在 `.local/profile/dreams.sqlite`。后台只读原始资料，不修改日程、待办或笔记。保留此目录的私密性。
 
-网页要使用整理结果，在左下角「设置 → 意图识别模型」填写服务地址、API 密钥和模型名称。默认使用 `tongyi-intent-detect-v3`。百炼地址填到 `/compatible-mode/v1`。其他模型需支持 OpenAI 兼容的 Chat Completions 接口和单字母分类输出。
-
-未保存或点「恢复默认」后，先读取进程环境，如果未设置该服务的任何变量，再读取根目录 `.env`（[模板](.env.example)）。地址、密钥和可选模型名分别为 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_INTENT_MODEL`。原有两项配置继续有效。网页不会修改 `.env`，对比评测仍单独读取 `INTENT_MODEL_A/B`。
+Web 意图分类由站长统一提供。按[部署说明](docs/DEPLOYMENT.md)设置 `SITE_DASHSCOPE_BASE_URL`、`SITE_DASHSCOPE_API_KEY` 和可选的 `SITE_DASHSCOPE_INTENT_MODEL`，默认模型为 `tongyi-intent-detect-v3`。本机和生产 Web 均忽略旧账号的分类配置、普通 `DASHSCOPE_*` 变量和根目录 `.env` 回退。独立对比评测仍使用原有百炼配置与 `INTENT_MODEL_A/B`。
 
 有同一嵌入模型的未过期归纳或上轮建议时，网页在需要检索的轮次向意图识别服务发送当前问句和上轮是否用过建议的标记，最多一次，会产生用量。咨询按向量相似度筛选，追问只核对上轮建议，查原记录或要求执行操作时跳过归纳。分类未配置或服务异常时仍可聊天和使用工具。
 

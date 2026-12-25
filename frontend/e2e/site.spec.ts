@@ -7,6 +7,7 @@ const password = "local e2e passphrase";
 async function register(
   page: Page,
   email = "test-" + Date.now() + "@example.com",
+  mode: "site" | "fallback" | "separate" | "private" = "private",
 ) {
   await page.route("https://challenges.cloudflare.com/**", (route) =>
     route.fulfill({
@@ -31,9 +32,9 @@ async function register(
   await expect(page.getByText("两次输入的密码不一致")).toHaveCount(0);
   await submit.click();
   await expect(page).toHaveURL("/");
-  await guide(page);
+  await guide(page, false, mode);
 }
-async function guide(page: Page, reuseModel = false) {
+async function guide(page: Page, reuseModel = false, mode = "private") {
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await expect(
@@ -75,33 +76,68 @@ async function guide(page: Page, reuseModel = false) {
   await click("跳过");
   await click("简洁直接");
   await click("继续");
-  if (reuseModel) {
-    await expect(page.getByText("preview-chat", { exact: true })).toBeVisible();
-  } else {
-    await expect(page.getByRole("button", { name: "测试连接" })).toBeDisabled();
-    await click("配置对话模型");
-    await click("百炼");
-    await page.getByLabel("API 地址").fill("https://198.18.1.150");
-    await page.getByLabel("API Key").fill("preview-only");
-    await click("保存");
-    await page.getByRole("combobox", { name: "选择模型" }).click();
-    await page.getByPlaceholder("搜索或输入模型 ID…").fill("preview-chat");
-    await page.getByRole("option", { name: /preview-chat/ }).click();
-    await click("保存");
-  }
-  await expect(page.getByRole("status")).toHaveText("连接成功");
-  await click("继续");
-  if (!reuseModel) {
-    await expect(
-      page.getByRole("button", { name: "验证并保存" }),
-    ).toBeDisabled();
-    await page.getByLabel("千问按量 Embedding Key").fill("preview-embed-key");
+  if (mode === "site" || mode === "fallback") {
+    await expect(page.getByText("site-vision")).toBeVisible();
+    await expect(page.getByLabel("千问按量 Embedding Key")).toHaveCount(0);
     await page.getByLabel(/我已知晓并同意/).check();
-    await click("验证并保存");
+    await click("验证并继续");
+    if (mode === "fallback") {
+      await expect(page.getByRole("alert")).toHaveText("统一密钥无效");
+      await click("使用个人密钥");
+      await expect(
+        page.getByRole("button", { name: "验证并继续" }),
+      ).toBeDisabled();
+      await page
+        .getByLabel("千问按量 Embedding Key")
+        .fill("synthetic-fallback");
+      await click("验证并继续");
+    }
+  } else {
+    if (reuseModel) {
+      await expect(
+        page.getByText("preview-chat", { exact: true }),
+      ).toBeVisible();
+    } else {
+      if (mode === "separate") {
+        await page.getByRole("button", { name: /site-vision/ }).click();
+      } else {
+        await expect(
+          page.getByRole("button", { name: "测试连接" }),
+        ).toBeDisabled();
+        await click("配置对话模型");
+      }
+      await click("百炼");
+      await page.getByLabel("API Key").fill("preview-only");
+      await page.getByLabel("API 地址").fill("https://198.18.1.150");
+      await expect(page.getByLabel("API Key")).toHaveValue("preview-only");
+      await click("保存");
+      await page.getByRole("combobox", { name: "选择模型" }).click();
+      await page.getByPlaceholder("搜索或输入模型 ID…").fill("preview-chat");
+      await page.getByRole("option", { name: /preview-chat/ }).click();
+      await click("保存");
+    }
+    await expect(page.getByRole("status")).toHaveText("连接成功");
+    await click("继续");
+    if (!reuseModel) {
+      await expect(
+        page.getByRole("button", { name: "验证并保存" }),
+      ).toBeDisabled();
+      if (mode === "separate") {
+        await page.getByLabel(/我已知晓并同意/).check();
+        await click("验证并保存");
+        await expect(page.getByRole("alert")).toHaveText("统一密钥无效");
+        await click("使用个人密钥");
+        await expect(
+          page.getByRole("button", { name: "验证并保存" }),
+        ).toBeDisabled();
+      }
+      await page.getByLabel("千问按量 Embedding Key").fill("preview-embed-key");
+      await page.getByLabel(/我已知晓并同意/).check();
+      await click("验证并保存");
+    }
+    await expect(page.getByRole("status")).toContainText("验证通过");
+    await click("继续");
   }
-  await expect(page.getByRole("status")).toContainText("验证通过");
-  await click("继续");
-  await click("稍后开启");
   await expect(page.getByText("很高兴认识你，小明")).toBeVisible();
   await page.route(
     "**/api/onboarding/greeting",
@@ -159,14 +195,29 @@ test("register, edit independent drafts, bind a model and revoke session", async
     .click();
   await expect(page.getByText("我喜欢夸夸这个名字！")).toBeVisible();
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  const panel = page.getByRole("dialog");
+  const panel = page.getByRole("main", { name: "设置" });
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
   await panel.getByRole("button", { name: "DeepSeek" }).click();
   await panel.getByLabel("API Key").fill("other-service");
+  await panel.getByText("‹ 服务商列表").click();
+  await panel.getByRole("button", { name: "OpenAI", exact: true }).click();
+  await panel.getByLabel("API Key").fill("another-draft");
+  await panel.getByText("‹ 服务商列表").click();
+  await panel.getByRole("button", { name: "DeepSeek" }).click();
+  await expect(panel.getByLabel("API Key")).toHaveValue("other-service");
+  await page.goBack();
+  await expect(page).toHaveURL("/");
+  await page.goForward();
+  await expect(panel.getByLabel("API Key")).toHaveValue("other-service");
+  await panel.getByText("‹ 服务商列表").click();
+  await panel.getByRole("button", { name: "OpenAI", exact: true }).click();
+  await expect(panel.getByLabel("API Key")).toHaveValue("another-draft");
+  await panel.getByText("放弃更改").click();
+  await panel.getByRole("button", { name: "DeepSeek" }).click();
   await panel
     .getByLabel("API 地址")
     .fill("https://198.18.1.149/compatible-mode");
-  await expect(panel.getByLabel("API Key")).toHaveValue("");
+  await expect(panel.getByLabel("API Key")).toHaveValue("other-service");
   await panel.getByLabel("API Key").fill("test-only");
   await panel.getByLabel("接口协议").selectOption("openai-completions");
   await expect(
@@ -191,6 +242,9 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
   await panel.getByRole("button", { name: /DeepSeek.*198/ }).click();
   await panel.getByLabel("接口协议").selectOption("openai-responses");
+  await expect(panel.getByText("2 个模型", { exact: true })).toHaveCount(0);
+  await panel.getByRole("button", { name: "检测模型列表" }).click();
+  await expect(panel.getByRole("status")).toContainText("2 个模型");
   await expect(
     panel.getByText("https://198.18.1.149/compatible-mode/v1/responses"),
   ).toBeVisible();
@@ -203,8 +257,32 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await panel.getByRole("combobox", { name: "选择模型" }).click();
   await page.getByPlaceholder("搜索或输入模型 ID…").fill("test-model");
   await page.getByRole("option", { name: "test-model" }).click();
+  const chooseModel = async (id: string) => {
+    await panel.getByRole("combobox", { name: "选择模型" }).click();
+    await page.getByPlaceholder("搜索或输入模型 ID…").fill(id);
+    await page.getByRole("option", { name: new RegExp(id) }).click();
+  };
+  await panel.locator("select").selectOption({ label: "百炼" });
+  await chooseModel("unsaved-a");
+  await panel.getByText("放弃更改").click();
+  await expect(panel.getByRole("combobox", { name: "选择模型" })).toContainText(
+    "preview-chat",
+  );
+  await chooseModel("preserved-a");
+  await panel.locator("select").selectOption({ label: "DeepSeek" });
+  await expect(panel.getByRole("combobox", { name: "选择模型" })).toContainText(
+    "test-model",
+  );
   await panel.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(panel.getByText("已配置")).toBeVisible();
+  await expect(panel.getByText("自定义", { exact: true })).toBeVisible();
+  await panel.locator("select").selectOption({ label: "百炼" });
+  await expect(panel.getByRole("combobox", { name: "选择模型" })).toContainText(
+    "preserved-a",
+  );
+  await panel.getByText("放弃更改").click();
+  await expect(panel.getByRole("combobox", { name: "选择模型" })).toContainText(
+    "test-model",
+  );
   await panel.getByRole("button", { name: "检测模型列表" }).click();
   await expect(panel.getByRole("status")).toContainText("2 个模型");
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
@@ -354,7 +432,7 @@ test("navigate a thousand real turns without mounting the full timeline", async 
   });
 });
 
-test("mobile navigation, themes and draft warning", async ({ page }) => {
+test("mobile navigation, themes and in-memory drafts", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 760 });
   await register(page);
   await page.getByRole("button", { name: "自己取名" }).click();
@@ -406,13 +484,15 @@ test("mobile navigation, themes and draft warning", async ({ page }) => {
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.getByLabel("打开侧栏").click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("main", { name: "设置" });
   await dialog.getByRole("button", { name: "自定义" }).click();
   await dialog.getByLabel("服务商名称").fill("测试");
   await expect(dialog.getByText("有未保存的更改")).toBeVisible();
-  page.once("dialog", (d) => d.dismiss());
   await page.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL("/");
+  await page.goBack();
+  await expect(page).toHaveURL("/settings");
+  await expect(dialog.getByLabel("服务商名称")).toHaveValue("测试");
   await dialog.getByText("放弃更改").click();
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
@@ -787,6 +867,15 @@ test("reset clears the account assistant and repeats onboarding once", async ({
   ).toBeVisible();
   await click("设置");
   await click("个人资料");
+  await page.getByLabel("你的称呼").fill("未保存的昵称");
+  await click("重置夸夸");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goForward();
+  await expect(page.getByLabel("你的称呼")).toHaveValue("未保存的昵称");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await click("放弃更改");
   await click("重置夸夸");
   await expect(page.getByText(/模型密钥会保留/)).toBeVisible();
   await click("取消");
@@ -817,7 +906,9 @@ test("agent badge cycles at rest and opens a personal introduction", async ({
     animations: "disabled",
   });
   await panel.getByText("编辑名字与沟通偏好").click();
-  await expect(panel.getByLabel("助理名字")).toHaveValue("夸夸");
+  await expect(
+    page.getByRole("main", { name: "设置" }).getByLabel("助理名字"),
+  ).toHaveValue("夸夸");
   await page.keyboard.press("Escape");
   await page.clock.install();
   await page.reload();
@@ -881,7 +972,7 @@ test("subscription time persists", async ({ page }) => {
   await click("保存订阅设置");
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   await page.reload();
-  await click("设置");
+  await expect(page).toHaveURL("/settings");
   await click("信息订阅");
   await expect(page.getByLabel("推送时间")).toHaveValue("18:15");
 });
@@ -1033,4 +1124,154 @@ test("pending forget never announces completion", async ({ page }) => {
   await input.press("Enter");
   await expect(page.getByText(/助理暂时不能引用/)).toBeVisible();
   await expect(page.getByText("已处理遗忘请求")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test.describe("统一模型", () => {
+  test.use({ baseURL: "http://127.0.0.1:18767" });
+  for (const mode of ["fallback", "separate"] as const)
+    test("统一向量验证失败后使用个人密钥 " + mode, async ({ page }) => {
+      await page.route("**/api/settings/EMBEDDING/test", (route) =>
+        route.fulfill({ status: 400, json: { error: "统一密钥无效" } }),
+      );
+      await register(page, mode + "@example.com", mode);
+    });
+  test("引导、命名、聊天和设置直达", async ({ page }) => {
+    const tests: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().endsWith("/test")) tests.push(req.url());
+    });
+    await register(page, "site@example.com", "site");
+    await page
+      .getByRole("group", { name: "给助理取名" })
+      .getByRole("button", { name: "夸夸" })
+      .click();
+    await expect(page.getByText("我喜欢夸夸这个名字！")).toBeVisible();
+    await page.getByRole("textbox", { name: "消息" }).fill("站点测试");
+    await page.getByLabel("发送", { exact: true }).click();
+    await expect(page.getByText("收到：站点测试")).toBeVisible();
+    await page.goto("/settings");
+    await page.reload();
+    const panel = page.getByRole("main", { name: "设置" });
+    const nav = panel.getByRole("navigation");
+    await expect(nav.getByRole("button", { name: /模型|意图/ })).toHaveText([
+      "大模型",
+      "嵌入模型",
+      "重排模型",
+    ]);
+    await expect(panel.getByText(/意图识别|意图分类/)).toHaveCount(0);
+    await panel.getByRole("button", { name: "大模型" }).click();
+    await expect(panel.getByText("site-vision")).toBeVisible();
+    await expect(
+      panel.getByText("统一模型", { exact: true }).first(),
+    ).toBeVisible();
+    expect(tests).toHaveLength(2);
+    await panel.getByRole("button", { name: /嵌入/ }).click();
+    await panel.getByLabel("千问按量 Embedding Key").fill("private-test");
+    await panel.getByRole("button", { name: "验证并保存" }).click();
+    const restore = panel.getByRole("button", { name: "恢复统一模型" });
+    await expect(restore).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await restore.click();
+    await expect(restore).toHaveCount(0);
+    await expect(panel.getByText("已恢复统一模型")).toBeVisible();
+    await panel.getByRole("button", { name: "返回聊天" }).click();
+    await page.getByRole("textbox", { name: "消息" }).fill("SSE测试");
+    await page.getByLabel("发送", { exact: true }).click();
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await expect(panel).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("log")).toContainText("收到：SSE测试", {
+      timeout: 10000,
+    });
+  });
+});
+
+test("provider connection changes invalidate only stale model lists", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await register(page);
+  const panel = page.getByRole("main", { name: "设置" });
+  const click = (name: string) =>
+    panel.getByRole("button", { name, exact: name === "保存" }).click();
+  const picker = panel.getByRole("combobox", { name: "选择模型" });
+  const provider = panel.getByRole("combobox", { name: "服务商", exact: true });
+  const pick = async (id: string) => {
+    await picker.click();
+    await pickFromOpen(id);
+  };
+  await page.route("**/api/providers/detect", (route) => {
+    const { url } = route.request().postDataJSON();
+    const name = url.includes(".151")
+      ? "fresh-a"
+      : url.includes(".149")
+        ? "other-b"
+        : "old-a";
+    return route.fulfill({ json: { models: [name] } });
+  });
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await click("DeepSeek");
+  await panel.getByLabel("API Key").fill("synthetic-b");
+  await panel.getByLabel("API 地址").fill("https://198.18.1.149");
+  await click("保存");
+  await click("大模型");
+  await click("检测模型列表");
+  await pick("typed-chat");
+  await click("重排模型");
+  await provider.selectOption({ label: "百炼" });
+  await click("检测模型列表");
+  await pick("typed-rerank");
+  await panel.getByLabel("重排协议").selectOption("bge");
+  await provider.selectOption({ label: "DeepSeek" });
+  await click("检测模型列表");
+  await pick("typed-b");
+  await click("服务商管理");
+  await panel.getByRole("button", { name: /百炼.*198/ }).click();
+  await panel.getByLabel("API 地址").fill("https://198.18.1.151");
+  await click("保存");
+  await expect(panel.getByRole("alert")).toContainText("新的服务地址");
+  await click("大模型");
+  await picker.click();
+  await page.getByRole("option", { name: "old-a" }).click();
+  await pick("typed-chat");
+  await click("服务商管理");
+  await panel.getByLabel("API Key").fill("synthetic-a");
+  await panel.getByLabel("接口协议").selectOption("openai-responses");
+  await expect(panel.getByLabel("API Key")).toHaveValue("synthetic-a");
+  await click("检测模型列表");
+  await expect(panel.getByRole("status")).toContainText("1 个模型");
+  await click("保存");
+  await click("重排模型");
+  await expect(picker).toContainText("typed-b");
+  await picker.click();
+  await page.getByRole("option", { name: "other-b" }).click();
+  await provider.selectOption({ label: "百炼" });
+  await expect(panel.getByLabel("重排协议")).toHaveValue("bge");
+  for (const [group, typed] of [
+    ["RERANK", "typed-rerank"],
+    ["LLM", "typed-chat"],
+  ]) {
+    if (group === "LLM") await click("大模型");
+    await expect(picker).toContainText(typed);
+    await picker.click();
+    await expect(page.getByRole("option", { name: "old-a" })).toHaveCount(0);
+    await expect(page.getByRole("option", { name: "fresh-a" })).toBeVisible();
+    await pickFromOpen(typed);
+    const sent = page.waitForRequest("**/api/settings/" + group);
+    await click("保存");
+    expect((await sent).postDataJSON()).not.toHaveProperty("models");
+    await expect(panel.getByRole("status")).toHaveText("已保存");
+  }
+  const catalog = page.waitForResponse("**/api/providers");
+  await page.reload();
+
+  const rows = (await (await catalog).json()).providers;
+  expect(rows).toContainEqual(
+    expect.objectContaining({ name: "百炼", models: ["fresh-a"] }),
+  );
+  async function pickFromOpen(id: string) {
+    await page.getByPlaceholder("搜索或输入模型 ID…").fill(id);
+    await page.getByRole("option", { name: new RegExp(id) }).click();
+  }
 });

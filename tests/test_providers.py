@@ -120,7 +120,7 @@ async def test_catalog(tmp_path, monkeypatch):
             headers={"X-Assistant": "web"},
         ) as c,
     ):
-        # Anthropic provider works for LLM, rejected for INTENT
+        # Retired intent bindings cannot be created by stale clients.
         r_ds = await c.post("/api/providers", json=DEEP)
         assert r_ds.status_code == 200 and "test-only" not in r_ds.text
         ds = r_ds.json()["providers"][0]
@@ -128,29 +128,27 @@ async def test_catalog(tmp_path, monkeypatch):
             await c.post("/api/settings/INTENT", json={"provider": ds["id"], "model": "m"})
         ).status_code == 400
 
-        # OpenAI-compatible provider with path prefix works for both LLM & INTENT
+        # Existing shared providers must keep their live LLM binding.
         r = await c.post("/api/providers", json=QIANWEN)
         assert r.status_code == 200 and "qw-test-only" not in r.text
         provider = next(p for p in r.json()["providers"] if p["name"] == "千问")
         pid = provider["id"]
-        for group in ("LLM", "INTENT"):
-            result = await c.post("/api/settings/" + group, json={"provider": pid, "model": "m"})
-            assert result.status_code == 200
+        result = await c.post("/api/settings/LLM", json={"provider": pid, "model": "m"})
+        assert result.status_code == 200
         saved = settings.read_settings()
         assert saved["LLM_PROTOCOL"] == "openai-completions"
         assert saved["LLM_BASE_URL"] == "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode"
-        assert (
-            saved["DASHSCOPE_BASE_URL"]
-            == "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"
-        )
+        saved["BINDINGS"]["INTENT"] = pid
+        saved.update(DASHSCOPE_BASE_URL="https://old.invalid", DASHSCOPE_API_KEY="legacy-secret")
+        settings.write_settings(saved)
+        assert (await c.get("/api/providers")).json()["bindings"] == {"LLM": pid}
 
         path = "/api/providers/" + pid
         assert (await c.delete(path)).status_code == 400
         assert (
             await c.put(path, json={**provider, "url": "https://other.example/v1"})
         ).status_code == 400
-        # Switching protocol to anthropic while bound to INTENT fails atomically
-        assert (await c.put(path, json={**provider, "protocol": "anthropic"})).status_code == 400
+        assert (await c.put(path, json={**provider, "protocol": "anthropic"})).status_code == 200
         # Trailing slash + switching to openai-responses keeps key and syncs LLM_PROTOCOL
         changed = {
             **provider,
@@ -160,13 +158,17 @@ async def test_catalog(tmp_path, monkeypatch):
         result = await c.put(path, json=changed)
         assert result.is_success and "qw-test-only" not in result.text
         saved = settings.read_settings()
-        assert saved["LLM_API_KEY"] == saved["DASHSCOPE_API_KEY"] == "qw-test-only"
+        assert (
+            saved["LLM_API_KEY"] == "qw-test-only" and saved["DASHSCOPE_API_KEY"] == "legacy-secret"
+        )
         assert saved["LLM_PROTOCOL"] == "openai-responses"
         assert (await c.put(path, json={**provider, "key": "changed"})).status_code == 200
         saved = settings.read_settings()
-        assert saved["LLM_API_KEY"] == saved["DASHSCOPE_API_KEY"] == "changed"
-        for group in ("LLM", "INTENT"):
-            await c.post("/api/settings/" + group, json={"reset": True})
+        assert saved["LLM_API_KEY"] == "changed" and saved["DASHSCOPE_API_KEY"] == "legacy-secret"
+        await c.post("/api/settings/LLM", json={"reset": True})
+        saved = settings.read_settings()
+        saved["BINDINGS"]["INTENT"] = pid
+        settings.write_settings(saved)
         assert (await c.delete(path)).status_code == 200
         assert (await c.delete("/api/providers/" + ds["id"])).json()["providers"] == []
 
@@ -190,14 +192,37 @@ def test_legacy_provider_migration():
     items, bindings = providers.catalog(saved)
     assert items[bindings["LLM"]]["protocol"] == "anthropic"
     assert items[bindings["LLM"]]["url"] == "https://dashscope.aliyuncs.com/apps/anthropic"
-    assert items[bindings["INTENT"]]["protocol"] == "openai-completions"
-    assert items[bindings["INTENT"]]["url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    assert "INTENT" not in bindings
+    assert any(
+        p["url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1" for p in items.values()
+    )
     assert items[bindings["RERANK"]]["protocol"] == "openai-completions"
     assert (
         items[bindings["RERANK"]]["url"]
         == "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
     )
     assert all("chatPath" not in v and v["key"] == "secret-bailian" for v in items.values())
+
+
+def test_retired_intent_binding_preserves_legacy_provider_paths():
+    old = {
+        "name": "legacy",
+        "url": "https://legacy.invalid",
+        "apiPath": "/api/v1",
+        "chatPath": "/chat",
+        "rerankPath": "/sort",
+        "key": "private",
+    }
+    for shared in (False, True):
+        saved = {"PROVIDERS": {"p": dict(old)}, "BINDINGS": {"INTENT": "p"}}
+        if shared:
+            saved["BINDINGS"]["RERANK"] = "p"
+        items, bindings = providers.catalog(saved)
+        assert bindings == ({"RERANK": "p"} if shared else {})
+        assert items["p"]["url"] == "https://legacy.invalid" + ("/sort" if shared else "/api/v1")
+        assert items["p"]["key"] == "private"
+        assert items["p"]["protocol"] == "openai-completions"
+        assert "private" not in str(providers.listing(saved))
 
 
 async def test_detect(monkeypatch):
@@ -265,10 +290,12 @@ async def test_detect(monkeypatch):
     assert "test-only" not in str(result)
 
 
-async def test_blocked_intent_skips_advice():
+async def test_blocked_intent_skips_advice(monkeypatch):
     from assistant.intent import classify
 
     trace = {}
+    monkeypatch.setenv("SITE_DASHSCOPE_BASE_URL", "https://127.0.0.1")
+    monkeypatch.setenv("SITE_DASHSCOPE_API_KEY", "synthetic")
     cfg = settings.UserSettings(
         {"DASHSCOPE_API_KEY": "test", "DASHSCOPE_BASE_URL": "https://127.0.0.1"}
     )

@@ -17,18 +17,48 @@ export default function App() {
     [],
   );
   const [error, fail] = useState("");
-  const [tab, open] = useState<Tab | null>(null);
+  const [tab, setTab] = useState<Tab>("providers");
+  const [visible, show] = useState(location.pathname === "/settings");
+  const [visited, visit] = useState(visible);
+  function open(next: Tab) {
+    if (location.pathname !== "/settings")
+      history.pushState(null, "", "/settings");
+    setTab(next);
+    visit(true);
+    show(true);
+  }
+  function close() {
+    if (location.pathname !== "/") history.pushState(null, "", "/");
+    show(false);
+  }
   useEffect(() => {
+    const navigate = () => {
+      const settings = location.pathname === "/settings";
+      if (settings) visit(true);
+      show(settings);
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) location.reload();
+    };
+    addEventListener("pageshow", restore);
+    addEventListener("popstate", navigate);
     load()
       .then((c) => {
         update(c);
-        if (c.profile.completed && !c.profile.tested) open("LLM");
-        else if (c.profile.completed && !c.profile.embeddingTested)
-          open("EMBEDDING");
-        else if (c.profile.completed && !c.profile.subscriptions)
-          open("subscriptions");
+        if (!c.profile.completed) {
+          if (location.pathname === "/settings")
+            setTab(c.profile.step === 7 ? "EMBEDDING" : "providers");
+          return;
+        }
+        if (!c.profile.tested) open("LLM");
+        else if (!c.profile.embeddingTested) open("EMBEDDING");
+        else if (!c.profile.subscriptions) open("subscriptions");
       })
       .catch((e) => fail(message(e)));
+    return () => {
+      removeEventListener("popstate", navigate);
+      removeEventListener("pageshow", restore);
+    };
   }, []);
   if (!config)
     return (
@@ -36,27 +66,39 @@ export default function App() {
         {error || "正在加载…"}
       </main>
     );
-  if (!config.profile.completed)
-    return <Guide config={config} update={update} {...mode} />;
+  const guided = !config.profile.completed;
   return (
     <>
-      <Chat
-        setProfile={setProfile}
-        config={config}
-        open={open}
-        setTheme={mode.setTheme}
-      />
-      {tab && (
+      <div hidden={visible}>
+        {guided ? (
+          <Guide config={config} update={update} open={open} />
+        ) : (
+          <Chat
+            setProfile={setProfile}
+            config={config}
+            open={open}
+            setTheme={mode.setTheme}
+          />
+        )}
+      </div>
+      {visited && (
         <Suspense fallback={null}>
           <Settings
+            key={guided ? "guide" : "chat"}
             {...mode}
             initial={tab}
+            go={setTab}
+            visible={visible}
+            guided={
+              guided
+                ? config.profile.step === 7
+                  ? "EMBEDDING"
+                  : "LLM"
+                : undefined
+            }
             config={config}
-            update={(next) => {
-              update(next);
-              if (!next.profile.completed) open(null);
-            }}
-            close={() => open(null)}
+            update={update}
+            close={close}
           />
         </Suspense>
       )}

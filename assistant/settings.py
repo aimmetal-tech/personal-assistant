@@ -24,6 +24,7 @@ QIANWEN_EMBEDDING_URL = f"{QIANWEN_EMBEDDING_BASE}/embeddings"
 QIANWEN_EMBEDDING_MODEL = "qwen3.7-text-embedding-flash"
 QIANWEN_EMBEDDING_DIM = 1024
 
+WEB_MODEL_GROUPS = ("LLM", "EMBEDDING", "RERANK")
 GROUPS = {
     "LLM": ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_PROTOCOL"),
     "EMBEDDING": ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY", "EMBEDDING_MODEL", "OLLAMA_MODEL"),
@@ -136,11 +137,10 @@ class UserSettings(dict):
 def service(group, *, saved=None):
     # Web uses explicit saved choices. Shell variables override files for CLI invocations.
     fields = GROUPS[group]
+    if group == "INTENT" and saved is not None:
+        return site_group(group)
     if isinstance(saved, UserSettings):
-        values = {k: saved[k] for k in fields if k in saved}
-        if group == "INTENT":
-            values.setdefault("DASHSCOPE_INTENT_MODEL", DEFAULT_INTENT_MODEL)
-        return values
+        return {k: saved[k] for k in fields if k in saved}
     env = {
         k: os.environ[k]
         for k in fields
@@ -176,3 +176,33 @@ def write_settings(data):
             tmp.replace(CONFIG)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def site_group(group):
+    names = GROUPS[group]
+    values = {k: os.getenv("SITE_" + k, "").strip() for k in names if k != "OLLAMA_MODEL"}
+    if not any(values[k] for k in names[:3]):
+        return {}
+    if group == "EMBEDDING":
+        values[names[0]] = QIANWEN_EMBEDDING_URL
+        values[names[2]] = QIANWEN_EMBEDDING_MODEL
+    if group == "INTENT" and not values[names[2]]:
+        values[names[2]] = DEFAULT_INTENT_MODEL
+    return {k: v for k, v in values.items() if v}
+
+
+def web_settings(saved):
+    """Runtime copy only. Keep provider migration and all writes on the account record."""
+    result = (
+        UserSettings(saved, enabled=saved.enabled)
+        if isinstance(saved, UserSettings)
+        else dict(saved)
+    )
+    for name in GROUPS["INTENT"]:
+        result.pop(name, None)
+    for group in WEB_MODEL_GROUPS:
+        if not any(k in saved for k in GROUPS[group]):
+            values = site_group(group)
+            if values:
+                result.update(values)
+    return result

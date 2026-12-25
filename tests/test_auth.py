@@ -434,3 +434,68 @@ async def test_reset_isolated_per_account(tmp_path, monkeypatch):
         assert first.load()["LLM_API_KEY"] == "private"
         assert (first.root / "memory.sqlite").read_bytes() == b"personal"
         assert (first.root / "checkpoints.sqlite").exists()
+
+
+async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from web import profile, server
+    from web.accounts import ENDPOINTS, Account
+
+    monkeypatch.setenv("LLM_API_KEY", "cli-only")
+    monkeypatch.setenv("RERANK_API_KEY", "cli-only")
+    monkeypatch.setenv("SITE_LLM_BASE_URL", ENDPOINTS["LLM"][0])
+    monkeypatch.setenv("SITE_LLM_MODEL", "vision")
+    monkeypatch.setenv("SITE_DASHSCOPE_BASE_URL", "https://site.invalid/v1")
+    monkeypatch.setenv("SITE_DASHSCOPE_API_KEY", "site-intent-secret")
+    monkeypatch.setenv("SITE_LLM_API_KEY", "site-vision-secret")
+    monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "site-embed-secret")
+    monkeypatch.setattr(profile, "test_embedding", AsyncMock())
+    monkeypatch.setattr(server, "backfill_account", AsyncMock(return_value={"paused": False}))
+    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+        client,
+        sent,
+        db,
+    ):
+        assert (await client.get("/settings")).headers["location"] == "/login?next=settings"
+        await register(client, sent, "site@example.org")
+        uid = (await client.get("/api/auth/me")).json()["uid"]
+        client.headers["X-Account"] = uid
+        account = Account(tmp_path, db, uid)
+        old = {
+            "WEB_PROFILE": {"version": 1},
+            "DASHSCOPE_API_KEY": "old-key",
+            "DASHSCOPE_BASE_URL": "https://private.invalid",
+            "BINDINGS": {"INTENT": "old"},
+        }
+        account.save(old)
+        assert (await client.get("/settings")).is_success
+        assert set((await client.get("/api/settings")).json()) == {"LLM", "EMBEDDING", "RERANK"}
+        assert (await client.get("/api/providers")).json() == {"bindings": {}, "providers": []}
+        for body in ({"reset": True}, {"provider": "old", "model": "user"}):
+            assert (await client.post("/api/settings/INTENT", json=body)).status_code == 400
+            assert account.load() == old
+        assert (await client.post("/api/settings/LLM/test", json={})).is_success
+        assert (
+            await client.post("/api/settings/EMBEDDING/test", json={"confirm": True})
+        ).is_success
+        assert account.runtime().ready
+        assert "RERANK_API_KEY" not in account.runtime()
+        assert profile.view(account.runtime())["tested"]
+        for path in ("profile", "settings", "providers"):
+            assert "secret" not in (await client.get("/api/" + path)).text
+        assert "secret" not in str(account.load())
+        assert (
+            await client.post(
+                "/api/settings/LLM", json={"url": ENDPOINTS["LLM"][0], "model": "other"}
+            )
+        ).status_code == 400
+        assert (await client.post("/api/assistant/reset", json={"confirm": True})).is_success
+        assert profile.view(account.runtime())["tested"]
+        assert profile.embedding_ready(account.runtime())
+        assert "secret" not in str(account.load())
+        monkeypatch.setenv("SITE_LLM_API_KEY", "rotated")
+        assert not profile.view(account.runtime())["tested"]
+        assert profile.embedding_ready(account.runtime())
+        assert profile.test_connection.await_count == 1
+        assert profile.test_embedding.await_count == 1

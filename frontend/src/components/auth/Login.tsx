@@ -111,10 +111,18 @@ export default function Login() {
     try {
       if (!register) {
         await api("auth/login", { email, password });
-        location.replace("/");
+        location.replace(
+          new URLSearchParams(location.search).get("next") === "settings"
+            ? "/settings"
+            : "/",
+        );
       } else if (verify) {
         await api("auth/register", { email, code, password });
-        location.replace("/");
+        location.replace(
+          new URLSearchParams(location.search).get("next") === "settings"
+            ? "/settings"
+            : "/",
+        );
       } else {
         const r = await api<{ preview?: string }>("auth/send-code", {
           email,

@@ -1,5 +1,5 @@
 export type User = { uid: string; email: string; enabled: boolean };
-export type Group = "LLM" | "EMBEDDING" | "INTENT" | "RERANK";
+export type Group = "LLM" | "EMBEDDING" | "RERANK";
 export type LlmProtocol =
   "openai-completions" | "openai-responses" | "anthropic";
 export type Provider = {
@@ -25,6 +25,8 @@ export type BackfillStatus = {
 export type Service = {
   url: string;
   keySet: boolean;
+  site?: boolean;
+  siteAvailable?: boolean;
   model: string;
   saved: boolean;
   local?: boolean;

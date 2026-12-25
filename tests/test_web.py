@@ -255,75 +255,96 @@ async def test_settings_round_trip_and_no_key_transfer(browser, monkeypatch):
     assert "mock-" not in settings.CONFIG.read_text(encoding="utf-8")
 
 
-async def test_intent_settings_used_by_classifier_and_reset(browser, monkeypatch):
-    path = "/api/settings/INTENT"
-    original = {"LLM_MODEL": "daily", "JUDGE_API_KEY": "judge-secret"}
-    settings.write_settings(original)
-    settings.ENV.write_text(
-        "DASHSCOPE_API_KEY=file-secret\nDASHSCOPE_BASE_URL=https://file.invalid/v1\n",
-        encoding="utf-8",
-    )
-    fallback = (await browser.get("/api/settings")).json()["INTENT"]
-    assert fallback == {
-        "url": "https://file.invalid/v1",
-        "model": "tongyi-intent-detect-v3",
-        "keySet": True,
-        "saved": False,
+async def test_removed_intent_api_is_read_only_for_legacy_accounts(browser, monkeypatch):
+    original = {
+        "LLM_MODEL": "daily",
+        "JUDGE_API_KEY": "judge-secret",
+        "DASHSCOPE_BASE_URL": "https://old.invalid/v1",
+        "DASHSCOPE_API_KEY": "legacy-secret",
+        "DASHSCOPE_INTENT_MODEL": "old",
+        "BINDINGS": {"INTENT": "old"},
     }
-    payload = {"url": "https://web.invalid/v1", "model": "custom-intent"}
-    assert (await browser.post(path, json=payload)).status_code == 400
-    saved = await browser.post(path, json={**payload, "key": "web-secret"})
-    assert saved.is_success and "secret" not in saved.text
-    assert saved.json()["INTENT"] == {**payload, "keySet": True, "saved": True}
+    settings.write_settings(original)
+    monkeypatch.setenv("SITE_DASHSCOPE_BASE_URL", "https://site.invalid/v1")
+    monkeypatch.setenv("SITE_DASHSCOPE_API_KEY", "site-secret")
+    public = await browser.get("/api/settings")
+    assert set(public.json()) == {"LLM", "EMBEDDING", "RERANK"}
+    assert "secret" not in public.text and "site.invalid" not in public.text
+    catalog = (await browser.get("/api/providers")).json()
+    assert catalog == {"providers": [], "bindings": {}}
+    for payload in [
+        {"url": "https://private.invalid", "key": "user-secret", "model": "personal"},
+        {"provider": "old", "model": "other"},
+        {"reset": True},
+    ]:
+        response = await browser.post("/api/settings/INTENT", json=payload)
+        assert response.status_code == 400 and "secret" not in response.text
+        assert settings.read_settings() == original
+
+
+@pytest.mark.parametrize("production", [False, True])
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_web_classification_uses_only_site(monkeypatch, production, legacy):
+    old = (
+        {
+            "DASHSCOPE_API_KEY": "account-secret",
+            "DASHSCOPE_BASE_URL": "https://account.invalid/v1",
+            "DASHSCOPE_INTENT_MODEL": "account-model",
+            "BINDINGS": {"INTENT": "private"},
+            "PROVIDERS": {"private": {"url": "https://private.invalid", "key": "private-secret"}},
+        }
+        if legacy
+        else {}
+    )
+    saved = settings.UserSettings(old) if production else old
+    settings.ENV.write_text(
+        "DASHSCOPE_BASE_URL=https://file.invalid/v1\nDASHSCOPE_API_KEY=file-secret", encoding="utf8"
+    )
     monkeypatch.setenv("DASHSCOPE_BASE_URL", "https://process.invalid/v1")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "process-secret")
-    update = await browser.post(path, json={**payload, "key": "", "model": "custom-v2"})
-    assert update.is_success and "secret" not in update.text
-    assert (await browser.get("/api/settings")).json()["INTENT"]["model"] == "custom-v2"
+    monkeypatch.setenv("DASHSCOPE_INTENT_MODEL", "process-model")
+    requests = []
 
     async def send(client, request, **kwargs):
-        assert request.url == "https://web.invalid/v1/chat/completions"
-        assert request.headers["Authorization"] == "Bearer web-secret"
-        assert json.loads(request.content)["model"] == "custom-v2"
+        requests.append(request)
         return httpx.Response(
             200,
             request=request,
             json={
-                "choices": [{"message": {"content": "B"}}],
-                "usage": {"prompt_tokens": 45, "completion_tokens": 1},
+                "choices": [{"message": {"content": "C"}}],
+                "usage": {"prompt_tokens": 40, "completion_tokens": 1},
             },
         )
 
-    calls = []
-    with monkeypatch.context() as patch:
-        patch.setattr(httpx.AsyncClient, "send", send)
-        assert await intent.classify("列出待办", False, {}, calls) == "task"
-    assert calls[0]["model"] == "custom-v2"
-    monkeypatch.setenv("DASHSCOPE_INTENT_MODEL", "   ")
-    reset = await browser.post(path, json={"reset": True})
-    assert reset.json()["INTENT"] == {**fallback, "url": "https://process.invalid/v1"}
-    assert settings.read_settings() == original
-    monkeypatch.delenv("DASHSCOPE_BASE_URL")
-    monkeypatch.delenv("DASHSCOPE_API_KEY")
-    monkeypatch.delenv("DASHSCOPE_INTENT_MODEL")
-    assert (await browser.get("/api/settings")).json()["INTENT"] == fallback
-
-
-async def test_bad_intent_settings_do_not_replace_secret(browser):
-    path = "/api/settings/INTENT"
-    payload = {"url": "https://original.invalid/v1", "key": "mock-secret", "model": "router"}
-    assert (await browser.post(path, json=payload)).is_success
-    previous = settings.read_settings()
-    for bad in [
-        {"url": "http://unsafe.invalid"},
-        {"url": "https://unsafe.invalid/?api_key=mock-secret"},
-        {"url": "https://other.invalid", "key": ""},
-        {"key": "bad key"},
-        {"model": "  "},
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    for name, value in [
+        ("SITE_DASHSCOPE_API_KEY", "site-secret"),
+        ("SITE_DASHSCOPE_BASE_URL", "https://site.invalid/v1"),
     ]:
-        response = await browser.post(path, json={**payload, **bad})
-        assert response.status_code == 400 and "mock-secret" not in response.text
-        assert settings.read_settings() == previous
+        trace = {}
+        assert (
+            await intent.classify("为什么", True, trace, [], settings.web_settings(saved)) is None
+        )
+        assert trace["intent_error"] == "unconfigured" and not requests
+        monkeypatch.setenv(name, value)
+    for model in ("tongyi-intent-detect-v3", "site-model"):
+        calls = []
+        assert (
+            await intent.classify("为什么", True, {}, calls, settings.web_settings(saved))
+            == "explain"
+        )
+        request = requests.pop()
+        assert request.url == "https://site.invalid/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer site-secret"
+        assert json.loads(request.content)["model"] == model
+        assert "secret" not in str(calls)
+        monkeypatch.setenv("SITE_DASHSCOPE_INTENT_MODEL", "site-model")
+    assert "site-secret" not in str(saved)
+    assert settings.service("INTENT")["DASHSCOPE_API_KEY"] == "process-secret"
+    monkeypatch.delenv("SITE_DASHSCOPE_API_KEY")
+    trace = {}
+    assert await intent.classify("问题", False, trace, [], saved) is None
+    assert not requests and trace["intent_error"] == "unconfigured"
 
 
 async def test_incompatible_embedding_reset_preserves_key(browser, embeddings):

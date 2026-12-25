@@ -36,9 +36,9 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 ## 一次请求如何流转
 
-[网页入口](../web/server.py)只监听本机随机端口，校验 Host 和请求来源。浏览器通过同源接口发送消息，服务端顺序执行助理请求。`POST /api/chat` 接收 `text`、`request_id`，成功返回 `seq` 和 `reply`。`GET /api/history` 返回 `turns` 和 `next_before`，每页 50 轮，传 `before` 向前查。服务端固定 `web:main`，旧 `thread` 请求要求刷新。`GET /api/settings` 只返回 LLM、EMBEDDING、INTENT、RERANK 的非密钥字段和配置状态。`POST /api/settings/INTENT` 保存 `url`、`key`、`model`，或用 `reset: true` 清除本机覆盖。网页和终端复用同一组业务数据库。
+[网页入口](../web/server.py)只监听本机随机端口，校验 Host 和请求来源。浏览器通过同源接口发送消息，服务端顺序执行助理请求。`POST /api/chat` 接收 `text`、`request_id`，成功返回 `seq` 和 `reply`。`GET /api/history` 返回 `turns` 和 `next_before`，每页 50 轮，传 `before` 向前查。服务端固定 `web:main`，旧 `thread` 请求要求刷新。`GET /api/settings` 只返回 LLM、EMBEDDING、RERANK 的非密钥字段和配置状态。旧客户端写入或重置 `/api/settings/INTENT` 返回 400，不修改账号。服务商迁移保留已有路径和共享密钥，移除旧意图绑定。网页和终端复用同一组业务数据库。
 
-[模型设置](../assistant/settings.py)按服务读取用户目录配置或环境变量。意图识别按网页、进程环境、项目 `.env` 的顺序整组取值，模型名默认 `tongyi-intent-detect-v3`。评测命令按三裁判名单请求并记录本次名单。离线复算从原清单读取名单。
+[模型设置](../assistant/settings.py)按服务读取用户目录配置或环境变量。Web 意图分类直接读取服务进程的 `SITE_DASHSCOPE_*`，跳过个人配置和普通环境变量，模型名默认 `tongyi-intent-detect-v3`。评测命令按三裁判名单请求并记录本次名单。离线复算从原清单读取名单。
 
 [命令行入口](../assistant/__main__.py)按北京时间提供当天日期，默认会话为 `main`。`/new` 切换到新会话，`/resume ID` 切回指定会话。每个助理实例按顺序处理请求。终端用 [LangGraph 执行图](../assistant/graph.py)按 `thread_id` 恢复检查点，网页从自己的时间线重建上下文。两者共享同一用户的偏好和业务数据。
 

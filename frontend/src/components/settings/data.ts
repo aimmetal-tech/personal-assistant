@@ -71,7 +71,6 @@ export const presets: Provider[] = [
 export const labels = {
   LLM: "大模型",
   EMBEDDING: "嵌入模型",
-  INTENT: "意图识别",
   RERANK: "重排模型",
 };
 
@@ -192,11 +191,9 @@ export function selectProvider(c: Config, g: Group, id: string): Binding {
     model:
       g === "LLM" && isDeepSeek
         ? "deepseek-flash"
-        : g === "INTENT" && isBailian
-          ? "tongyi-intent-detect-v3"
-          : g === "RERANK" && isBailian
-            ? "gte-rerank"
-            : "",
+        : g === "RERANK" && isBailian
+          ? "gte-rerank"
+          : "",
     ...(g === "RERANK" ? { protocol: isBailian ? "dashscope" : "auto" } : {}),
   };
 }

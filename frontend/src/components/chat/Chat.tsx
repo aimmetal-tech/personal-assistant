@@ -529,7 +529,11 @@ function Pane({
     [away, detach] = useState(false);
   const [greetError, failedGreeting] = useState("");
   const [skipGreeting, setSkipGreeting] = useState(false);
-  const greeting = cid === "main" && config.profile.greeting;
+  const greeting =
+    cid === "main" &&
+    config.profile.greeting &&
+    config.profile.tested &&
+    config.profile.embeddingTested;
   useEffect(() => {
     if (!greeting || greetError) return;
     let active = true;
@@ -1230,7 +1234,9 @@ function Pane({
               className="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground flex items-center justify-between gap-2"
             >
               <span>
-                请先配置千问按量 Embedding Key 以继续聊天，旧记录仍可正常浏览。
+                {config.settings.EMBEDDING.site
+                  ? "验证统一向量模型后即可聊天。"
+                  : "请先配置千问按量 Embedding Key 以继续聊天，旧记录仍可正常浏览。"}
               </span>
               <Button
                 variant="outline"

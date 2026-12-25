@@ -22,16 +22,15 @@ from assistant.settings import (
     QIANWEN_EMBEDDING_DIM,
     QIANWEN_EMBEDDING_URL,
     UserSettings,
+    web_settings,
 )
 from assistant.timeline import exclusive
 from web.auth import database
 
 ROOT = Path("/data")
-BAILIAN = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 ENDPOINTS = {
     "LLM": ["https://api.deepseek.com/anthropic", "https://dashscope.aliyuncs.com/apps/anthropic"],
     "EMBEDDING": [QIANWEN_EMBEDDING_URL],
-    "INTENT": [BAILIAN],
     "RERANK": [
         "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank",
         "https://api.cohere.com/v2/rerank",
@@ -58,6 +57,9 @@ class Account:
             raise InvalidToken()
         return UserSettings(record["settings"], enabled=bool(enabled))
 
+    def runtime(self):
+        return web_settings(self.load())
+
     def save(self, settings):
         blob = self.cipher.encrypt(json.dumps({"uid": self.uid, "settings": settings}).encode())
         with self.db:
@@ -71,22 +73,24 @@ async def sweep(root, db):
         try:
             if not account.root.is_dir():
                 continue
-            saved = account.load()
+            saved = account.runtime()
             if saved.get("RESETTING"):
                 continue
             # Resume background index backfill and pending forget tasks whenever valid embedding/LLM exist.
-            from web.profile import embedding_ready
+            from web.profile import embedding_ready, view
 
-            if not embedding_ready(saved):
+            if not embedding_ready(saved) or not view(saved)["tested"]:
                 continue
             with exclusive(account.root, "memory-worker"):
                 async with embedding_client(settings=saved) as emb:
-                    await backfill_account(
+                    result = await backfill_account(
                         account.root,
                         emb,
                         expected_dim=QIANWEN_EMBEDDING_DIM,
-                        should_pause=lambda acc=account, cfg=saved: acc.load() != cfg,
+                        should_pause=lambda acc=account, cfg=saved: acc.runtime() != cfg,
                     )
+                    if result["paused"] or account.runtime() != saved:
+                        continue
                     if pending_forget_count(account.root) > 0 and saved.get("LLM_API_KEY"):
                         async with chat_http(saved) as http, rerank_client(settings=saved) as rr:
                             usage = Usage(chat_model(settings=saved, http=http))
@@ -94,8 +98,8 @@ async def sweep(root, db):
                                 account.root, client=emb, usage=usage, reranker=rr
                             )
                 if saved.ready:
-                    with closing(Worker(account.root, load=account.load)) as worker:
-                        await worker.tick()
+                    with closing(Worker(account.root, load=account.runtime)) as worker:
+                        await worker.tick(expected=saved)
         except (*SERVICE_ERRORS, sqlite3.Error, InvalidToken) as exc:
             print("整理失败", uid, type(exc).__name__, flush=True)
 

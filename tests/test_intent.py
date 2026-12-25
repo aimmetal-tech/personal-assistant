@@ -23,10 +23,8 @@ from evals.intent import PRICES, cases, classify, recheck, summarize
     ],
 )
 async def test_web_intent_protocol(monkeypatch, answer, prior, expected, error):
-    settings.ENV.write_text(
-        "DASHSCOPE_BASE_URL=https://example.org/v1\nDASHSCOPE_API_KEY=test-secret\nINTENT_MODEL_A=wrong",
-        encoding="utf-8",
-    )
+    monkeypatch.setenv("SITE_DASHSCOPE_BASE_URL", "https://example.org/v1")
+    monkeypatch.setenv("SITE_DASHSCOPE_API_KEY", "test-secret")
 
     async def send(client, request, **kwargs):
         assert request.url == "https://example.org/v1/chat/completions"
@@ -62,7 +60,7 @@ async def test_web_intent_protocol(monkeypatch, answer, prior, expected, error):
 
 async def test_intent_does_not_mix_key_with_another_endpoint(monkeypatch):
     settings.ENV.write_text("DASHSCOPE_API_KEY=file-key\n", encoding="utf-8")
-    monkeypatch.setenv("DASHSCOPE_BASE_URL", "https://example.org/v1")
+    monkeypatch.setenv("SITE_DASHSCOPE_BASE_URL", "https://example.org/v1")
     trace = {}
     assert await intent.classify("你好", False, trace, []) is None
     assert trace["intent_error"] == "unconfigured"
