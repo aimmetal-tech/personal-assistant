@@ -163,12 +163,18 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
   await panel.getByRole("button", { name: "DeepSeek" }).click();
   await panel.getByLabel("API Key").fill("other-service");
-  await panel.getByLabel("API 地址").fill("https://198.18.1.149");
+  await panel
+    .getByLabel("API 地址")
+    .fill("https://198.18.1.149/compatible-mode");
   await expect(panel.getByLabel("API Key")).toHaveValue("");
   await panel.getByLabel("API Key").fill("test-only");
-  await panel.getByText("接口路径", { exact: true }).click();
-  await panel.getByLabel("模型列表路径").fill("/v1/models");
-  await panel.getByLabel("API 地址").fill("https://198.18.1.149/");
+  await panel.getByLabel("接口协议").selectOption("openai-completions");
+  await expect(
+    panel.getByText("https://198.18.1.149/compatible-mode/v1/chat/completions"),
+  ).toBeVisible();
+  await panel
+    .getByLabel("API 地址")
+    .fill("https://198.18.1.149/compatible-mode/");
   await expect(panel.getByLabel("API Key")).toHaveValue("test-only");
   await page.route("**/api/providers/detect", (r) =>
     r.fulfill({ json: { models: ["abc", "test-model"] } }),
@@ -184,8 +190,10 @@ test("register, edit independent drafts, bind a model and revoke session", async
   await panel.getByRole("button", { name: "保存", exact: true }).click();
   await expect(panel.getByText("有未保存的更改")).toHaveCount(0);
   await panel.getByRole("button", { name: /DeepSeek.*198/ }).click();
-  await panel.getByText("接口路径", { exact: true }).click();
-  await panel.getByLabel("Anthropic 基础路径").fill("/chat");
+  await panel.getByLabel("接口协议").selectOption("openai-responses");
+  await expect(
+    panel.getByText("https://198.18.1.149/compatible-mode/v1/responses"),
+  ).toBeVisible();
   await expect(panel.getByLabel("API Key")).toHaveValue("");
   await expect(panel.getByPlaceholder("已配置，留空保留")).toBeVisible();
   await panel.getByRole("button", { name: "保存", exact: true }).click();

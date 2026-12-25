@@ -1,13 +1,12 @@
 export type User = { uid: string; email: string; enabled: boolean };
 export type Group = "LLM" | "EMBEDDING" | "INTENT" | "RERANK";
+export type LlmProtocol =
+  "openai-completions" | "openai-responses" | "anthropic";
 export type Provider = {
   id?: string;
   name: string;
+  protocol: LlmProtocol;
   url: string;
-  chatPath: string;
-  apiPath: string;
-  modelsPath: string;
-  rerankPath?: string;
   models: string[];
   key?: string;
 };

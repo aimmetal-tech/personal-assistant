@@ -9,7 +9,8 @@ import httpx
 import httpx2
 
 from assistant import AssistantError, inspector
-from assistant.settings import UserSettings
+from assistant.endpoints import DEFAULT_LLM_PROTOCOL
+from assistant.settings import UserSettings, service
 
 
 def public_ip(address):
@@ -76,6 +77,23 @@ class MessagesTransport(_PinnedTransport, httpx2.AsyncHTTPTransport):
 
 
 def chat_http(settings):
+    protocol = (
+        (service("LLM", saved=settings).get("LLM_PROTOCOL") or DEFAULT_LLM_PROTOCOL).strip().lower()
+    )
+    if protocol in ("openai-completions", "openai-responses"):
+        if isinstance(settings, UserSettings):
+            return httpx.AsyncClient(
+                transport=PublicTransport(),
+                trust_env=False,
+                timeout=70,
+                follow_redirects=False,
+                event_hooks={"request": [inspector.wire]},
+            )
+        return httpx.AsyncClient(
+            timeout=70,
+            follow_redirects=False,
+            event_hooks={"request": [inspector.wire]},
+        )
     if isinstance(settings, UserSettings):
         return httpx2.AsyncClient(
             transport=MessagesTransport(),

@@ -7,6 +7,7 @@ import json
 import secrets
 from uuid import uuid4
 
+import httpx
 from anthropic import BadRequestError
 from langchain_core.messages import HumanMessage, SystemMessage
 from PIL import Image, ImageDraw, ImageFont
@@ -121,6 +122,10 @@ async def test_connection(saved):
             reply = await Usage(model).ask("vision_check", [HumanMessage(blocks)])
     except BadRequestError as exc:
         raise AssistantError("模型拒绝了图片测试，请检查多模态能力和接口配置") from exc
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 400:
+            raise AssistantError("模型拒绝了图片测试，请检查多模态能力和接口配置") from exc
+        raise
     if not reply.text.strip():
         raise AssistantError("模型未返回文字，请检查对话模型")
     if reply.text.lower().strip().replace(" ", "").replace("，", ",") != answer:

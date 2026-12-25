@@ -35,6 +35,7 @@ from starlette.staticfiles import StaticFiles
 from assistant import AssistantError, feeds, files, inspector, search
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import embedding_client
+from assistant.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
 from assistant.forgetting import pending_forget_count, resume_forget_tasks
 from assistant.graph import assistant
 from assistant.indexing import backfill_account, backfill_status
@@ -122,6 +123,8 @@ def public_settings(account=None):
             "saved": any(name in saved for name in names),
             "model": values.get(model, ""),
         }
+        if group == "LLM":
+            result[group]["protocol"] = values.get("LLM_PROTOCOL") or DEFAULT_LLM_PROTOCOL
         if group == "RERANK":
             result[group]["protocol"] = values.get("RERANK_PROTOCOL", "auto") or "auto"
         if account:
@@ -237,6 +240,10 @@ async def change_settings(group, data, account=None):
             raise AssistantError("请填写服务地址和 API 密钥，更换地址需重新输入密钥")
         saved.update({base: url, key: secret, model: value})
         if group == "LLM":
+            proto = data.get("protocol", DEFAULT_LLM_PROTOCOL)
+            if not isinstance(proto, str) or proto.strip().lower() not in LLM_PROTOCOLS:
+                raise AssistantError("模型接口协议无效")
+            saved["LLM_PROTOCOL"] = proto.strip().lower()
             chat_model(settings=saved)
             await profile.verify(saved)
         elif group == "INTENT":

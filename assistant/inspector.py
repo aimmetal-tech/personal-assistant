@@ -39,7 +39,15 @@ def redact(value):
     if isinstance(value, list):
         return [redact(v) for v in value]
     if isinstance(value, dict):
-        if value.get("type") in ("image", "base64", "thinking", "redacted_thinking", "reasoning"):
+        if value.get("type") in (
+            "image",
+            "image_url",
+            "input_image",
+            "base64",
+            "thinking",
+            "redacted_thinking",
+            "reasoning",
+        ):
             return {"type": value["type"], "omitted": True}
         return {k: ("[已隐藏]" if SECRET.fullmatch(k) else redact(v)) for k, v in value.items()}
     return value
@@ -155,10 +163,13 @@ async def wire(request):
                     for k in (
                         "model",
                         "system",
+                        "instructions",
                         "messages",
+                        "input",
                         "tools",
                         "tool_choice",
                         "max_tokens",
+                        "max_output_tokens",
                         "stream",
                     )
                     if k in data

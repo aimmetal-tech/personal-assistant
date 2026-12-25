@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
@@ -55,22 +56,28 @@ def detect_protocol(url: str, protocol: str = "") -> str:
 def resolve_endpoint(base: str, protocol: str) -> str:
     url = base.rstrip("/")
     lower = url.lower()
+    parsed = httpx.URL(url)
+    path = parsed.path.rstrip("/")
+    has_version = bool(re.search(r"/v\d+$", path, re.IGNORECASE))
     if protocol == "dashscope":
         if lower.endswith(("/text-rerank", "/reranks", "/rerank")):
             return url
+        if path.lower() in ("", "/compatible-mode", "/compatible-mode/v1", "/apps/anthropic"):
+            origin = str(parsed.copy_with(path="/")).rstrip("/")
+            return origin + "/api/v1/services/rerank/text-rerank/text-rerank"
         return url + "/api/v1/services/rerank/text-rerank/text-rerank"
     if protocol == "cohere":
         if lower.endswith("/rerank"):
             return url
-        return url + "/rerank"
+        return url + ("/rerank" if has_version else "/v2/rerank")
     if protocol == "jina":
         if lower.endswith("/rerank"):
             return url
-        return url + "/rerank"
+        return url + ("/rerank" if has_version else "/v1/rerank")
     # bge / OpenAI-compatible / vLLM / SiliconFlow / TEI
     if lower.endswith(("/rerank", "/reranks")):
         return url
-    return url + "/rerank"
+    return url + ("/rerank" if has_version else "/v1/rerank")
 
 
 def _build_payload(

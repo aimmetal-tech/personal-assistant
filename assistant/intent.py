@@ -6,6 +6,7 @@ import time
 import httpx
 
 from assistant import AssistantError, inspector
+from assistant.endpoints import intent_url, normalize_base_url
 from assistant.outbound import PublicTransport
 from assistant.settings import UserSettings, service
 
@@ -21,15 +22,10 @@ Just reply with the chosen tag."""
 
 
 def endpoint(base, key):
-    try:
-        url = httpx.URL(base)
-    except httpx.InvalidURL:
-        raise AssistantError("意图识别服务地址格式无效") from None
-    if url.scheme != "https" or not url.host or url.userinfo or url.query or url.fragment:
-        raise AssistantError("请填写不含凭据和参数的 HTTPS 服务地址")
+    clean = normalize_base_url(base, https_only=True, error="意图识别服务地址格式无效")
     if not key.isascii() or not key.isprintable() or " " in key:
         raise AssistantError("意图识别 API 密钥格式无效")
-    return url
+    return httpx.URL(intent_url(clean))
 
 
 async def classify(query, has_advice, trace, calls, settings=None):
@@ -57,13 +53,13 @@ async def classify(query, has_advice, trace, calls, settings=None):
     start = time.perf_counter()
     try:
         async with httpx.AsyncClient(
-            base_url=url,
             timeout=5,
             trust_env=False,
+            follow_redirects=False,
             transport=PublicTransport() if isinstance(settings, UserSettings) else None,
         ) as client:
             response = await client.post(
-                "chat/completions",
+                str(url),
                 headers={"Authorization": "Bearer " + key},
                 json={"model": model, "messages": messages, "max_tokens": 8, "temperature": 0},
             )

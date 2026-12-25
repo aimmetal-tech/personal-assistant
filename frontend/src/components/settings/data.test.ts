@@ -1,13 +1,67 @@
 import { it, expect } from "vitest";
-import { changed, presets, selectProvider } from "./data";
+import { changed, presets, previewEndpoints, selectProvider } from "./data";
 import type { Config } from "@/lib/api";
 
 it("does not confuse a blank key with a replacement", () => {
-  const p = presets[0];
+  const p = presets[2];
   expect(changed({ ...p, key: "" }, p)).toBe(false);
   expect(changed({ ...p, key: "new" }, p)).toBe(true);
   expect(changed({ ...p, models: ["other"] }, p)).toBe(true);
-  expect(changed({ ...p, rerankPath: "/rerank" }, p)).toBe(true);
+  expect(changed({ ...p, protocol: "openai-responses" }, p)).toBe(true);
+});
+
+it("resolves standard OpenAI, Anthropic, Qianwen, and DeepSeek endpoints", () => {
+  expect(
+    previewEndpoints(
+      "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode",
+      "openai-completions",
+    ),
+  ).toEqual({
+    chat: "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions",
+    models:
+      "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/models",
+  });
+  expect(
+    previewEndpoints(
+      "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1",
+      "openai-responses",
+    ),
+  ).toEqual({
+    chat: "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/responses",
+    models:
+      "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/models",
+  });
+  expect(previewEndpoints("https://api.anthropic.com/v1", "anthropic")).toEqual(
+    {
+      chat: "https://api.anthropic.com/v1/messages",
+      models: "https://api.anthropic.com/v1/models",
+    },
+  );
+  expect(
+    previewEndpoints("https://api.deepseek.com", "openai-completions"),
+  ).toEqual({
+    chat: "https://api.deepseek.com/chat/completions",
+    models: "https://api.deepseek.com/models",
+  });
+  expect(
+    previewEndpoints("https://api.deepseek.com", "openai-responses"),
+  ).toEqual({
+    chat: "https://api.deepseek.com/responses",
+    models: "https://api.deepseek.com/models",
+  });
+  expect(previewEndpoints("https://api.deepseek.com", "anthropic")).toEqual({
+    chat: "https://api.deepseek.com/anthropic/v1/messages",
+    models: "https://api.deepseek.com/models",
+  });
+  expect(
+    previewEndpoints(
+      "https://open.bigmodel.cn/api/paas/v4",
+      "openai-completions",
+    ),
+  ).toEqual({
+    chat: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    models: "https://open.bigmodel.cn/api/paas/v4/models",
+  });
 });
 
 it("selects DeepSeek only for chat and Bailian defaults for intent and rerank", () => {
@@ -15,7 +69,7 @@ it("selects DeepSeek only for chat and Bailian defaults for intent and rerank", 
     settings: { LLM: {}, EMBEDDING: {}, INTENT: {}, RERANK: {} },
     catalog: {
       providers: [
-        { ...presets[0], id: "ds" },
+        { ...presets[2], id: "ds" },
         { ...presets[1], id: "bl" },
       ],
       bindings: {},

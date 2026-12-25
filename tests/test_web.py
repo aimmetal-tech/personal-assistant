@@ -563,14 +563,12 @@ async def test_provider_blank_key_survives_path_change_and_reopen(browser, saved
     draft = {
         **saved_provider,
         "key": "",
-        "chatPath": "/chat",
-        "apiPath": "/api",
-        "modelsPath": "/list",
+        "protocol": "openai-responses",
     }
     changed = await browser.put(path, json=draft)
     assert changed.is_success
     reopened = (await browser.get("/api/providers")).json()["providers"][0]
-    assert reopened["chatPath"] == "/chat" and "key" not in reopened
+    assert reopened["protocol"] == "openai-responses" and "key" not in reopened
     assert (await browser.put(path, json={**reopened, "name": "renamed", "key": ""})).is_success
     saved = settings.read_settings()
     assert (
@@ -578,7 +576,8 @@ async def test_provider_blank_key_survives_path_change_and_reopen(browser, saved
         == saved["LLM_API_KEY"]
         == "synthetic-original"
     )
-    assert saved["LLM_BASE_URL"] == "https://gateway.invalid/chat"
+    assert saved["LLM_BASE_URL"] == "https://gateway.invalid"
+    assert saved["LLM_PROTOCOL"] == "openai-responses"
 
 
 async def test_provider_detection_reuses_key_without_saving_draft(
@@ -587,15 +586,23 @@ async def test_provider_detection_reuses_key_without_saving_draft(
     seen = []
 
     async def send(self, request):
-        seen.append((str(request.url), request.headers["authorization"]))
+        seen.append(
+            (
+                str(request.url),
+                request.headers["authorization"],
+                request.headers.get("anthropic-version"),
+            )
+        )
         return httpx.Response(200, json={"data": [{"id": "test-model"}]})
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
     before = settings.read_settings()
-    draft = {**saved_provider, "modelsPath": "/new/models", "key": ""}
+    draft = {**saved_provider, "protocol": "anthropic", "key": ""}
     result = await browser.post("/api/providers/detect", json=draft)
     assert result.is_success and result.json() == {"models": ["test-model"]}
-    assert seen == [("https://gateway.invalid/new/models", "Bearer synthetic-original")]
+    assert seen == [
+        ("https://gateway.invalid/v1/models", "Bearer synthetic-original", "2023-06-01")
+    ]
     assert settings.read_settings() == before
 
 

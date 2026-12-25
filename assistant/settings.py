@@ -14,6 +14,7 @@ from assistant import AssistantError
 CONFIG = Path.home() / ".personal_assistant" / "config.json"
 ENV = Path(".env")
 DEFAULT_INTENT_MODEL = "tongyi-intent-detect-v3"
+DEFAULT_LLM_PROTOCOL = "anthropic"
 DEFAULT_PANEL = ("gpt-5.4-mini", "claude-haiku-5-5", "gemini-3.8-flash")
 
 # Mandatory Web embedding specification: Qianwen AI Platform Beijing pay-as-you-go.
@@ -24,7 +25,7 @@ QIANWEN_EMBEDDING_MODEL = "qwen3.7-text-embedding-flash"
 QIANWEN_EMBEDDING_DIM = 1024
 
 GROUPS = {
-    "LLM": ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"),
+    "LLM": ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_PROTOCOL"),
     "EMBEDDING": ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY", "EMBEDDING_MODEL", "OLLAMA_MODEL"),
     "INTENT": ("DASHSCOPE_BASE_URL", "DASHSCOPE_API_KEY", "DASHSCOPE_INTENT_MODEL"),
     "RERANK": ("RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL", "RERANK_PROTOCOL"),

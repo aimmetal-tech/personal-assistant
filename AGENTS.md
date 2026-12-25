@@ -22,10 +22,11 @@ digital-assistant/
 |           |   `-- NameChoices.tsx        对话内点选名字与自定义命名
 |           `-- settings/                  个人资料、重置夸夸、模型选择、服务商与独立草稿
 |-- tests/preview.py              独立回环登录预览与模拟对话、标题与连接测试（跳过公网 IP 判定）与千轮合成资料
-|-- assistant/outbound.py         公网地址校验及连接固定，Messages 使用 httpx2，其他服务使用 httpx
+|-- assistant/outbound.py         公网地址校验及连接固定，Anthropic Messages 使用 httpx2，OpenAI 及其他服务使用 httpx
+|-- assistant/endpoints.py        统一 Base URL 校验、智能 /v1 规范化、DeepSeek 适配与多协议 Endpoint 派生
 |-- web/profile.py                个人资料、引导进度、双图识别验证、旁聊自动标题、开场与命名回复生成、命名识别
-|-- web/providers.py              服务商库与模型列表
-|-- tests/test_providers.py       密钥、绑定、双客户端出站验证与 Messages SDK 流式回归
+|-- web/providers.py              服务商库（Base URL + 协议）、模型列表检测与旧四路径配置迁移
+|-- tests/test_providers.py       密钥、绑定、Endpoint 规范化、多协议流式与双客户端出站回归
 |-- deploy/rsshub/                独立 RSSHub、Redis、Browserless 部署及受限桥接代理
 |-- deploy/backup/                华为云每日 SQLite 备份服务和定时器
 |-- deploy/scripts/rehearse.sh    断网容器内模拟切换、恢复并检查真实 SQLite 副本
@@ -99,7 +100,7 @@ digital-assistant/
 |   |-- graph.py                  LangGraph 节点、工具循环、Web 活动状态与资料注入和压缩后重新检索共享记忆
 |   |-- timeline.py               多对话迁移、完整消息序列、web_messages_fts/向量索引、按请求、回复和附件过滤 redacted_turns 与中断恢复
 |   |-- intent.py                 意图服务配置校验与单标签分类，只决定 Web 建议检索
-|   |-- model.py                  默认与 DeepSeek 官方聊天配置、Messages 流式阶段、完整工具参数和分步用量
+|   |-- model.py                  Anthropic Messages / OpenAI Chat Completions / OpenAI Responses 对话配置、流式阶段、完整工具参数和分步用量
 |   |-- embeddings.py             Ollama 与远程嵌入、千问 1024 维最小合成验证、向量校验和模型标识
 |   |-- context.py                完整执行组、页面快照和引用预算、Web 回复策略、滑动窗口和增量摘要
 |   |-- memory.py                 双路 observe 30+30→10 对齐与 recall 50+50→20→5、按活跃空间校验 CLI 读写、版本/有效期/重复来源与语义遗忘

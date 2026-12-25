@@ -42,6 +42,7 @@ import {
   type Config,
   type Catalog,
   type Group,
+  type LlmProtocol,
   type Provider,
 } from "@/lib/api";
 import {
@@ -51,7 +52,10 @@ import {
   binding,
   changed,
   labels,
+  llmProtocolLabels,
+  llmProtocols,
   presets,
+  previewEndpoints,
   rerankProtocols,
   selectProvider,
   type Binding,
@@ -135,8 +139,18 @@ export function Settings({
     [status, note] = useState("");
   const { providers } = c.catalog;
   const group = tab in labels ? (tab as Group) : null;
+  const selectableProviders =
+    group === "INTENT"
+      ? providers.filter((p) => p.protocol !== "anthropic")
+      : providers;
   const model = group ? (drafts[group] ?? binding(c, group)) : null;
   const current = providers.find((p) => p.id === model?.provider);
+  const endpointPreview = draft
+    ? previewEndpoints(draft.url, draft.protocol)
+    : null;
+  const urlPlaceholder =
+    llmProtocols.find(([id]) => id === draft?.protocol)?.[2] ??
+    "https://api.example.com";
   function dirty(t: Tab) {
     if (t === "profile")
       return fields.some(([k]) => values[k] !== c.profile.fields[k]);
@@ -337,11 +351,7 @@ export function Settings({
     )
       void save(true);
   }
-  function field(
-    k: "name" | "url" | "chatPath" | "apiPath" | "modelsPath" | "rerankPath",
-    title: string,
-    placeholder = "",
-  ) {
+  function field(k: "name" | "url", title: string, placeholder = "") {
     return (
       draft && (
         <label className="field">
@@ -357,7 +367,7 @@ export function Settings({
                 ...draft,
                 [k]: e.target.value,
                 ...(addressChanged && { key: "" }),
-                ...((addressChanged || k === "modelsPath") && { models: [] }),
+                ...(addressChanged && { models: [] }),
               });
               note("");
             }}
@@ -462,7 +472,12 @@ export function Settings({
                       >
                         <Box className="size-5 shrink-0" />
                         <div className="flex-1 truncate">
-                          <b>{p.name}</b>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <b className="truncate">{p.name}</b>
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                              {llmProtocolLabels[p.protocol] ?? p.protocol}
+                            </span>
+                          </div>
                           <div className="truncate text-xs mt-1 text-muted-foreground">
                             {p.url}
                           </div>
@@ -515,7 +530,43 @@ export function Settings({
                       )}
                     </div>
                     {field("name", "服务商名称")}
-                    {field("url", "API 地址", "https://api.example.com")}
+                    <label className="field">
+                      接口协议
+                      <select
+                        className="border h-10 px-3 rounded-lg bg-background"
+                        value={draft.protocol}
+                        onChange={(e) => {
+                          edit({
+                            ...draft,
+                            protocol: e.target.value as LlmProtocol,
+                          });
+                          note("");
+                        }}
+                      >
+                        {llmProtocols.map(([id, label]) => (
+                          <option value={id} key={id}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {field("url", "API 地址", urlPlaceholder)}
+                    {endpointPreview && (
+                      <div className="rounded-xl border bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
+                        <div className="break-all">
+                          对话接口：
+                          <code className="text-foreground">
+                            {endpointPreview.chat}
+                          </code>
+                        </div>
+                        <div className="break-all">
+                          模型列表：
+                          <code className="text-foreground">
+                            {endpointPreview.models}
+                          </code>
+                        </div>
+                      </div>
+                    )}
                     <div className="field">
                       <label htmlFor="api-key">API Key</label>
                       <div className="relative">
@@ -544,25 +595,6 @@ export function Settings({
                         </button>
                       </div>
                     </div>
-                    <details>
-                      <summary className="text-sm text-muted-foreground cursor-pointer">
-                        接口路径
-                      </summary>
-                      <div className="grid gap-3 mt-3">
-                        {field(
-                          "chatPath",
-                          "Anthropic 基础路径",
-                          "留空使用根地址",
-                        )}
-                        {field("apiPath", "OpenAI 兼容基础路径")}
-                        {field("modelsPath", "模型列表路径")}
-                        {field(
-                          "rerankPath",
-                          "重排接口路径",
-                          "/v1/rerank 或百炼重排路径",
-                        )}
-                      </div>
-                    </details>
                     <div className="flex items-center gap-3">
                       {detectButton(draft)}
                       <span className="text-muted-foreground text-xs">
@@ -678,13 +710,18 @@ export function Settings({
                           ? "当前使用本机配置"
                           : "选择服务商"}
                       </option>
-                      {providers.map((p) => (
+                      {selectableProviders.map((p) => (
                         <option value={p.id} key={p.id}>
                           {p.name}
                         </option>
                       ))}
                     </select>
                   </label>
+                  {group === "INTENT" && (
+                    <p className="text-xs text-muted-foreground">
+                      意图识别仅支持 OpenAI 兼容协议的服务商。
+                    </p>
+                  )}
                   {group === "LLM" && (
                     <>
                       <p className="text-xs text-muted-foreground">
@@ -1023,7 +1060,7 @@ export function Settings({
               draft.id === c.catalog.bindings.LLM &&
               dirty(tab) && (
                 <p className="text-xs text-muted-foreground">
-                  修改密钥或对话地址会重新发送两张合成图片测试，产生模型用量。
+                  修改密钥、协议或对话地址会重新发送两张合成图片测试，产生模型用量。
                 </p>
               )}
             {dirty(tab) && (

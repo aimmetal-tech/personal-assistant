@@ -531,3 +531,30 @@ async def test_review1_cli_active_space_after_expiry(tmp_path):
     with closing(Memory(path, new)) as m:
         assert m.active()[1]["model"] == "new"
         assert m.db.execute("SELECT count(*) FROM fact_vectors WHERE fact_id=1").fetchone()[0] == 2
+
+
+def test_backfill_status_handles_legacy_memory_without_expiry_table(tmp_path):
+    mem = tmp_path / "memory.sqlite"
+    with closing(sqlite3.connect(mem)) as db, db:
+        db.executescript("""
+        CREATE TABLE facts(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, scope TEXT NOT NULL,
+          value TEXT NOT NULL, source TEXT NOT NULL, fingerprint TEXT NOT NULL,
+          labels TEXT NOT NULL, embedding BLOB NOT NULL, model TEXT NOT NULL);
+        CREATE TABLE processed(source TEXT PRIMARY KEY, digest TEXT NOT NULL, revoked INTEGER NOT NULL);
+        """)
+        db.execute(
+            "INSERT INTO facts(key,scope,value,source,fingerprint,labels,embedding,model) VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "习惯",
+                "通用",
+                "早起",
+                "s1",
+                "fp1",
+                "[]",
+                np.array([1.0, 0.0], dtype=np.float32).tobytes(),
+                "old",
+            ),
+        )
+    status = backfill_status(tmp_path, "new", 1024)
+    assert status["total"] == 1 and status["done"] == 0 and status["ready"] is False

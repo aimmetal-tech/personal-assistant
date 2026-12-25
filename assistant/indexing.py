@@ -136,6 +136,7 @@ def delete_vec_rows(db: sqlite3.Connection, table: str, rowids: list[int]) -> No
 def migrate_memory_db(db: sqlite3.Connection, lexicon: set[str] | None = None) -> None:
     """Upgrade memory.sqlite locally using only existing text and compatible BLOBs."""
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS expiry(fact_id INTEGER PRIMARY KEY, until REAL);
     CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(tokens);
     CREATE TABLE IF NOT EXISTS fact_vectors(
       fact_id INTEGER NOT NULL,
@@ -148,6 +149,8 @@ def migrate_memory_db(db: sqlite3.Connection, lexicon: set[str] | None = None) -
     CREATE TABLE IF NOT EXISTS index_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS index_migrations(name TEXT PRIMARY KEY);
     """)
+    if not _available(db, "facts"):
+        return
     if db.execute("SELECT 1 FROM index_migrations WHERE name='hybrid_memory_v1'").fetchone():
         return
     rows = db.execute(
@@ -453,31 +456,32 @@ def backfill_status(root: Path, model_id: str, dim: int) -> dict:
         with closing(sqlite3.connect(mem)) as db:
             db.row_factory = sqlite3.Row
             migrate_memory_db(db)
-            active_ids = [
-                r["id"]
-                for r in db.execute(
-                    "SELECT id, source FROM facts WHERE id IN ("
-                    "SELECT MAX(id) FROM facts WHERE id NOT IN "
-                    "(SELECT fact_id FROM expiry WHERE until<=?) GROUP BY key, scope)",
-                    (now,),
-                )
-                if r["source"] not in revoked
-            ]
-            mem_total = len(active_ids)
-            if active_ids:
-                done_ids = {
-                    r[0]
+            if _available(db, "facts"):
+                active_ids = [
+                    r["id"]
                     for r in db.execute(
-                        "SELECT fact_id FROM fact_vectors WHERE model=? AND dim=?",
-                        (model_id, dim),
+                        "SELECT id, source FROM facts WHERE id IN ("
+                        "SELECT MAX(id) FROM facts WHERE id NOT IN "
+                        "(SELECT fact_id FROM expiry WHERE until<=?) GROUP BY key, scope)",
+                        (now,),
                     )
-                }
-                mem_done = sum(1 for fid in active_ids if fid in done_ids)
-                space_ready = (
-                    get_meta(db, "active_model") == model_id
-                    and get_meta(db, "active_dim") == str(dim)
-                    and mem_done == mem_total
-                )
+                    if r["source"] not in revoked
+                ]
+                mem_total = len(active_ids)
+                if active_ids:
+                    done_ids = {
+                        r[0]
+                        for r in db.execute(
+                            "SELECT fact_id FROM fact_vectors WHERE model=? AND dim=?",
+                            (model_id, dim),
+                        )
+                    }
+                    mem_done = sum(1 for fid in active_ids if fid in done_ids)
+                    space_ready = (
+                        get_meta(db, "active_model") == model_id
+                        and get_meta(db, "active_dim") == str(dim)
+                        and mem_done == mem_total
+                    )
     domains["memory"] = {"total": mem_total, "done": mem_done, "ready": space_ready}
 
     # 2. history
@@ -577,6 +581,8 @@ async def _backfill_memory(
     with closing(sqlite3.connect(mem)) as db:
         db.row_factory = sqlite3.Row
         migrate_memory_db(db, lexicon=lex)
+        if not _available(db, "facts"):
+            return {"embedded": 0, "switched": False, "paused": False}
 
     while True:
         if should_pause and should_pause():
