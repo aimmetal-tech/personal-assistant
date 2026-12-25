@@ -39,31 +39,20 @@ async def run(base, version, reports):
     from langchain_core.tools import StructuredTool
 
     if version == "current":
-        from assistant.context.messages import estimate, render
-    else:
-        from assistant.context import estimate, render
-    if version == "current":
         from assistant.agent.graph import Assistant
-    else:
-        from assistant.graph import Assistant
-
-    if version == "current":
+        from assistant.context.messages import estimate, render
+        from assistant.conversations.page import PageContext
+        from assistant.conversations.timeline import Timeline
         from assistant.memory.facts import Memory
-    else:
-        from assistant.memory import Memory
-
-    if version == "current":
         from assistant.models.settings import UserSettings
     else:
+        from assistant.graph import Assistant
         from assistant.settings import UserSettings
-    if version == "current":
-        from assistant.conversations.timeline import Timeline
-    else:
         from assistant.timeline import Timeline
-    from evals.timeline_probe import FixedReply
 
-    if version == "current":
-        from assistant.conversations.page import PageContext
+        from assistant.context import estimate, render
+        from assistant.memory import Memory
+    from evals.timeline_probe import FixedReply
 
     class Script(FixedReply):
         summary_input = 0

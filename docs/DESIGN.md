@@ -2,49 +2,32 @@
 
 ## 后端模块边界
 
-- application 只负责启动、生命周期、统一账号校验与路由注册，保留 web 和 web-production 命令。
-- 账号模块提供已配置用户列表与整理开关，认证模块核验 SSE 会话。
-- 模型协议选择客户端，network 仅管理连接固定和出站限制。
-- 会话标题写入、列表、消息定位统一归会话模块，Web 不直接查询会话表。
-- chat 负责发送与 SSE，保留 pending 清理、会话锁及操作回放。
-- Web 会话接口管理分页、重命名与删除，保留并发会话约束。
-- reset 负责清除与恢复，保留重置意图、模型和授权状态。
-- onboarding 管理资料、问候与引导完成，用户消息日期由 conversations 提供。
-- settings 集中模型与服务商操作，向量保存和授权检测共享个人配置更新。
-- Web 索引调度管理补建任务，通知和查询共用状态快照。
-- Web 订阅接口和日报调度归 subscriptions，复用主会话锁。
-- Web 检查器接口与聊天请求处理分离。
-- Web 文档接口仅处理会话内上传、下载与预览。
-- 聊天并发、账号请求、SSE 监听和标题任务均随应用实例创建与释放。
-- accounts 管理账号配置和生产 Worker，保留 python -m web.accounts。
-- auth 包管理登录会话、账号表及旧密码列迁移。
-- agent 拥有图与工具授权，cli 负责终端交互和自检，Assistant 根包仅保留异常与命令入口。
-- insights 负责归纳与在线建议，memory-worker 保留原命令。
-- mcp_server 通过包入口保留 stdio 命令，客户端和写事务分开。
-- documents 管理文件和 Office 资源，附件访问授权由 Timeline 核实。
-- conversations 统一消息存档、页面与回查，图不再查询会话表。
-- memory.maintenance 统一补建后复查，保留 Web、生产与本机后台的门槛和锁。
-- memory 拥有事实、遗忘可见性和跨库补建，检索原语不再依赖会话或隐私状态。
-- checkpoints 统一初始化会话库与旧版排除记录迁移，保留触发器和事务顺序。
-- 检索原语归 retrieval，冻结排序复算入口随迁。
-- context 拥有消息序列化、轮次分组和预算。
-- 联网查询归 search，保留调用额度与账号密钥规则。
-- 模型协议与验证归 models，公网校验归 network，核心不再导入 Web 资料或 CLI。
-- 检查器归入 inspection，保留脱敏、清理与请求采集。
-- 固定 HTTP 方法及路径、MCP 与 Web 工具参数，限制订阅 ORM 的访问边界。
+Assistant 与 Web 各自按业务能力组织。目录见 [AGENTS](../AGENTS.md)。Web 组装应用并调用 Assistant，Assistant 不导入 Web。新增能力先确定数据所有者和事务边界，再确定公开操作。入口模块不向其他功能提供业务实现。
+
+| 变化原因 | 所有者与约束 |
+|---|---|
+| 对话和工具 | agent 组织节点，execution 在调用前校验授权并登记操作。context 负责消息和预算。MCP 通过原有 stdio 命令提供日程、待办与笔记。 |
+| 会话和文档 | conversations 管消息、来源、标题、回执和附件授权。checkpoints 管旧库初始化与迁移。documents 管版本、Office 操作和技能资源。 |
+| 记忆和建议 | memory 维护事实、遗忘可见性和跨库补建。retrieval 提供索引与排序原语。insights 负责归纳、证据、分类和在线复核。 |
+| 模型和网络 | models 负责配置、协议、授权签名和错误脱敏。network 负责公网校验与连接固定。inspection 负责检查记录。 |
+| Web 请求 | application 统一身份、实例检查和错误响应。accounts 管配置互斥，auth 管会话，chat 管会话锁、活动和 SSE。独立的标题、日报和索引任务由 lifespan 统一取消与回收。 |
+| 模型设置 | Web settings 保持保存和测试的不同响应与授权语义。只保存账号原始配置，后台复查使用运行时配置。 |
+
+三个后台入口在原来各自的锁与授权检查下调用 memory.maintenance.advance_account。补建期间按批检查配置，暂停或快照变化时结束本轮。Web 在仅向量验证通过时仍可补建，识图资格限制其遗忘核验。独立 Worker 继续按照原有条件决定是否归纳。
+
 ## 统一混合检索与语义遗忘（七条业务线）
 
 ![统一两阶段混合检索内核与运行模式](figures/hybrid_core.svg)
 
 - **配置与运行模式**：新版 Web 强制配置自选对话模型与千问 AI 平台北京地域按量 Embedding Key（固定 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/embeddings`、`qwen3.7-text-embedding-flash`、1024 维，禁止 Token Plan 密钥和端点），不再有“仅聊天模型”的常规 Web 配置。可选 Cross-Encoder 重排（`assistant/models/rerank.py` 适配百炼 `gte-rerank`、BGE、Cohere、Jina，复用公网校验与连接固定、禁止重定向、超时自动回退标准模式）。CLI 与离线评测继续兼容本机 Ollama 及既有远程嵌入配置。
-- **共享内核与无损迁移**：`assistant/retrieval/lexical.py` 实现纯 Python 中文双向最大匹配分词（按账号隔离 `labels`/标题词典、保留编号与专名、减少相邻双字产生的伪词）、安全 FTS5 `MATCH` 与 ~600 字/80 重叠切块；`assistant/retrieval/ranking.py` 声明 `sqlite-vec` 直接依赖，先按账号、会话、可见性、有效版本与遗忘状态前置过滤再取 Top-K（扩展不可用时无感回退 NumPy），以 `rrf_merge(k=60)` 与精确专名保留位融合，保留旧 `terms/candidates/Score/rank/eligible` 供冻结审计复算；`assistant/retrieval/indexing.py` 执行零外部请求的幂等本地结构迁移、无损多空间暂存切换（完整校验后原子切换，禁止跨空间混用）以及可暂停/重启/断点续跑的后台分批补建。
+- **共享内核与无损迁移**：`assistant/retrieval/lexical.py` 实现纯 Python 中文双向最大匹配分词（按账号隔离 `labels`/标题词典、保留编号与专名、减少相邻双字产生的伪词）、安全 FTS5 `MATCH` 与 ~600 字/80 重叠切块；`assistant/retrieval/ranking.py` 声明 `sqlite-vec` 直接依赖，先按账号、会话、可见性、有效版本与遗忘状态前置过滤再取 Top-K（扩展不可用时无感回退 NumPy），以 `rrf_merge(k=60)` 与精确专名保留位融合，保留旧 `terms/candidates/Score/rank/eligible` 供冻结审计复算；`assistant/retrieval/indexing.py` 执行零外部请求的幂等本地结构迁移，assistant/memory/backfill.py 负责无损多空间暂存切换（完整校验后原子切换，禁止跨空间混用）以及可暂停/重启/断点续跑的后台分批补建。
 - **七条业务线**：
-  1. **长期记忆（`memory.py`）**：`observe` 双路各 30 → RRF 10 对齐 `key/scope`；`recall` 双路各 50 → 融合 20（含精确专名保留位，解决 61 条样本中向量第 61 名精确课程代号 `CS4417` 跌落问题）→ 可选精排门控 Top-5，移除线上 `/peak` 与模型名特判。
-  2. **Web 主动建议（`insights.py`）**：保留语义意图分类与正常工具边界；结论与关联标题 BM25 + 归纳向量各 20 → RRF 15 → 按对象标题、归纳与逐字引文精排最多 2 条；删除线上 `SequenceMatcher` 与固定 `+0.1` 加分；追问仅用上轮已注入签名与原问题向量复核，失效绝不替换。
-  3. **会话历史回查（`history.py`、`timeline.py`）**：`checkpoints.sqlite` 索引 `done` 消息、工具记录与已发布 `digest:*`；`history_search` 前置会话作用域与 `digests_only`，每个窗口从未处理记录中双路各取 30 条，融合 15 条并独立精排。按窗口顺序拼接，`offset` 每次取 10 条。数据和评分不变时，下一窗口不能改变上一窗口的顺序。空查保持时间倒序。
-  4. **MCP 笔记搜索（`mcp_server.py`、`tools.py`）**：`tools.sqlite` 同事务维护 `notes`、`notes_fts`（BM25F 标题:正文 = 2:1）与 600/80 分块；分块向量按 `note_id` MaxSim 聚合，双路各 30 融合与可选精排，返回最匹配段落摘要；MCP 按账号经 `env` 取配置（密钥绝不进命令行与日志），向量临时故障优雅降级 BM25。
-  5. **语义遗忘（`forgetting.py`）**：先立即撤销事实、重复、遗忘指令、`web_sources` 与 `web_advice` 确定项；再对历史、附件名与派生证据执行 BM25 Top-50 ∪ Vector Top-50 高召回并集（不经 RRF 截断），经可选重排调整核验顺序与聊天模型结构化二分类区分“相关话题”（如“九月算法课表”保留）与“实质复述”（如“上午9:00刷题”拦截）。模型请求前在记忆事务中通过附加的检查点库登记 `forget_tasks` 与分任务的 `forget_targets`，只存事实描述、来源 ID 和对象版本，不复制候选正文。向量扫描中断时先隔离扫描范围，完成后收窄到两路并集，核验命中项写入 `redacted_turns`：用户仍可手动翻看可疑记录，助理在上下文、工具回查、页面引用/附件、摘要、重放、建议、后台证据、日报、索引补建九处全拦截，服务恢复后跨重启幂等续跑并恢复无关项；一次性迁移旧 `exclusions` 不复活旧偏好，移除线上 `topic_keys` 碰撞扫描，清空检查器，保留业务原件与后续独立重学。
-  6. **后台记忆整理（`evidence.py`、`dreams.py`）**：`dreams.sqlite` 增量缓存 `source_cache` 来源版本与向量；结构化 `event_id` 强边 + 跨来源向量 kNN + BM25 产边并语义提纯，BFS 最多 10 条，选择与 `validate()` 复用同一提纯图，去除手工 `NOISE` 停用词表。
+  1. **长期记忆（`assistant/memory/facts.py`）**：`observe` 双路各 30 → RRF 10 对齐 `key/scope`；`recall` 双路各 50 → 融合 20（含精确专名保留位，解决 61 条样本中向量第 61 名精确课程代号 `CS4417` 跌落问题）→ 可选精排门控 Top-5，移除线上 `/peak` 与模型名特判。
+  2. **Web 主动建议（`assistant/insights/selection.py`）**：保留语义意图分类与正常工具边界；结论与关联标题 BM25 + 归纳向量各 20 → RRF 15 → 按对象标题、归纳与逐字引文精排最多 2 条；删除线上 `SequenceMatcher` 与固定 `+0.1` 加分；追问仅用上轮已注入签名与原问题向量复核，失效绝不替换。
+  3. **会话历史回查（`assistant/conversations/history.py`、`assistant/conversations/timeline.py`）**：`checkpoints.sqlite` 索引 `done` 消息、工具记录与已发布 `digest:*`；`history_search` 前置会话作用域与 `digests_only`，每个窗口从未处理记录中双路各取 30 条，融合 15 条并独立精排。按窗口顺序拼接，`offset` 每次取 10 条。数据和评分不变时，下一窗口不能改变上一窗口的顺序。空查保持时间倒序。
+  4. **MCP 笔记搜索（`assistant/mcp_server/server.py`、`assistant/mcp_server/client.py`）**：`tools.sqlite` 同事务维护 `notes`、`notes_fts`（BM25F 标题:正文 = 2:1）与 600/80 分块；分块向量按 `note_id` MaxSim 聚合，双路各 30 融合与可选精排，返回最匹配段落摘要；MCP 按账号经 `env` 取配置（密钥绝不进命令行与日志），向量临时故障优雅降级 BM25。
+  5. **语义遗忘（`assistant/memory/forgetting.py`）**：先立即撤销事实、重复、遗忘指令、`web_sources` 与 `web_advice` 确定项；再对历史、附件名与派生证据执行 BM25 Top-50 ∪ Vector Top-50 高召回并集（不经 RRF 截断），经可选重排调整核验顺序与聊天模型结构化二分类区分“相关话题”（如“九月算法课表”保留）与“实质复述”（如“上午9:00刷题”拦截）。模型请求前在记忆事务中通过附加的检查点库登记 `forget_tasks` 与分任务的 `forget_targets`，只存事实描述、来源 ID 和对象版本，不复制候选正文。向量扫描中断时先隔离扫描范围，完成后收窄到两路并集，核验命中项写入 `redacted_turns`：用户仍可手动翻看可疑记录，助理在上下文、工具回查、页面引用/附件、摘要、重放、建议、后台证据、日报、索引补建九处全拦截，服务恢复后跨重启幂等续跑并恢复无关项；一次性迁移旧 `exclusions` 不复活旧偏好，移除线上 `topic_keys` 碰撞扫描，清空检查器，保留业务原件与后续独立重学。
+  6. **后台记忆整理（`assistant/insights/evidence.py`、`assistant/insights/worker.py`）**：`dreams.sqlite` 增量缓存 `source_cache` 来源版本与向量；结构化 `event_id` 强边 + 跨来源向量 kNN + BM25 产边并语义提纯，BFS 最多 10 条，选择与 `validate()` 复用同一提纯图，去除手工 `NOISE` 停用词表。
   7. **每日资讯兴趣（`assistant/subscriptions/delivery.py`）**：以 `background`、`goals`、`focus` 检索活跃 `key + scope + value`，双路各 15 → RRF 4（故障回退 BM25 4，不调重排），参与首次自动选源与日报生成。
 - **检查器与离线对照**：检查器展示脱敏双路排名、RRF、重排分与实际降级状态；离线 `uv run --locked python -m evals.hybrid_probe` 输出同义、伪词、专名 61 条、相邻实体、同义遗忘五组合成对照（不含付费调用，真实在线阈值与语义覆盖仍需接通真实模型复验）。
 

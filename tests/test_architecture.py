@@ -97,3 +97,63 @@ async def test_event_queue_is_per_instance_and_resyncs_after_overflow(tmp_path, 
     assert await event() == {"type": "reset"}
     assert await anext(stream, None) is None
     assert not app.state.events.listeners
+
+
+def test_feature_dependencies():
+    from graphlib import TopologicalSorter
+    from importlib.util import resolve_name
+
+    roots = {"assistant": {"__init__.py", "__main__.py"}, "web": {"__init__.py"}}
+    graph = TopologicalSorter()
+    for package, allowed in roots.items():
+        root = ROOT / package
+        assert {p.name for p in root.glob("*.py")} == allowed
+        for path in root.rglob("*.py"):
+            parts = path.relative_to(ROOT).parts
+            feature = ".".join(parts[:2]) if len(parts) > 2 else package
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
+                if isinstance(node, ast.Import):
+                    targets = [item.name for item in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    parent = ".".join(parts[:-1])
+                    module = resolve_name("." * node.level + (node.module or ""), parent)
+                    targets = [module + "." + item.name for item in node.names]
+                else:
+                    continue
+                for target in targets:
+                    top, _, rest = target.partition(".")
+                    if top not in roots:
+                        continue
+                    assert not (package == "assistant" and top == "web"), (path, target)
+                    if feature != "assistant.subscriptions":
+                        assert target.split(".")[:3] != [
+                            "assistant",
+                            "subscriptions",
+                            "_storage",
+                        ], (path, target)
+                    if not rest or target in {"assistant.AssistantError", "web.STATIC"}:
+                        continue
+                    dep = rest.split(".")[0]
+                    assert (ROOT / top / dep / "__init__.py").exists(), (path, target)
+                    dest = f"{top}.{dep}"
+                    assert "__main__" not in target.split("."), (path, target)
+                    if dest == feature:
+                        continue
+                    if feature not in roots:
+                        assert dest not in {"assistant.cli", "web.application"}, (path, target)
+                        graph.add(feature, dest)
+    graph.prepare()
+
+
+def test_cli_and_web_entrypoints():
+    import tomllib
+    from importlib import import_module
+
+    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"][
+        "scripts"
+    ]
+    for name in ("web", "web-production", "memory-worker"):
+        module, func = scripts[name].split(":")
+        assert callable(getattr(import_module(module), func))
+    for name in ("assistant", "assistant.mcp_server", "web.accounts"):
+        assert (ROOT.joinpath(*name.split(".")) / "__main__.py").is_file()

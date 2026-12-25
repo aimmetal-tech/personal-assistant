@@ -18,19 +18,15 @@ async def run(mode, base):
     from langchain_core.messages import AIMessage
     from langchain_core.tools import StructuredTool
 
-    if mode != "baseline":
-        from assistant.agent.graph import Assistant
-    else:
+    if mode == "baseline":
         from assistant.graph import Assistant
-
-    if mode != "baseline":
-        from assistant.memory.facts import Memory
-    else:
-        from assistant.memory import Memory
-    if mode != "baseline":
-        from assistant.conversations.timeline import Timeline
-    else:
         from assistant.timeline import Timeline
+
+        from assistant.memory import Memory
+    else:
+        from assistant.agent.graph import Assistant
+        from assistant.conversations.timeline import Timeline
+        from assistant.memory.facts import Memory
     from evals.timeline_probe import FixedEmbedding, FixedReply
 
     class Model(FixedReply):

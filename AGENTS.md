@@ -93,13 +93,13 @@ uv run --locked ruff format --check .
 - 对话模型用两张合成图片验证。Web 向量固定为千问北京按量 `qwen3.7-text-embedding-flash`，1024 维，禁用 Token Plan。旧账号补测，签名失效后重新验证。向量验证通过并获用户确认后才可补建旧资料。补建暂停或配置变化时结束本轮，不沿用旧配置续跑遗忘。后台整理前复核实际配置、验证和授权，只读原始资料，独立写入归纳库。
 - 「设置 → 个人资料 → 重置夸夸」须二次确认，仅在隔离资料上测试。清除当前用户的助理资料、订阅、文件与业务库（含记忆和归纳），保留登录账号、模型和服务商配置、模型密钥、有效验证与后台整理开关，随后重新引导。
 
+## 后端模块边界
+
+- 新功能放在 assistant 或 web 对应业务目录。Assistant 不导入 Web，业务不依赖启动入口，跨功能依赖不得成环。迁移时同步更新 tests/test_architecture.py 和实际调用点。
 - 会话标题、列表及消息定位的 SQL 归 assistant/conversations，Web 通过会话操作获取。
-
-- models 选择模型协议与 HTTP 客户端；network 只提供出站连接。
-
+- models 选择模型协议与 HTTP 客户端，network 只提供出站连接。
 - 账号列表与后台开关归 web/accounts，SSE 会话有效性查询归 web/auth。
-
-- Docker 构建仅包含 assistant 与 web 下的 Python 源码及 documents/skills 中的 SKILL.md。
+- Docker 后端源码白名单覆盖两包的嵌套 Python 文件和 documents/skills 中的 SKILL.md。打包后检查安装环境中的入口及资源。
 
 ## 订阅与日报
 
