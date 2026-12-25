@@ -4,7 +4,7 @@
 
 在短历史任务上，记忆提取和构建成本超过了减少历史输入的收益。另在 20 道公开题的证据检索抽测中，加入关键词和实体匹配，平均 Recall@5 从 78.17% 提高到 89.00%。
 
-[首轮汇总](results/summary.json) · [逐任务计数](results/tasks.csv) · [公开题计数](results/public.csv) · [上下文实验计数](results/context.csv) · [复现入口](../README.md)
+[首轮汇总](results/summary.json) · [逐任务计数](results/tasks.csv) · [公开题计数](results/public.csv) · [上下文实验计数](results/context.csv) · [复现入口](DEVELOPMENT.md#复现早期记忆评测)
 
 ## 1. 自建跨会话任务
 

@@ -122,7 +122,7 @@ A、B 和长对话不使用嵌入请求。公开题 `af082822` 有一个 8 条�
 | `context-1797699139071488396` | [422ccde](https://github.com/aimmetal-tech/personal-assistant/tree/422ccde) | `evals.context_probe` |
 | `holdout-1797699318091057203` | [e8be5c7](https://github.com/aimmetal-tech/personal-assistant/tree/e8be5c7) | `evals.run --suite holdout --variants C --workers 3` |
 
-按 [README](../README.md) 设置服务、准备数据，每个版本先执行 `uv sync --locked`。表中命令前加 `uv run --locked python -m`。使用 [059cfab](https://github.com/aimmetal-tech/personal-assistant/tree/059cfab) 或当前汇总工具，将五个新目录传给 `evals.report`，追加 `--audit-ranks`。原始日志、向量缓存和数据库只在运行机器上保留。使用仓库内的脱敏表可离线核对总数、分母与名次变化，重新判定原始快照则需要本机运行记录。
+按 [开发指南](DEVELOPMENT.md) 设置服务、准备数据，每个版本先执行 `uv sync --locked`。表中命令前加 `uv run --locked python -m`。使用 [059cfab](https://github.com/aimmetal-tech/personal-assistant/tree/059cfab) 或当前汇总工具，将五个新目录传给 `evals.report`，追加 `--audit-ranks`。原始日志、向量缓存和数据库只在运行机器上保留。使用仓库内的脱敏表可离线核对总数、分母与名次变化，重新判定原始快照则需要本机运行记录。
 
 ## 6. 从 DeepSeek 切换到 Qwen 后的变化
 

@@ -114,7 +114,7 @@ B 的三次失败均发生在用户要求遗忘后。`forget-3-1` 和 `forget-4-
 
 公开题复用 `60443f4` 的 `public-1797698658277874580`，原始记录的向量服务标识与本轮一致。两份公开题表逐字节相同。首轮 `63d5924` 尚无专用开关，当时仅为运行进程设置官方聊天凭据、`LLM_BASE_URL=https://api.deepseek.com`、`LLM_MODEL=deepseek-flash`。当前版本直接使用 `DEEPSEEK_API_KEY` 和 `--deepseek`，无需更改默认聊天变量。
 
-按 [README](../README.md) 配置嵌入服务，执行以下命令复验当前代码。去掉三条模型命令的 `--deepseek` 可改用默认聊天服务。复验与首轮分目录保存。
+按 [命令行启动](DEVELOPMENT.md#命令行启动) 配置嵌入服务，执行以下命令复验当前代码。去掉三条模型命令的 `--deepseek` 可改用默认聊天服务。复验与首轮分目录保存。
 
 ```powershell
 uv sync --locked

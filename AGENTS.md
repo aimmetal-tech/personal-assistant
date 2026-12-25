@@ -2,7 +2,7 @@
 
 ## 接手与交付
 
-先读 [交接](docs/HANDOFF.md) 和 [清单](docs/CHECKLIST.md)，交付时同步实际完成和待验证内容。架构见 [设计](docs/DESIGN.md)，运行与评测见 [README](README.md)，部署、备份、Office 渲染和 RSSHub 见 [部署说明](docs/DEPLOYMENT.md)。
+先读 [交接](docs/HANDOFF.md) 和 [清单](docs/CHECKLIST.md)，交付时同步实际完成和待验证内容。架构见 [设计](docs/DESIGN.md)，网页使用见 [README](README.md)，命令行与评测见 [开发指南](docs/DEVELOPMENT.md)，部署、备份、Office 渲染和 RSSHub 见 [部署说明](docs/DEPLOYMENT.md)。
 
 新增、删除、移动、重命名文件或目录，或职责、边界、入口、数据流、验证命令、交付路径变化时，在同一修改中同步本文件，结构用 ASCII Tree。
 
@@ -26,6 +26,7 @@ digital-assistant/
 |-- tests/                   后端离线测试与隔离预览入口 preview.py
 |-- evals/                   合成用例、对照实验、独立裁判与报告
 |-- docs/                    设计、交接、验收、部署与脱敏结果
+|   `-- DEVELOPMENT.md       命令行、开发验收与评测复现
 |-- deploy/, Dockerfile      容器、网关、订阅服务、发布与备份
 |-- .github/workflows/       CI、发布与回滚
 |-- pyproject.toml, uv.lock  Python 3.12 与依赖锁
@@ -70,4 +71,4 @@ uv run --locked ruff format --check .
 
 - 禁止提交密钥、对话、原始数据、模型文件、依赖目录和构建或运行产物。真实对话、模型验证、开场与命名、后台整理、`uv run --locked python -m assistant --check` 和在线评测会调用服务，可能产生费用。测试使用隔离资料和模拟服务。
 - 每次独立评测在 `.local/runs/` 使用单独目录。正式题和独立题不用于调参，公开题答案仅用于评分。复验和独立题合报须同版本，报告导出至新目录。Judge 仅用于评测，三裁判共用独立端点，只发送必要合成证据，同批复用回执，保留原判和分歧，旧批按原清单复算。
-- 详见 [基础评测](docs/EVALUATION.md)、[持续对话](docs/ALWAYS_ON_EVALUATION.md)、[意图对比](docs/INTENT_EVALUATION.md) 和 [裁判复核](docs/JUDGE_EVALUATION.md)。离线复核用对应的 `--recheck`，历史回放和页面对照所需标签见 README。
+- 详见 [基础评测](docs/EVALUATION.md)、[持续对话](docs/ALWAYS_ON_EVALUATION.md)、[意图对比](docs/INTENT_EVALUATION.md) 和 [裁判复核](docs/JUDGE_EVALUATION.md)。离线复核用对应的 `--recheck`，历史回放和页面对照所需标签见开发指南。
