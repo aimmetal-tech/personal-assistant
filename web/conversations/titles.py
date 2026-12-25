@@ -1,10 +1,6 @@
 import asyncio
-import json
-import sqlite3
-from contextlib import (
-    closing,
-)
 
+from assistant.conversations.timeline import save_generated_title
 from assistant.models.errors import SERVICE_ERRORS
 from web.onboarding import profile
 
@@ -21,16 +17,7 @@ class Titles:
                 title, usage = await profile.conversation_title(settings, text)
         except SERVICE_ERRORS:
             return
-        with closing(sqlite3.connect(directory / "checkpoints.sqlite")) as db, db:
-            db.execute(
-                "INSERT INTO title_usage SELECT id,? FROM conversations WHERE id=?",
-                (json.dumps(usage), cid),
-            )
-            if title:
-                db.execute(
-                    "UPDATE conversations SET title=?,title_source='model' WHERE id=? AND title_source='fallback'",
-                    (title, cid),
-                )
+        save_generated_title(directory, cid, title, usage)
 
     def schedule(self, directory, cid, settings, text):
         key = (directory, cid)

@@ -35,6 +35,19 @@ from assistant.retrieval.lexical import index_text
 from assistant.retrieval.ranking import vec_pack
 
 
+def save_generated_title(directory, cid, title, usage):
+    with closing(sqlite3.connect(directory / "checkpoints.sqlite")) as db, db:
+        db.execute(
+            "INSERT INTO title_usage SELECT id,? FROM conversations WHERE id=?",
+            (json.dumps(usage), cid),
+        )
+        if title:
+            db.execute(
+                "UPDATE conversations SET title=?,title_source='model' WHERE id=? AND title_source='fallback'",
+                (title, cid),
+            )
+
+
 def today():
     return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
 
@@ -222,6 +235,27 @@ class Timeline:
             self.activity = value
             if self.on_activity:
                 self.on_activity(value)
+
+    def conversations(self):
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
+            )
+        ]
+
+    def rename(self, title):
+        with self.db:
+            self.db.execute(
+                "UPDATE conversations SET title=?,title_source='manual' WHERE id=?",
+                (title, self.cid),
+            )
+
+    def source_for(self, seq):
+        return self.db.execute("SELECT source FROM web_turns WHERE seq=?", (seq,)).fetchone()[0]
+
+    def sequence_for(self, source):
+        return self.db.execute("SELECT seq FROM web_turns WHERE source=?", (source,)).fetchone()[0]
 
     def create_side(self):
         cid = uuid4().hex

@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-25 · chat 负责发送与 SSE，保留 pending 清理、会话锁及操作回放。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+26 · 会话标题写入、列表、消息定位统一归会话模块，Web 不直接查询会话表。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

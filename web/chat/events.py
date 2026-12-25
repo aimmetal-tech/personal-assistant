@@ -30,14 +30,12 @@ class Events:
                     activities[conversation] = running.activity
         return [
             {
-                **dict(row),
+                **row,
                 "pending": row["id"] in activities,
                 "activity": activities.get(row["id"]),
                 "titling": (directory, row["id"]) in titles.tasks,
             }
-            for row in t.db.execute(
-                "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
-            )
+            for row in t.conversations()
         ]
 
     async def events(self, request, uid, directory):

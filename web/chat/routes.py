@@ -55,7 +55,7 @@ async def chat(timeline, source, text, settings, account=None):
                 if done:
                     message += "。已确认写入 " + "、".join(done) + "，请只补未完成的步骤。"
                 return JSONResponse({"error": message}, status_code=400)
-    seq = timeline.db.execute("SELECT seq FROM web_turns WHERE source=?", (source,)).fetchone()[0]
+    seq = timeline.sequence_for(source)
     pending_cnt = pending_forget_count(timeline.root)
     if source in timeline.revoked():
         msg = (

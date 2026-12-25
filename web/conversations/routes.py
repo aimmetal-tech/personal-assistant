@@ -33,11 +33,7 @@ async def manage(request):
         if cid == "main":
             raise Conflict("主对话不能删除或重命名")
         if request.method == "PATCH":
-            with t.db:
-                t.db.execute(
-                    "UPDATE conversations SET title=?,title_source='manual' WHERE id=?",
-                    (title.strip(), cid),
-                )
+            t.rename(title.strip())
         else:
             if runtime_chat.busy(uid, cid) or runtime_chat.lock(uid, cid).locked():
                 raise Conflict("对话正在处理中，请稍后再试")
@@ -72,9 +68,7 @@ async def read_history(request):
         refs = {r["source"]: r["id"] for r in inspector.groups(directory, cid=timeline.cid)}
         if refs:
             for turn in result["turns"]:
-                src = timeline.db.execute(
-                    "SELECT source FROM web_turns WHERE seq=?", (turn["seq"],)
-                ).fetchone()[0]
+                src = timeline.source_for(turn["seq"])
                 if src in refs and turn["status"] == "done":
                     turn["trace_id"] = refs[src]
         result["pending"] = runtime_chat.busy(uid, timeline.cid)
