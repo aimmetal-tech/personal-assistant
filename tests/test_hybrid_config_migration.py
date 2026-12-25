@@ -119,7 +119,7 @@ async def test_web_mandatory_qianwen_embedding_onboarding_legacy_browsing_and_re
             )
 
     monkeypatch.setattr("web.profile.embedding_client", mock_emb_client)
-    monkeypatch.setattr("web.server.embedding_client", mock_emb_client)
+    monkeypatch.setattr("assistant.memory.maintenance.embedding_client", mock_emb_client)
 
     # Setup profile & LLM first (without embedding)
     prof = (await web_client.get("/api/profile")).json()
@@ -575,7 +575,9 @@ async def test_site_groups_stay_runtime_only(web_client, monkeypatch):
     }.items():
         monkeypatch.setenv("SITE_" + key, value)
     monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
-    monkeypatch.setattr(server, "backfill_account", AsyncMock(return_value={"paused": False}))
+    monkeypatch.setattr(
+        "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
+    )
     cfg = (await web_client.get("/api/settings")).json()
     assert all(item["site"] and not item["saved"] for item in cfg.values())
     assert "synthetic-site" not in str(cfg)
@@ -619,10 +621,12 @@ async def test_web_backfill_stops_before_forget(web_client, monkeypatch, paused)
     monkeypatch.setenv("SITE_LLM_BASE_URL", "https://site.example")
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic-embed")
     monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
-    monkeypatch.setattr(server, "embedding_client", lambda **_: nullcontext(None))
+    monkeypatch.setattr(
+        "assistant.memory.maintenance.embedding_client", lambda **_: nullcontext(None)
+    )
     completed = asyncio.Event()
     chat = Mock(return_value=nullcontext(None))
-    monkeypatch.setattr(server, "chat_http", chat)
+    monkeypatch.setattr("assistant.memory.maintenance.chat_http", chat)
 
     async def interrupt(*args, **kwargs):
         if not paused:
@@ -635,11 +639,14 @@ async def test_web_backfill_stops_before_forget(web_client, monkeypatch, paused)
         completed.set()
         return 1
 
+    pending_check = Mock(return_value=1)
+    monkeypatch.setattr("assistant.memory.maintenance.pending_forget_count", pending_check)
     monkeypatch.setattr(server, "pending_forget_count", pending)
-    monkeypatch.setattr(server, "backfill_account", interrupt)
+    monkeypatch.setattr("assistant.memory.maintenance.backfill_account", interrupt)
     assert (await web_client.post("/api/settings/LLM/test", json={})).is_success
     assert (
         await web_client.post("/api/settings/EMBEDDING/test", json={"confirm": True})
     ).is_success
     await asyncio.wait_for(completed.wait(), timeout=3)
     chat.assert_not_called()
+    pending_check.assert_not_called()

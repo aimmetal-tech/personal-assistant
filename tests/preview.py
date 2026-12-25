@@ -163,7 +163,7 @@ def serve(root):
         patch("assistant.network.outbound.public_ip", lambda address: True),
         patch("web.profile.test_connection"),
         patch("web.profile.test_embedding"),
-        patch("web.server.backfill_account", return_value={"paused": False}),
+        patch("assistant.memory.maintenance.backfill_account", return_value={"paused": False}),
         patch("web.profile.chosen_name", return_value=None),
         patch("web.server.chat", preview_chat),
         patch("assistant.subscriptions.delivery.process", return_value=False),

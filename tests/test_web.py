@@ -30,7 +30,9 @@ async def browser(tmp_path, monkeypatch):
 
     monkeypatch.setattr("web.profile.test_connection", AsyncMock())
     monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
-    monkeypatch.setattr("web.server.backfill_account", AsyncMock(return_value={"paused": False}))
+    monkeypatch.setattr(
+        "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
+    )
     host = "127.0.0.1:8090"
     app = server.create_app(host)
     async with (

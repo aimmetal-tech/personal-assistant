@@ -26,9 +26,7 @@ from assistant.evidence import (
     build_evidence_graph_async,
     snapshot,
 )
-from assistant.memory.backfill import backfill_account
-from assistant.memory.forgetting import resume_forget_tasks
-from assistant.memory.visibility import pending_forget_count
+from assistant.memory.maintenance import advance_account
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS, error_message
@@ -433,18 +431,8 @@ async def run_once(root):
         vision_ready(saved) and embedding_ready(saved)
     ):
         raise AssistantError("请先在网页验证统一模型")
-    if embedding_ready(saved):
-        async with embedding_client(settings=saved) as emb:
-            result = await backfill_account(root, emb, should_pause=lambda: load() != saved)
-            if result["paused"] or load() != saved:
-                return "stale"
-            if pending_forget_count(root) > 0 and saved.get("LLM_API_KEY"):
-                async with (
-                    chat_http(saved) as http,
-                    rerank_client(settings=saved) as rr,
-                ):
-                    usage = Usage(chat_model(settings=saved, http=http))
-                    await resume_forget_tasks(root, client=emb, usage=usage, reranker=rr)
+    if embedding_ready(saved) and not await advance_account(root, saved, load):
+        return "stale"
     with closing(Worker(root, load=load)) as worker:
         return await worker.tick(expected=saved)
 

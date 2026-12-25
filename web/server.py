@@ -35,11 +35,10 @@ from starlette.staticfiles import StaticFiles
 from assistant import AssistantError, files
 from assistant.graph import assistant
 from assistant.inspection import traces as inspector
-from assistant.memory.backfill import backfill_account, backfill_status
-from assistant.memory.forgetting import resume_forget_tasks
+from assistant.memory.backfill import backfill_status
+from assistant.memory.maintenance import advance_account
 from assistant.memory.visibility import pending_forget_count
-from assistant.models.chat import Usage, chat_model
-from assistant.models.embeddings import embedding_client
+from assistant.models.chat import chat_model
 from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.rerank import rerank_client, validate_rerank_config
@@ -58,7 +57,6 @@ from assistant.models.settings import (
     web_settings,
     write_settings,
 )
-from assistant.network.outbound import chat_http
 from assistant.office import preview
 from assistant.page import PageContext
 from assistant.search import tavily as search
@@ -401,25 +399,13 @@ def create_app(host, *, root=None):
             if not saved or saved.get("RESETTING") or not profile.view(saved)["embeddingTested"]:
                 return
             with exclusive(directory, "memory-worker"):
-                async with embedding_client(settings=saved) as emb:
-                    result = await backfill_account(
-                        directory,
-                        emb,
-                        expected_dim=QIANWEN_EMBEDDING_DIM,
-                        should_pause=lambda: account_factory() != saved,
-                    )
-                    if result["paused"] or account_factory() != saved:
-                        return
-                    if (
-                        pending_forget_count(directory) > 0
-                        and saved.get("LLM_API_KEY")
-                        and profile.view(saved)["tested"]
-                    ):
-                        async with chat_http(saved) as http, rerank_client(settings=saved) as rr:
-                            usage = Usage(chat_model(settings=saved, http=http))
-                            await resume_forget_tasks(
-                                directory, client=emb, usage=usage, reranker=rr
-                            )
+                await advance_account(
+                    directory,
+                    saved,
+                    account_factory,
+                    expected_dim=QIANWEN_EMBEDDING_DIM,
+                    can_verify=profile.view(saved)["tested"],
+                )
         except (asyncio.CancelledError, *SERVICE_ERRORS, sqlite3.Error, OSError):
             return
         finally:

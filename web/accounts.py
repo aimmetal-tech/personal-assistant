@@ -11,20 +11,14 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 
 from assistant.dreams import Worker
-from assistant.memory.backfill import backfill_account
-from assistant.memory.forgetting import resume_forget_tasks
-from assistant.memory.visibility import pending_forget_count
-from assistant.models.chat import Usage, chat_model
-from assistant.models.embeddings import embedding_client
+from assistant.memory.maintenance import advance_account
 from assistant.models.errors import SERVICE_ERRORS
-from assistant.models.rerank import rerank_client
 from assistant.models.settings import (
     QIANWEN_EMBEDDING_DIM,
     QIANWEN_EMBEDDING_URL,
     UserSettings,
     web_settings,
 )
-from assistant.network.outbound import chat_http
 from assistant.timeline import exclusive
 from web.auth import database
 
@@ -83,21 +77,10 @@ async def sweep(root, db):
             if not embedding_ready(saved) or not view(saved)["tested"]:
                 continue
             with exclusive(account.root, "memory-worker"):
-                async with embedding_client(settings=saved) as emb:
-                    result = await backfill_account(
-                        account.root,
-                        emb,
-                        expected_dim=QIANWEN_EMBEDDING_DIM,
-                        should_pause=lambda acc=account, cfg=saved: acc.runtime() != cfg,
-                    )
-                    if result["paused"] or account.runtime() != saved:
-                        continue
-                    if pending_forget_count(account.root) > 0 and saved.get("LLM_API_KEY"):
-                        async with chat_http(saved) as http, rerank_client(settings=saved) as rr:
-                            usage = Usage(chat_model(settings=saved, http=http))
-                            await resume_forget_tasks(
-                                account.root, client=emb, usage=usage, reranker=rr
-                            )
+                if not await advance_account(
+                    account.root, saved, account.runtime, expected_dim=QIANWEN_EMBEDDING_DIM
+                ):
+                    continue
                 if saved.ready:
                     with closing(Worker(account.root, load=account.runtime)) as worker:
                         await worker.tick(expected=saved)

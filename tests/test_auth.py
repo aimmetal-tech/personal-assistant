@@ -259,7 +259,9 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
     from web import server
 
     monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
-    monkeypatch.setattr("web.server.backfill_account", AsyncMock(return_value={"paused": False}))
+    monkeypatch.setattr(
+        "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
+    )
     async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
         client,
         sent,
@@ -352,7 +354,9 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
     monkeypatch.setattr("assistant.graph.chat_model", Model)
     monkeypatch.setattr("assistant.graph.embedding_client", mock_emb)
     monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
-    monkeypatch.setattr("web.server.backfill_account", AsyncMock(return_value={"paused": False}))
+    monkeypatch.setattr(
+        "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
+    )
     async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
         client,
         sent,
@@ -451,7 +455,9 @@ async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch)
     monkeypatch.setenv("SITE_LLM_API_KEY", "site-vision-secret")
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "site-embed-secret")
     monkeypatch.setattr(profile, "test_embedding", AsyncMock())
-    monkeypatch.setattr(server, "backfill_account", AsyncMock(return_value={"paused": False}))
+    monkeypatch.setattr(
+        "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
+    )
     async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
         client,
         sent,

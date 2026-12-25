@@ -723,18 +723,20 @@ async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, pau
     db.execute.return_value.fetchall.return_value = [("uid",)]
     monkeypatch.setattr(accounts, "Account", lambda *_: account)
     monkeypatch.setattr(accounts, "Path", Mock())
+    from assistant.memory import maintenance
+
     scheduler = accounts if production else dreams
-    monkeypatch.setattr(scheduler, "embedding_client", lambda **_: nullcontext(None))
+    monkeypatch.setattr(maintenance, "embedding_client", lambda **_: nullcontext(None))
 
     async def interrupt(*args, **kwargs):
         if not paused:
             raw["WEB_PROFILE"] = {**raw["WEB_PROFILE"], "embedding_confirmed": False}
         return {"paused": paused}
 
-    monkeypatch.setattr(scheduler, "backfill_account", interrupt)
-    monkeypatch.setattr(scheduler, "pending_forget_count", lambda _: 1)
+    monkeypatch.setattr(maintenance, "backfill_account", interrupt)
+    monkeypatch.setattr(maintenance, "pending_forget_count", lambda _: 1)
     monkeypatch.setattr(
-        scheduler, "chat_http", lambda _: pytest.fail("resumed forget after interruption")
+        maintenance, "chat_http", lambda _: pytest.fail("resumed forget after interruption")
     )
     monkeypatch.setattr(
         scheduler,
@@ -781,3 +783,31 @@ async def test_worker_stops_on_account_switch_between_stages(
         assert await worker.tick() == "disabled"
     graph.assert_not_awaited()
     assert not model.inputs
+
+
+@pytest.mark.parametrize("authorized,pending", [(False, 1), (True, 0), (True, 1)])
+async def test_maintenance_only_verifies_authorized_pending(
+    tmp_path, monkeypatch, authorized, pending
+):
+    from contextlib import nullcontext
+    from unittest.mock import AsyncMock, Mock
+
+    from assistant.memory import maintenance
+
+    cfg = {"LLM_API_KEY": "synthetic"}
+    client = object()
+    backfill = AsyncMock(return_value={"paused": False})
+    resume = AsyncMock()
+    http = Mock(return_value=nullcontext(None))
+    monkeypatch.setattr(maintenance, "embedding_client", lambda **_: nullcontext(client))
+    monkeypatch.setattr(maintenance, "backfill_account", backfill)
+    monkeypatch.setattr(maintenance, "pending_forget_count", lambda _: pending)
+    monkeypatch.setattr(maintenance, "chat_http", http)
+    monkeypatch.setattr(maintenance, "rerank_client", lambda **_: nullcontext(None))
+    monkeypatch.setattr(maintenance, "chat_model", lambda **_: None)
+    monkeypatch.setattr(maintenance, "resume_forget_tasks", resume)
+    assert await maintenance.advance_account(
+        tmp_path, cfg, lambda: cfg, expected_dim=1024, can_verify=authorized
+    )
+    assert backfill.await_args.kwargs["expected_dim"] == 1024
+    assert http.call_count == resume.await_count == int(authorized and pending)

@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-07 · memory 拥有事实、遗忘可见性和跨库补建，检索原语不再依赖会话或隐私状态。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+08 · memory.maintenance 统一补建后复查，保留 Web、生产与本机后台的门槛和锁。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

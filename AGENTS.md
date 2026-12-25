@@ -20,7 +20,7 @@ digital-assistant/
 |   |-- checkpoints/  database.py, migrations.py
 |   |-- context/  compose.py, messages.py
 |   |-- inspection/  traces.py
-|   |-- memory/  backfill.py, facts.py, forgetting.py, visibility.py
+|   |-- memory/  backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
 |   |-- models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py
 |   |-- network/  outbound.py
 |   |-- office/  excel.py, powerpoint.py, preview.py, word.py
