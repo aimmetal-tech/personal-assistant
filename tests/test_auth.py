@@ -275,7 +275,7 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
             assert timeline.root == tmp_path / "users" / account.uid
             return JSONResponse({"reply": account.uid})
 
-        monkeypatch.setattr(server, "chat", chat)
+        monkeypatch.setattr("web.chat.routes.chat", chat)
         req = {"request_id": str(uuid4()), "text": "query"}
         requests = []
         uids = []

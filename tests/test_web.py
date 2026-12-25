@@ -520,7 +520,7 @@ async def test_chat_failure_does_not_leak(browser, monkeypatch):
     async def failing(*args, **kwargs):
         yield Interrupted()
 
-    monkeypatch.setattr(server, "assistant", failing)
+    monkeypatch.setattr("web.chat.routes.assistant", failing)
     response = await browser.post("/api/chat", json=data)
     assert response.status_code == 400
     assert "do-not-show" not in response.text and "calendar_create #3" in response.text
@@ -542,7 +542,7 @@ async def test_parallel_read_and_duplicate(browser, monkeypatch):
     async def slow(*args, **kwargs):
         yield Slow()
 
-    monkeypatch.setattr(server, "assistant", slow)
+    monkeypatch.setattr("web.chat.routes.assistant", slow)
     assert (
         await browser.post(
             "/api/settings/LLM",
@@ -695,7 +695,7 @@ async def test_parallel_conversations(browser, monkeypatch):
         timeline.recover()
         return JSONResponse({})
 
-    monkeypatch.setattr(server, "chat", chat)
+    monkeypatch.setattr("web.chat.routes.chat", chat)
     assert (
         await browser.post(
             "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}
@@ -790,7 +790,7 @@ async def test_side_title(browser, monkeypatch, action):
         return JSONResponse({})
 
     monkeypatch.setattr(onboarding_profile, "conversation_title", title)
-    monkeypatch.setattr(server, "chat", chat)
+    monkeypatch.setattr("web.chat.routes.chat", chat)
     assert (
         await browser.post(
             "/api/settings/EMBEDDING", json={"key": "sk-qw-payg-test", "confirm": True}

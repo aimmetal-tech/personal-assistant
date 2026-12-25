@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-24 · Web 会话接口管理分页、重命名与删除，保留并发会话约束。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+25 · chat 负责发送与 SSE，保留 pending 清理、会话锁及操作回放。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

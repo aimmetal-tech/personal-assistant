@@ -166,7 +166,7 @@ def serve(root):
         patch("web.onboarding.profile.test_embedding"),
         patch("assistant.memory.maintenance.backfill_account", return_value={"paused": False}),
         patch("web.onboarding.profile.chosen_name", return_value=None),
-        patch("web.server.chat", preview_chat),
+        patch("web.chat.routes.chat", preview_chat),
         patch("assistant.subscriptions.delivery.process", return_value=False),
         patch("web.onboarding.profile.conversation_title", return_value=("模拟主题", {})),
         patch("web.onboarding.profile.onboarding_reply", preview_reply),
