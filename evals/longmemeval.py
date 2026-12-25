@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from assistant.embeddings import OLLAMA_MODEL, embedding_client
+from assistant.models.embeddings import OLLAMA_MODEL, embedding_client
 from assistant.retrieval import SIGNALS, candidates, entities, rank, terms
 from evals.manifest import write_manifest
 

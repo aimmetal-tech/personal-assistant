@@ -13,8 +13,8 @@ import httpx
 
 from assistant import AssistantError
 from assistant.inspection import traces as inspector
-from assistant.outbound import PublicTransport
-from assistant.settings import service
+from assistant.models.settings import service
+from assistant.network.outbound import PublicTransport
 
 PROTOCOLS = ("auto", "dashscope", "bge", "cohere", "jina")
 DEFAULT_TIMEOUT = 8.0

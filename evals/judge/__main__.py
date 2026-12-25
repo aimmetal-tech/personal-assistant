@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from assistant import AssistantError
-from assistant.settings import judge_panel, service
+from assistant.models.settings import judge_panel, service
 from evals.judge.calibration import calibration
 from evals.judge.client import Endpoint
 from evals.judge.report import report, usage

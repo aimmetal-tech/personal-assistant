@@ -8,10 +8,11 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessage
 
-from assistant import intent, settings
-from assistant.embeddings import embedding_client
+from assistant import intent
 from assistant.memory import Fact, Memory
-from assistant.model import chat_model
+from assistant.models import settings
+from assistant.models.chat import chat_model
+from assistant.models.embeddings import embedding_client
 from evals.judge import runner
 from evals.judge.__main__ import main
 from evals.judge.client import Endpoint
@@ -231,7 +232,7 @@ async def test_settings_round_trip_and_no_key_transfer(browser, monkeypatch):
     assert (
         await browser.post(path, json={**payload, "url": "https://bad.invalid/?key=secret"})
     ).status_code == 400
-    monkeypatch.setattr("assistant.model.ChatAnthropic", lambda **kwargs: kwargs)
+    monkeypatch.setattr("assistant.models.chat.ChatAnthropic", lambda **kwargs: kwargs)
     assert chat_model()["model"] == "changed"
     monkeypatch.setenv("LLM_BASE_URL", "https://other.invalid")
     with pytest.raises(ValueError, match="LLM_API_KEY"):

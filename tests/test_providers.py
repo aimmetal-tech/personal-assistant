@@ -6,10 +6,11 @@ import httpx2
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from assistant import AssistantError, endpoints, settings
+from assistant import AssistantError
 from assistant.inspection import traces as inspector
-from assistant.model import Usage, chat_model
-from assistant.outbound import MessagesTransport, PublicTransport, chat_http, public_ip
+from assistant.models import endpoints, settings
+from assistant.models.chat import Usage, chat_model
+from assistant.network.outbound import MessagesTransport, PublicTransport, chat_http, public_ip
 from web import profile, providers, server
 
 DEEP = {

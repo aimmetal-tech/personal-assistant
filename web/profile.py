@@ -1,7 +1,5 @@
 """Web onboarding state stored alongside the account's model configuration."""
 
-import base64
-import hashlib
 import io
 import json
 import secrets
@@ -13,18 +11,24 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from PIL import Image, ImageDraw, ImageFont
 
 from assistant import AssistantError
-from assistant.embeddings import embedding_client
-from assistant.embeddings import verify_embedding as _verify_embedding
-from assistant.model import Usage, chat_model
-from assistant.outbound import chat_http
-from assistant.settings import (
+from assistant.models.chat import Usage, chat_model
+from assistant.models.embeddings import embedding_client
+from assistant.models.embeddings import verify_embedding as _verify_embedding
+from assistant.models.media import image_block
+from assistant.models.settings import (
     QIANWEN_EMBEDDING_DIM,
     QIANWEN_EMBEDDING_MODEL,
-    is_qianwen_embedding_config,
     service,
     validate_qianwen_embedding_key,
     validate_qianwen_embedding_url,
 )
+from assistant.models.verification import (
+    embedding_ready,
+    embedding_signature,
+    signature,
+    vision_ready,
+)
+from assistant.network.outbound import chat_http
 
 LIMITS = {
     "assistantName": 24,
@@ -33,31 +37,6 @@ LIMITS = {
     "goals": 400,
     "communicationStyle": 200,
 }
-
-
-def signature(saved):
-    return hashlib.sha256(
-        b"vision-v1:" + json.dumps(service("LLM", saved=saved), sort_keys=True).encode()
-    ).hexdigest()
-
-
-def embedding_signature(saved):
-    cfg = service("EMBEDDING", saved=saved)
-    canonical = {
-        "url": cfg.get("EMBEDDING_BASE_URL", "").strip().rstrip("/"),
-        "key": cfg.get("EMBEDDING_API_KEY", "").strip(),
-        "model": cfg.get("EMBEDDING_MODEL", "").strip(),
-    }
-    return hashlib.sha256(b"embed-v1:" + json.dumps(canonical, sort_keys=True).encode()).hexdigest()
-
-
-def embedding_ready(saved):
-    state = saved.get("WEB_PROFILE", {})
-    return (
-        is_qianwen_embedding_config(saved)
-        and bool(state.get("embedding_confirmed"))
-        and state.get("embedding_tested") == embedding_signature(saved)
-    )
 
 
 def view(saved):
@@ -70,16 +49,9 @@ def view(saved):
         "step": max(2, state.get("step", 2)),
         "greeting": bool(state.get("greeting")),
         "completed": state.get("version") == 1,
-        "tested": state.get("tested") == signature(saved),
+        "tested": vision_ready(saved),
         "embeddingTested": embedding_ready(saved),
         "embeddingConfirmed": bool(state.get("embedding_confirmed")),
-    }
-
-
-def image_block(raw, mime="image/png"):
-    return {
-        "type": "image",
-        "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(raw).decode()},
     }
 
 

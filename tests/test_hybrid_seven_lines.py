@@ -939,7 +939,7 @@ async def test_review1_direct_and_derived_visibility(tmp_path):
     "count,enhanced,digests", [(25, True, False), (43, True, True), (43, False, False)]
 )
 async def test_review1_stable_pages(tmp_path, embeddings, count, enhanced, digests):
-    from assistant.rerank import RerankResult
+    from assistant.models.rerank import RerankResult
 
     class Rank:
         async def score_safe(self, query, documents, **kwargs):

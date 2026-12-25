@@ -8,7 +8,7 @@ from email.utils import parsedate_to_datetime
 import httpx
 
 from assistant import AssistantError
-from assistant.settings import judge_panel, service
+from assistant.models.settings import judge_panel, service
 from evals.judge.rubric import PANEL, digest, request, validate
 
 MAX_ATTEMPTS = 3

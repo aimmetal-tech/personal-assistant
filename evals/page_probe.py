@@ -41,7 +41,11 @@ async def run(base, version, reports):
     from assistant.context import estimate, render
     from assistant.graph import Assistant
     from assistant.memory import Memory
-    from assistant.settings import UserSettings
+
+    if version == "current":
+        from assistant.models.settings import UserSettings
+    else:
+        from assistant.settings import UserSettings
     from assistant.timeline import Timeline
     from evals.timeline_probe import FixedReply
 

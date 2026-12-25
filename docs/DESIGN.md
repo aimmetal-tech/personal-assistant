@@ -2,13 +2,14 @@
 
 ## 后端模块边界
 
+- 模型协议与验证归 models，公网校验归 network，核心不再导入 Web 资料或 CLI。
 - 检查器归入 inspection，保留脱敏、清理与请求采集。
 - 固定 HTTP 方法及路径、MCP 与 Web 工具参数，限制订阅 ORM 的访问边界。
 ## 统一混合检索与语义遗忘（七条业务线）
 
 ![统一两阶段混合检索内核与运行模式](figures/hybrid_core.svg)
 
-- **配置与运行模式**：新版 Web 强制配置自选对话模型与千问 AI 平台北京地域按量 Embedding Key（固定 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/embeddings`、`qwen3.7-text-embedding-flash`、1024 维，禁止 Token Plan 密钥和端点），不再有“仅聊天模型”的常规 Web 配置。可选 Cross-Encoder 重排（`assistant/rerank.py` 适配百炼 `gte-rerank`、BGE、Cohere、Jina，复用公网校验与连接固定、禁止重定向、超时自动回退标准模式）。CLI 与离线评测继续兼容本机 Ollama 及既有远程嵌入配置。
+- **配置与运行模式**：新版 Web 强制配置自选对话模型与千问 AI 平台北京地域按量 Embedding Key（固定 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/embeddings`、`qwen3.7-text-embedding-flash`、1024 维，禁止 Token Plan 密钥和端点），不再有“仅聊天模型”的常规 Web 配置。可选 Cross-Encoder 重排（`assistant/models/rerank.py` 适配百炼 `gte-rerank`、BGE、Cohere、Jina，复用公网校验与连接固定、禁止重定向、超时自动回退标准模式）。CLI 与离线评测继续兼容本机 Ollama 及既有远程嵌入配置。
 - **共享内核与无损迁移**：`assistant/lexical.py` 实现纯 Python 中文双向最大匹配分词（按账号隔离 `labels`/标题词典、保留编号与专名、减少相邻双字产生的伪词）、安全 FTS5 `MATCH` 与 ~600 字/80 重叠切块；`assistant/retrieval.py` 声明 `sqlite-vec` 直接依赖，先按账号、会话、可见性、有效版本与遗忘状态前置过滤再取 Top-K（扩展不可用时无感回退 NumPy），以 `rrf_merge(k=60)` 与精确专名保留位融合，保留旧 `terms/candidates/Score/rank/eligible` 供冻结审计复算；`assistant/indexing.py` 执行零外部请求的幂等本地结构迁移、无损多空间暂存切换（完整校验后原子切换，禁止跨空间混用）以及可暂停/重启/断点续跑的后台分批补建。
 - **七条业务线**：
   1. **长期记忆（`memory.py`）**：`observe` 双路各 30 → RRF 10 对齐 `key/scope`；`recall` 双路各 50 → 融合 20（含精确专名保留位，解决 61 条样本中向量第 61 名精确课程代号 `CS4417` 跌落问题）→ 可选精排门控 Top-5，移除线上 `/peak` 与模型名特判。
@@ -42,7 +43,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 [网页入口](../web/server.py)只监听本机随机端口，校验 Host 和请求来源。浏览器通过同源接口发送消息，服务端顺序执行助理请求。`POST /api/chat` 接收 `text`、`request_id`，成功返回 `seq` 和 `reply`。`GET /api/history` 返回 `turns` 和 `next_before`，每页 50 轮，传 `before` 向前查。服务端固定 `web:main`，旧 `thread` 请求要求刷新。`GET /api/settings` 只返回 LLM、EMBEDDING、RERANK 的非密钥字段和配置状态。旧客户端写入或重置 `/api/settings/INTENT` 返回 400，不修改账号。服务商迁移保留已有路径和共享密钥，移除旧意图绑定。网页和终端复用同一组业务数据库。
 
-[模型设置](../assistant/settings.py)按服务读取用户目录配置或环境变量。Web 意图分类直接读取服务进程的 `SITE_DASHSCOPE_*`，跳过个人配置和普通环境变量，模型名默认 `tongyi-intent-detect-v3`。评测命令按三裁判名单请求并记录本次名单。离线复算从原清单读取名单。
+[模型设置](../assistant/models/settings.py)按服务读取用户目录配置或环境变量。Web 意图分类直接读取服务进程的 `SITE_DASHSCOPE_*`，跳过个人配置和普通环境变量，模型名默认 `tongyi-intent-detect-v3`。评测命令按三裁判名单请求并记录本次名单。离线复算从原清单读取名单。
 
 [命令行入口](../assistant/__main__.py)按北京时间提供当天日期，默认会话为 `main`。`/new` 切换到新会话，`/resume ID` 切回指定会话。每个助理实例按顺序处理请求。终端用 [LangGraph 执行图](../assistant/graph.py)按 `thread_id` 恢复检查点，网页从自己的时间线重建上下文。两者共享同一用户的偏好和业务数据。
 
@@ -64,8 +65,8 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 | 用途 | 接口与配置 | 数据范围 |
 | --- | --- | --- |
-| [对话、提取、摘要与后台整理](../assistant/model.py) | ChatAnthropic 调用 Messages API，默认读取 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`。`--deepseek` 单独读取 `DEEPSEEK_API_KEY`，调用官方 `deepseek-flash`。 | 按阶段发送当前消息和相关上下文。输出上限 1,024 Token，记录输入、输出、缓存读取量与耗时。 |
-| [向量化](../assistant/embeddings.py) | Web 使用北京千问按量端点，CLI 默认本机 Ollama `qwen3-embedding:0.6b`。远程模式同时配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`，使用兼容 OpenAI 的 HTTPS 接口。 | 远程模式会发送查询、待嵌入的事实、归纳结论或评测文本，每批最多 8 条。向量经校验和归一化后参与本地检索。 |
+| [对话、提取、摘要与后台整理](../assistant/models/chat.py) | ChatAnthropic 调用 Messages API，默认读取 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`。`--deepseek` 单独读取 `DEEPSEEK_API_KEY`，调用官方 `deepseek-flash`。 | 按阶段发送当前消息和相关上下文。输出上限 1,024 Token，记录输入、输出、缓存读取量与耗时。 |
+| [向量化](../assistant/models/embeddings.py) | Web 使用北京千问按量端点，CLI 默认本机 Ollama `qwen3-embedding:0.6b`。远程模式同时配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`，使用兼容 OpenAI 的 HTTPS 接口。 | 远程模式会发送查询、待嵌入的事实、归纳结论或评测文本，每批最多 8 条。向量经校验和归一化后参与本地检索。 |
 | [业务工具](../assistant/tools.py) | 通过 stdio 连接本地 Python MCP 子进程，动态发现 9 个工具。 | 业务记录存入本地 SQLite。工具结果可以进入后续模型上下文。 |
 | [可选语义评审](../evals/judge/) | 独立命令使用 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY` 请求结构化输出。 | 只接收校准样例或已核验的冻结合成记录。日常对话流程不调用裁判。 |
 

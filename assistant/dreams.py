@@ -18,9 +18,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from assistant import AssistantError
-from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.context import dump
-from assistant.embeddings import embedding_client
 from assistant.evidence import (
     BEIJING,
     available,
@@ -31,11 +29,14 @@ from assistant.evidence import (
 from assistant.forgetting import pending_forget_count, resume_forget_tasks
 from assistant.indexing import account_lexicon, backfill_account
 from assistant.lexical import index_text
-from assistant.model import Usage, chat_model
-from assistant.outbound import chat_http
-from assistant.rerank import rerank_client
+from assistant.models.chat import Usage, chat_model
+from assistant.models.embeddings import embedding_client
+from assistant.models.errors import SERVICE_ERRORS, error_message
+from assistant.models.rerank import rerank_client
+from assistant.models.settings import UserSettings, read_settings, web_settings
+from assistant.models.verification import embedding_ready, vision_ready
+from assistant.network.outbound import chat_http
 from assistant.retrieval import vec_pack, vec_unpack
-from assistant.settings import UserSettings, read_settings, web_settings
 from assistant.timeline import exclusive, reader, version
 
 
@@ -299,12 +300,10 @@ class Worker:
         settings = self.load()
         if expected is not None and settings != expected:
             return "stale"
-        if isinstance(settings, UserSettings) or "WEB_PROFILE" in settings:
-            from web.profile import view
-
-            profile = view(settings)
-            if not profile["tested"] or not profile["embeddingTested"]:
-                return "disabled"
+        if (isinstance(settings, UserSettings) or "WEB_PROFILE" in settings) and (
+            not vision_ready(settings) or not embedding_ready(settings)
+        ):
+            return "disabled"
         if settings.get("RESETTING") or (isinstance(settings, UserSettings) and not settings.ready):
             return "disabled"
         if not self.dirty and self.config_version == version(settings):
@@ -427,10 +426,9 @@ async def run_once(root):
     if saved.get("RESETTING"):
         raise AssistantError("请先打开原本机网页完成夸夸重置")
     # Reuse background scheduler for index backfill and pending forget verification tasks.
-    from web.profile import embedding_ready, view
 
     if (saved.keys() - raw.keys() or "WEB_PROFILE" in saved) and not (
-        view(saved)["tested"] and embedding_ready(saved)
+        vision_ready(saved) and embedding_ready(saved)
     ):
         raise AssistantError("请先在网页验证统一模型")
     if embedding_ready(saved):

@@ -22,7 +22,7 @@ from langchain_core.messages import AIMessage
 from assistant.evidence import Evidence, build_evidence_graph
 from assistant.forgetting import ForgottenFact, load_redactions, process_forget
 from assistant.lexical import chunk_text, exact_identifiers, index_text
-from assistant.rerank import RerankResult
+from assistant.models.rerank import RerankResult
 from assistant.retrieval import (
     bm25_search,
     ensure_vec_table,

@@ -688,7 +688,7 @@ async def test_named_project_keeps_its_own_advice(tmp_path, embeddings, monkeypa
 async def test_worker_rechecks_web_authorization_before_embedding(
     tmp_path, monkeypatch, production
 ):
-    from assistant.settings import UserSettings, web_settings
+    from assistant.models.settings import UserSettings, web_settings
     from web import profile
 
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
@@ -707,7 +707,7 @@ async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, pau
     from contextlib import nullcontext
     from unittest.mock import Mock
 
-    from assistant.settings import UserSettings, web_settings
+    from assistant.models.settings import UserSettings, web_settings
     from web import accounts, profile
 
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
@@ -751,7 +751,7 @@ async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, pau
 async def test_worker_stops_on_account_switch_between_stages(
     tmp_path, monkeypatch, model, embeddings
 ):
-    from assistant.settings import UserSettings, web_settings
+    from assistant.models.settings import UserSettings, web_settings
     from web import profile
 
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")

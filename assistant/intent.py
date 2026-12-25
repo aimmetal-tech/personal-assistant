@@ -6,10 +6,10 @@ import time
 import httpx
 
 from assistant import AssistantError
-from assistant.endpoints import intent_url, normalize_base_url
 from assistant.inspection import traces as inspector
-from assistant.outbound import PublicTransport
-from assistant.settings import UserSettings, site_group
+from assistant.models.endpoints import intent_url, normalize_base_url
+from assistant.models.settings import UserSettings, site_group
+from assistant.network.outbound import PublicTransport
 
 INTENTS = {"A": "chat", "B": "task", "C": "explain"}
 TAGS = {

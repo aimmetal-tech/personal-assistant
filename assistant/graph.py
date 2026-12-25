@@ -20,18 +20,18 @@ from langgraph.prebuilt import ToolNode
 
 from assistant import AssistantError, files
 from assistant.context import PAGE_POLICY, compose, dump, estimate, turns
-from assistant.embeddings import embedding_client
 from assistant.indexing import turn_index_payload
 from assistant.insights import has_candidates
 from assistant.insights import select_async as recommendations
 from assistant.inspection import traces as inspector
 from assistant.intent import classify
 from assistant.memory import Memory
-from assistant.model import Usage, chat_model
-from assistant.outbound import chat_http
+from assistant.models.chat import Usage, chat_model
+from assistant.models.embeddings import embedding_client
+from assistant.models.rerank import rerank_client
+from assistant.models.settings import UserSettings
+from assistant.network.outbound import chat_http
 from assistant.presentation import file_ref
-from assistant.rerank import rerank_client
-from assistant.settings import UserSettings
 from assistant.tools import local_tools
 from assistant.webtools import web_tools
 
@@ -377,7 +377,7 @@ class Assistant:
             await self.recall(state)
         self.prompt = list(ctx.messages)
         if images or reviews or previews:
-            from web.profile import image_block
+            from assistant.models.media import image_block
 
             blocks = []
             for row in images:

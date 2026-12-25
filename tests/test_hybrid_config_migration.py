@@ -11,8 +11,7 @@ import numpy as np
 import pytest
 from cryptography.fernet import Fernet
 
-from assistant import AssistantError, settings
-from assistant.embeddings import Embeddings
+from assistant import AssistantError
 from assistant.indexing import (
     account_lexicon,
     backfill_account,
@@ -23,7 +22,9 @@ from assistant.indexing import (
     migrate_tools_db,
 )
 from assistant.mcp_server import connect as connect_tools
-from assistant.settings import (
+from assistant.models import settings
+from assistant.models.embeddings import Embeddings
+from assistant.models.settings import (
     QIANWEN_EMBEDDING_DIM,
     QIANWEN_EMBEDDING_MODEL,
     QIANWEN_EMBEDDING_URL,
@@ -239,7 +240,7 @@ async def test_web_mandatory_qianwen_embedding_onboarding_legacy_browsing_and_re
             },
         )
 
-    from assistant.rerank import Reranker, validate_rerank_config
+    from assistant.models.rerank import Reranker, validate_rerank_config
 
     @asynccontextmanager
     async def mock_rr_client(*, transport=None, settings=None, timeout=8.0):

@@ -6,9 +6,9 @@ from cryptography.fernet import Fernet
 from langchain_core.messages import HumanMessage
 
 from assistant.inspection import traces as inspector
-from assistant.model import Usage, chat_model
-from assistant.outbound import chat_http
-from assistant.settings import UserSettings
+from assistant.models.chat import Usage, chat_model
+from assistant.models.settings import UserSettings
+from assistant.network.outbound import chat_http
 
 
 async def test_dispatch_and_cleanup(tmp_path, monkeypatch):

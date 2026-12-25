@@ -9,9 +9,9 @@ import httpx
 import httpx2
 
 from assistant import AssistantError
-from assistant.endpoints import DEFAULT_LLM_PROTOCOL
 from assistant.inspection import traces as inspector
-from assistant.settings import UserSettings, service
+from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL
+from assistant.models.settings import UserSettings, service
 
 
 def public_ip(address):

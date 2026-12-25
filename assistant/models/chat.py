@@ -21,15 +21,15 @@ from langchain_core.messages import (
 )
 
 from assistant import AssistantError
-from assistant.endpoints import (
+from assistant.inspection import traces as inspector
+from assistant.models.endpoints import (
     DEFAULT_LLM_PROTOCOL,
     LLM_PROTOCOLS,
     anthropic_base,
     chat_url,
     normalize_base_url,
 )
-from assistant.inspection import traces as inspector
-from assistant.settings import service
+from assistant.models.settings import service
 
 _RETRY_STATUSES = (502, 503, 504)
 

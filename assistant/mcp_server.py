@@ -18,7 +18,6 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from assistant import AssistantError
-from assistant.embeddings import embedding_client
 from assistant.indexing import (
     account_lexicon,
     blocked_objects,
@@ -29,9 +28,10 @@ from assistant.indexing import (
     upsert_vec_row,
 )
 from assistant.lexical import exact_identifiers, tokenize
-from assistant.rerank import rerank_client
+from assistant.models.embeddings import embedding_client
+from assistant.models.rerank import rerank_client
+from assistant.models.settings import GROUPS, UserSettings
 from assistant.retrieval import bm25_search, hybrid_rank, vec_pack, vec_search, vec_unpack
-from assistant.settings import GROUPS, UserSettings
 
 Text = Annotated[str, Field(min_length=1, max_length=240)]
 ObjectId = Annotated[int, Field(strict=True, ge=1)]

@@ -15,7 +15,7 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
 from assistant import AssistantError
-from assistant.outbound import FeedTransport
+from assistant.network.outbound import FeedTransport
 from assistant.subscriptions import _storage
 from assistant.subscriptions._storage import articles, change, list_feeds
 

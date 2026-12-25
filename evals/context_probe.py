@@ -11,11 +11,11 @@ import httpx
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from assistant.embeddings import Embeddings
 from assistant.graph import Assistant
 from assistant.mcp_server import connect
 from assistant.memory import Memory
-from assistant.model import chat_model
+from assistant.models.chat import chat_model
+from assistant.models.embeddings import Embeddings
 from assistant.tools import local_tools
 from evals.manifest import write_manifest
 from evals.run import DAY, TOMORROW, prepare, snapshot

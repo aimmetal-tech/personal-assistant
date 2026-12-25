@@ -10,20 +10,20 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from assistant.__main__ import SERVICE_ERRORS
 from assistant.dreams import Worker
-from assistant.embeddings import embedding_client
 from assistant.forgetting import pending_forget_count, resume_forget_tasks
 from assistant.indexing import backfill_account
-from assistant.model import Usage, chat_model
-from assistant.outbound import chat_http
-from assistant.rerank import rerank_client
-from assistant.settings import (
+from assistant.models.chat import Usage, chat_model
+from assistant.models.embeddings import embedding_client
+from assistant.models.errors import SERVICE_ERRORS
+from assistant.models.rerank import rerank_client
+from assistant.models.settings import (
     QIANWEN_EMBEDDING_DIM,
     QIANWEN_EMBEDDING_URL,
     UserSettings,
     web_settings,
 )
+from assistant.network.outbound import chat_http
 from assistant.timeline import exclusive
 from web.auth import database
 

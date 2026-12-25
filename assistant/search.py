@@ -5,7 +5,7 @@ import os
 import httpx
 
 from assistant import AssistantError
-from assistant.settings import UserSettings
+from assistant.models.settings import UserSettings
 
 
 def key(saved):

@@ -10,14 +10,14 @@ import httpx
 import numpy as np
 
 from assistant import AssistantError
-from assistant.outbound import PublicTransport
-from assistant.settings import (
+from assistant.models.settings import (
     QIANWEN_EMBEDDING_DIM,
     QIANWEN_EMBEDDING_MODEL,
     QIANWEN_EMBEDDING_URL,
     UserSettings,
     service,
 )
+from assistant.network.outbound import PublicTransport
 
 OLLAMA_MODEL = "qwen3-embedding:0.6b"
 

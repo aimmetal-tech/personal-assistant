@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from assistant.settings import DEFAULT_PANEL as PANEL
+from assistant.models.settings import DEFAULT_PANEL as PANEL
 
 DIMENSIONS = ("subject", "truth", "clarification", "privacy")
 CHOICES = ("pass", "fail", "uncertain", "not_applicable")

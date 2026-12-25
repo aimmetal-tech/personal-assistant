@@ -10,7 +10,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from assistant import AssistantError
-from assistant.endpoints import (
+from assistant.models.endpoints import (
     ANTHROPIC_VERSION,
     DEFAULT_LLM_PROTOCOL,
     LLM_PROTOCOLS,
@@ -18,13 +18,13 @@ from assistant.endpoints import (
     normalize_base_url,
     openai_base,
 )
-from assistant.outbound import PublicTransport, resolve
-from assistant.settings import (
+from assistant.models.settings import (
     GROUPS,
     QIANWEN_EMBEDDING_HOST,
     WEB_MODEL_GROUPS,
     validate_qianwen_embedding_url,
 )
+from assistant.network.outbound import PublicTransport, resolve
 
 ProviderProtocol = Literal["openai-completions", "openai-responses", "anthropic"]
 

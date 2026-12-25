@@ -33,19 +33,16 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from assistant import AssistantError, files, search
-from assistant.__main__ import SERVICE_ERRORS, error_message
-from assistant.embeddings import embedding_client
-from assistant.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
 from assistant.forgetting import pending_forget_count, resume_forget_tasks
 from assistant.graph import assistant
 from assistant.indexing import backfill_account, backfill_status
 from assistant.inspection import traces as inspector
-from assistant.model import Usage, chat_model
-from assistant.office import preview
-from assistant.outbound import chat_http
-from assistant.page import PageContext
-from assistant.rerank import rerank_client, validate_rerank_config
-from assistant.settings import (
+from assistant.models.chat import Usage, chat_model
+from assistant.models.embeddings import embedding_client
+from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
+from assistant.models.errors import SERVICE_ERRORS, error_message
+from assistant.models.rerank import rerank_client, validate_rerank_config
+from assistant.models.settings import (
     GROUPS,
     QIANWEN_EMBEDDING_DIM,
     QIANWEN_EMBEDDING_MODEL,
@@ -60,6 +57,9 @@ from assistant.settings import (
     web_settings,
     write_settings,
 )
+from assistant.network.outbound import chat_http
+from assistant.office import preview
+from assistant.page import PageContext
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery
 from assistant.timeline import Conflict, Timeline, exclusive, reader

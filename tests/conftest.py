@@ -9,8 +9,8 @@ def isolated_settings(monkeypatch, tmp_path):
     for name in tuple(os.environ):
         if name.startswith("SITE_"):
             monkeypatch.delenv(name)
-    monkeypatch.setattr("assistant.settings.CONFIG", tmp_path / "profile" / "config.json")
-    monkeypatch.setattr("assistant.settings.ENV", tmp_path / ".env")
+    monkeypatch.setattr("assistant.models.settings.CONFIG", tmp_path / "profile" / "config.json")
+    monkeypatch.setattr("assistant.models.settings.ENV", tmp_path / ".env")
     monkeypatch.delenv("DASHSCOPE_INTENT_MODEL", raising=False)
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)

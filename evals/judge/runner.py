@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 
 from assistant import AssistantError
-from assistant.settings import judge_panel
+from assistant.models.settings import judge_panel
 from evals.judge.calibration import calibration
 from evals.judge.client import MAX_ATTEMPTS, RETRYABLE, submit
 from evals.judge.records import LOGS, dual_records

@@ -4,7 +4,7 @@ from contextlib import closing
 
 import pytest
 
-from assistant.embeddings import OLLAMA_MODEL
+from assistant.models.embeddings import OLLAMA_MODEL
 from assistant.retrieval import SIGNALS, Score
 from evals import rank_audit
 from evals.longmemeval import best_chunks, retrieve

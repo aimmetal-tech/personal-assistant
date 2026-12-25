@@ -160,7 +160,7 @@ def serve(root):
             route.app = capture
     # Loopback preview may resolve providers through a local Fake-IP proxy.
     with (
-        patch("assistant.outbound.public_ip", lambda address: True),
+        patch("assistant.network.outbound.public_ip", lambda address: True),
         patch("web.profile.test_connection"),
         patch("web.profile.test_embedding"),
         patch("web.server.backfill_account", return_value={"paused": False}),

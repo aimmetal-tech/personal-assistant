@@ -10,9 +10,9 @@ from langchain_core.messages import AIMessage
 
 from assistant import AssistantError
 from assistant import __main__ as cli
-from assistant.model import Usage, chat_model
-from assistant.outbound import chat_http
-from assistant.settings import UserSettings
+from assistant.models.chat import Usage, chat_model
+from assistant.models.settings import UserSettings
+from assistant.network.outbound import chat_http
 
 
 def provider_error():
@@ -86,7 +86,7 @@ async def test_missing_chat_and_partial_embedding_configuration(monkeypatch, cap
 
 
 def test_deepseek_is_explicit_and_cannot_mix_keys_or_base_urls(monkeypatch):
-    monkeypatch.setattr("assistant.model.ChatAnthropic", lambda **kwargs: kwargs)
+    monkeypatch.setattr("assistant.models.chat.ChatAnthropic", lambda **kwargs: kwargs)
     monkeypatch.setenv("LLM_BASE_URL", "https://configured.example")
     monkeypatch.setenv("LLM_API_KEY", "configured")
     monkeypatch.setenv("LLM_MODEL", "original")

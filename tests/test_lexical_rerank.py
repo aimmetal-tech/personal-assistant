@@ -11,8 +11,14 @@ import pytest
 from assistant import AssistantError
 from assistant.inspection import traces as inspector
 from assistant.lexical import chunk_text, exact_identifiers, fts_match, index_text, tokenize
-from assistant.outbound import PublicTransport
-from assistant.rerank import RerankError, detect_protocol, rerank_client, validate_rerank_config
+from assistant.models.rerank import (
+    RerankError,
+    detect_protocol,
+    rerank_client,
+    validate_rerank_config,
+)
+from assistant.models.settings import UserSettings
+from assistant.network.outbound import PublicTransport
 from assistant.retrieval import (
     ensure_vec_table,
     hybrid_rank,
@@ -20,7 +26,6 @@ from assistant.retrieval import (
     vec_pack,
     vec_search,
 )
-from assistant.settings import UserSettings
 
 
 def test_lexical_eliminates_pseudo_words_and_isolates_account_lexicon():

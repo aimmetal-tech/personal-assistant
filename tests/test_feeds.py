@@ -66,7 +66,7 @@ def test_atom():
 async def test_feed_query(monkeypatch):
     import httpx
 
-    from assistant import outbound
+    from assistant.network import outbound
 
     async def resolve(url):
         assert not url.query

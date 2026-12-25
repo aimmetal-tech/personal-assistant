@@ -8,8 +8,8 @@ import httpx
 import numpy as np
 import pytest
 
-from assistant.embeddings import Embeddings, embedding_client
 from assistant.memory import Fact, Memory
+from assistant.models.embeddings import Embeddings, embedding_client
 from evals.longmemeval import cached_vectors, measure
 
 

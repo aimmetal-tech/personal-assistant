@@ -4,7 +4,7 @@ import asyncio
 import logging
 import sqlite3
 
-from assistant.__main__ import SERVICE_ERRORS
+from assistant.models.errors import SERVICE_ERRORS
 
 
 async def scheduler(accounts, run):

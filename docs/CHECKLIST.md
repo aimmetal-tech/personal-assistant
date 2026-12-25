@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-01 · 检查器归入 inspection，保留脱敏、清理与请求采集。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+02 · 模型协议与验证归 models，公网校验归 network，核心不再导入 Web 资料或 CLI。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 
