@@ -38,7 +38,10 @@ async def run(base, version, reports):
     from langchain_core.messages import AIMessageChunk
     from langchain_core.tools import StructuredTool
 
-    from assistant.context import estimate, render
+    if version == "current":
+        from assistant.context.messages import estimate, render
+    else:
+        from assistant.context import estimate, render
     from assistant.graph import Assistant
     from assistant.memory import Memory
 

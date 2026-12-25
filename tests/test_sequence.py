@@ -34,7 +34,8 @@ def test_sequence(tmp_path):
 async def test_proactive_sequence(tmp_path):
     from langchain_core.messages import HumanMessage
 
-    from assistant.context import compose, turns
+    from assistant.context.compose import compose
+    from assistant.context.messages import turns
 
     with closing(Timeline(tmp_path)) as t:
         t.add_exchange(

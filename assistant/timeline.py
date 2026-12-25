@@ -12,7 +12,7 @@ import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from assistant import AssistantError, files
-from assistant.context import dump
+from assistant.context.messages import dump
 from assistant.forgetting import load_redactions, migrate_legacy_exclusions
 from assistant.indexing import (
     account_lexicon,

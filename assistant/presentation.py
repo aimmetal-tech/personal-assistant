@@ -2,7 +2,7 @@
 
 import json
 
-from assistant.context import dump
+from assistant.context.messages import dump
 
 READERS = {
     "docx": ("word", "word_read"),

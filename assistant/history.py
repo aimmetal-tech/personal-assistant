@@ -7,7 +7,7 @@ import sqlite3
 import httpx
 
 from assistant import AssistantError, files
-from assistant.context import dump
+from assistant.context.messages import dump
 from assistant.indexing import account_lexicon, get_meta
 from assistant.lexical import exact_identifiers
 from assistant.presentation import file_ref

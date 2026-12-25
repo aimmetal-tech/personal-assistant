@@ -18,7 +18,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from assistant import AssistantError
-from assistant.context import dump
+from assistant.context.messages import dump
 from assistant.indexing import (
     account_lexicon,
     migrate_checkpoints_db,

@@ -16,7 +16,8 @@ digital-assistant/
 |   |-- __init__.py, accounts.py, auth.py, digests.py, profile.py, providers.py, server.py
 |   `-- dist/  前端构建产物
 |-- assistant/
-|   |-- __init__.py, __main__.py, context.py, dreams.py, evidence.py, files.py, forgetting.py, graph.py, history.py, indexing.py, insights.py, intent.py, lexical.py, mcp_server.py, memory.py, page.py, presentation.py, retrieval.py, timeline.py, tools.py, webtools.py
+|   |-- __init__.py, __main__.py, dreams.py, evidence.py, files.py, forgetting.py, graph.py, history.py, indexing.py, insights.py, intent.py, lexical.py, mcp_server.py, memory.py, page.py, presentation.py, retrieval.py, timeline.py, tools.py, webtools.py
+|   |-- context/  compose.py, messages.py
 |   |-- inspection/  traces.py
 |   |-- models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py
 |   |-- network/  outbound.py

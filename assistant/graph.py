@@ -19,7 +19,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from assistant import AssistantError, files
-from assistant.context import PAGE_POLICY, compose, dump, estimate, turns
+from assistant.context.compose import PAGE_POLICY, compose
+from assistant.context.messages import dump, estimate, turns
 from assistant.indexing import turn_index_payload
 from assistant.insights import has_candidates
 from assistant.insights import select_async as recommendations

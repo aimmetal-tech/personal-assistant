@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-03 · 联网查询归 search，保留调用额度与账号密钥规则。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+04 · context 拥有消息序列化、轮次分组和预算。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

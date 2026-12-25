@@ -4,7 +4,7 @@ from contextlib import closing
 import pytest
 from langchain_core.messages import AIMessageChunk, HumanMessage
 
-from assistant.context import compose
+from assistant.context.compose import compose
 from assistant.graph import Assistant
 from assistant.inspection import traces as inspector
 from assistant.memory import Memory

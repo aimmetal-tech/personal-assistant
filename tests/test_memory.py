@@ -5,7 +5,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from assistant import memory
-from assistant.context import compose
+from assistant.context.compose import compose
 from assistant.graph import valid_history
 from assistant.memory import Fact, Memory
 from assistant.retrieval import Score, candidates, eligible, rank, terms
@@ -366,7 +366,7 @@ async def test_budget_preserves_tool_pairs_and_only_summarizes_on_overflow():
 
         async def ask(self, stage, messages):
             assert stage == "summary"
-            from assistant.context import estimate
+            from assistant.context.messages import estimate
 
             assert sum(estimate(m.text) for m in messages) <= 1200
             self.calls += 1

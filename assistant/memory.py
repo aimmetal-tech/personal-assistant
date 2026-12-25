@@ -12,7 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from assistant import AssistantError
-from assistant.context import dump
+from assistant.context.messages import dump
 from assistant.forgetting import ForgottenFact, enqueue_forget, load_redactions, process_forget
 from assistant.indexing import (
     account_lexicon,

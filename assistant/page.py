@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant import AssistantError
-from assistant.context import dump
+from assistant.context.messages import dump
 from assistant.history import linked_file
 from assistant.presentation import digest_ref, file_ref
 
