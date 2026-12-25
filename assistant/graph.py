@@ -18,12 +18,13 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from assistant import AssistantError, files, inspector
+from assistant import AssistantError, files
 from assistant.context import PAGE_POLICY, compose, dump, estimate, turns
 from assistant.embeddings import embedding_client
 from assistant.indexing import turn_index_payload
 from assistant.insights import has_candidates
 from assistant.insights import select_async as recommendations
+from assistant.inspection import traces as inspector
 from assistant.intent import classify
 from assistant.memory import Memory
 from assistant.model import Usage, chat_model

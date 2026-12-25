@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-00 · 固定 HTTP 方法及路径、MCP 与 Web 工具参数，限制订阅 ORM 的访问边界。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+01 · 检查器归入 inspection，保留脱敏、清理与请求采集。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

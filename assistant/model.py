@@ -20,7 +20,7 @@ from langchain_core.messages import (
     message_chunk_to_message,
 )
 
-from assistant import AssistantError, inspector
+from assistant import AssistantError
 from assistant.endpoints import (
     DEFAULT_LLM_PROTOCOL,
     LLM_PROTOCOLS,
@@ -28,6 +28,7 @@ from assistant.endpoints import (
     chat_url,
     normalize_base_url,
 )
+from assistant.inspection import traces as inspector
 from assistant.settings import service
 
 _RETRY_STATUSES = (502, 503, 504)

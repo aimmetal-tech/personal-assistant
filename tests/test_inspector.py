@@ -5,7 +5,7 @@ import httpx2
 from cryptography.fernet import Fernet
 from langchain_core.messages import HumanMessage
 
-from assistant import inspector
+from assistant.inspection import traces as inspector
 from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http
 from assistant.settings import UserSettings

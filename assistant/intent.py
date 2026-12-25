@@ -5,8 +5,9 @@ import time
 
 import httpx
 
-from assistant import AssistantError, inspector
+from assistant import AssistantError
 from assistant.endpoints import intent_url, normalize_base_url
+from assistant.inspection import traces as inspector
 from assistant.outbound import PublicTransport
 from assistant.settings import UserSettings, site_group
 

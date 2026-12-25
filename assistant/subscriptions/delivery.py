@@ -10,10 +10,11 @@ from uuid import uuid4
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from assistant import AssistantError, inspector
+from assistant import AssistantError
 from assistant.embeddings import embedding_client
 from assistant.forgetting import load_redactions
 from assistant.indexing import account_lexicon, get_meta
+from assistant.inspection import traces as inspector
 from assistant.memory import Memory
 from assistant.model import Usage, chat_model
 from assistant.outbound import chat_http

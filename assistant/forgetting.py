@@ -17,7 +17,7 @@ from anthropic import AnthropicError
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from assistant import AssistantError, inspector
+from assistant import AssistantError
 from assistant.context import dump
 from assistant.indexing import (
     account_lexicon,
@@ -25,6 +25,7 @@ from assistant.indexing import (
     migrate_tools_db,
     text_version,
 )
+from assistant.inspection import traces as inspector
 from assistant.lexical import chunk_text, index_text
 from assistant.retrieval import bm25_search, vec_unpack
 

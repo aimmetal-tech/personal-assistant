@@ -47,7 +47,7 @@ async def run(mode, base):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         if mode == "on":
-            from assistant import inspector
+            from assistant.inspection import traces as inspector
 
             inspector.configure(root, True)
         with (

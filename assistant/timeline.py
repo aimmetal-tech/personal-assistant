@@ -11,7 +11,7 @@ from uuid import uuid4
 import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from assistant import AssistantError, files, inspector
+from assistant import AssistantError, files
 from assistant.context import dump
 from assistant.forgetting import load_redactions, migrate_legacy_exclusions
 from assistant.indexing import (
@@ -24,6 +24,7 @@ from assistant.indexing import (
     turn_index_payload,
     upsert_vec_row,
 )
+from assistant.inspection import traces as inspector
 from assistant.lexical import index_text
 from assistant.memory import topic_keys
 from assistant.page import Location, describe, locate, snapshot

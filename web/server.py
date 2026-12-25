@@ -32,13 +32,14 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from assistant import AssistantError, files, inspector, search
+from assistant import AssistantError, files, search
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import embedding_client
 from assistant.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
 from assistant.forgetting import pending_forget_count, resume_forget_tasks
 from assistant.graph import assistant
 from assistant.indexing import backfill_account, backfill_status
+from assistant.inspection import traces as inspector
 from assistant.model import Usage, chat_model
 from assistant.office import preview
 from assistant.outbound import chat_http

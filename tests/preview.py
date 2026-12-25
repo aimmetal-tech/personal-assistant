@@ -62,7 +62,7 @@ async def preview_reply(saved, *, opening=None, name=None):
 
 
 async def preview_chat(timeline, source, text, settings, account):
-    from assistant import inspector
+    from assistant.inspection import traces as inspector
 
     state = timeline.begin(source, text, date.today().isoformat())
     inspector.record(

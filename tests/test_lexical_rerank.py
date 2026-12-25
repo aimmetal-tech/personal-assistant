@@ -8,7 +8,8 @@ import httpx
 import numpy as np
 import pytest
 
-from assistant import AssistantError, inspector
+from assistant import AssistantError
+from assistant.inspection import traces as inspector
 from assistant.lexical import chunk_text, exact_identifiers, fts_match, index_text, tokenize
 from assistant.outbound import PublicTransport
 from assistant.rerank import RerankError, detect_protocol, rerank_client, validate_rerank_config

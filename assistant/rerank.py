@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from assistant import AssistantError, inspector
+from assistant import AssistantError
+from assistant.inspection import traces as inspector
 from assistant.outbound import PublicTransport
 from assistant.settings import service
 

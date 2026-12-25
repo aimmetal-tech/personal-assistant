@@ -8,8 +8,9 @@ from contextlib import nullcontext
 import httpx
 import httpx2
 
-from assistant import AssistantError, inspector
+from assistant import AssistantError
 from assistant.endpoints import DEFAULT_LLM_PROTOCOL
+from assistant.inspection import traces as inspector
 from assistant.settings import UserSettings, service
 
 

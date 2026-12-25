@@ -10,9 +10,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from assistant import inspector
 from assistant.evidence import snapshot
 from assistant.indexing import account_lexicon
+from assistant.inspection import traces as inspector
 from assistant.lexical import index_text, tokenize
 from assistant.retrieval import bm25_search, rrf_merge, vec_unpack
 from assistant.timeline import reader
