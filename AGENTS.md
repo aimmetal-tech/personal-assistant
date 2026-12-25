@@ -12,22 +12,15 @@ digital-assistant/
 |   |-- src/                 React 入口、路由、主题、API 与 SSE
 |   |   `-- components/      登录、引导、聊天、文件预览与设置
 |   `-- e2e/                 Playwright 浏览器回归
-|-- web/                     服务入口、认证、账号隔离、服务商、资料和日报调度
-|   `-- dist/                前端构建产物
+|-- web/
+|   |-- __init__.py, accounts.py, auth.py, digests.py, profile.py, providers.py, server.py
+|   `-- dist/  前端构建产物
 |-- assistant/
-|   |-- __main__.py          CLI 与服务自检
-|   |-- graph.py, context.py LangGraph 工具循环与上下文
-|   |-- settings.py, model.py, endpoints.py, outbound.py  配置、模型协议与出站连接
-|   |-- timeline.py, history.py, page.py, inspector.py    会话、回查、页面感知与检查器
-|   |-- memory.py, retrieval.py, indexing.py, forgetting.py 记忆、混合检索、补建与遗忘
-|   |-- dreams.py, evidence.py, insights.py, intent.py    后台归纳、证据与建议分类
-|   |-- subscriptions/
-|   |   |-- catalog.py       来源、抓取、偏好和推荐时间
-|   |   |-- delivery.py      自动选材、发布复核和日报结算
-|   |   `-- _storage.py      订阅库四表映射、SQLAlchemy 短会话和事务
-|   |-- tools.py, mcp_server.py, webtools.py  本地业务工具与联网功能
-|   `-- files.py, office/, skills/          文件版本、Office 操作、预览与技能
-|-- tests/                   后端离线测试与隔离预览入口 preview.py
+|   |-- __init__.py, __main__.py, context.py, dreams.py, embeddings.py, endpoints.py, evidence.py, files.py, forgetting.py, graph.py, history.py, indexing.py, insights.py, inspector.py, intent.py, lexical.py, mcp_server.py, memory.py, model.py, outbound.py, page.py, presentation.py, rerank.py, retrieval.py, search.py, settings.py, timeline.py, tools.py, webtools.py
+|   |-- office/  excel.py, powerpoint.py, preview.py, word.py
+|   |-- skills/  excel/, powerpoint/, word/
+|   `-- subscriptions/  _storage.py, catalog.py, delivery.py
+|-- tests/                   test_architecture.py 架构与契约、离线回归及 preview.py
 |-- evals/                   合成用例、对照实验、独立裁判与报告
 |-- docs/                    设计、交接、验收、部署与脱敏结果
 |   `-- DEVELOPMENT.md       命令行、开发验收与评测复现
