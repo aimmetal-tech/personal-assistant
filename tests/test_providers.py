@@ -9,8 +9,8 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from assistant import AssistantError
 from assistant.inspection import traces as inspector
 from assistant.models import endpoints, settings
-from assistant.models.chat import Usage, chat_model
-from assistant.network.outbound import MessagesTransport, PublicTransport, chat_http, public_ip
+from assistant.models.chat import Usage, chat_http, chat_model
+from assistant.network.outbound import MessagesTransport, PublicTransport, public_ip
 from web import server
 from web.accounts import account as account_config
 from web.onboarding import profile

@@ -28,13 +28,12 @@ from assistant.insights.evidence import (
     snapshot,
 )
 from assistant.memory.maintenance import advance_account
-from assistant.models.chat import Usage, chat_model
+from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings, read_settings, web_settings
 from assistant.models.verification import embedding_ready, vision_ready
-from assistant.network.outbound import chat_http
 from assistant.retrieval.indexing import account_lexicon
 from assistant.retrieval.lexical import index_text
 from assistant.retrieval.ranking import vec_pack, vec_unpack

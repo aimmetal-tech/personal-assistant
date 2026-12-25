@@ -83,9 +83,8 @@ async def test_digest_wire_role_after_assistant_reply(tmp_path, monkeypatch):
 
     import httpx2
 
-    from assistant.models.chat import Usage, chat_model
+    from assistant.models.chat import Usage, chat_http, chat_model
     from assistant.models.settings import UserSettings
-    from assistant.network.outbound import chat_http
 
     config = UserSettings(
         {"LLM_BASE_URL": "https://provider.test", "LLM_MODEL": "test", "LLM_API_KEY": "mock-key"}

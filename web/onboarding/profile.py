@@ -11,7 +11,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from PIL import Image, ImageDraw, ImageFont
 
 from assistant import AssistantError
-from assistant.models.chat import Usage, chat_model
+from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.embeddings import verify_embedding as _verify_embedding
 from assistant.models.media import image_block
@@ -28,7 +28,6 @@ from assistant.models.verification import (
     signature,
     vision_ready,
 )
-from assistant.network.outbound import chat_http
 
 LIMITS = {
     "assistantName": 24,

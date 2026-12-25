@@ -6,10 +6,11 @@ import asyncio
 import json
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 
 import httpx
+import httpx2
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import (
     AIMessage,
@@ -29,7 +30,8 @@ from assistant.models.endpoints import (
     chat_url,
     normalize_base_url,
 )
-from assistant.models.settings import service
+from assistant.models.settings import UserSettings, service
+from assistant.network.outbound import MessagesTransport, PublicTransport
 
 _RETRY_STATUSES = (502, 503, 504)
 
@@ -780,3 +782,33 @@ class Usage:
         if result.response_metadata.get("stop_reason") == "max_tokens":
             raise AssistantError("模型输出超出上限，未执行未完成的工具调用")
         return result
+
+
+def chat_http(settings):
+    protocol = (
+        (service("LLM", saved=settings).get("LLM_PROTOCOL") or DEFAULT_LLM_PROTOCOL).strip().lower()
+    )
+    if protocol in ("openai-completions", "openai-responses"):
+        if isinstance(settings, UserSettings):
+            return httpx.AsyncClient(
+                transport=PublicTransport(),
+                trust_env=False,
+                timeout=70,
+                follow_redirects=False,
+                event_hooks={"request": [inspector.wire]},
+            )
+        return httpx.AsyncClient(
+            timeout=70,
+            follow_redirects=False,
+            event_hooks={"request": [inspector.wire]},
+        )
+    if isinstance(settings, UserSettings):
+        return httpx2.AsyncClient(
+            transport=MessagesTransport(),
+            trust_env=False,
+            timeout=70,
+            event_hooks={"request": [inspector.wire]},
+        )
+    if inspector.current.get():
+        return httpx2.AsyncClient(timeout=70, event_hooks={"request": [inspector.wire]})
+    return nullcontext()

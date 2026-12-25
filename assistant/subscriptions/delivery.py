@@ -15,9 +15,8 @@ from assistant.conversations.timeline import Timeline
 from assistant.inspection import traces as inspector
 from assistant.memory.facts import Memory
 from assistant.memory.visibility import load_redactions
-from assistant.models.chat import Usage, chat_model
+from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
-from assistant.network.outbound import chat_http
 from assistant.retrieval.indexing import account_lexicon, get_meta
 from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_search, vec_unpack
 from assistant.subscriptions import _storage

@@ -11,9 +11,8 @@ from langchain_core.messages import AIMessage
 from assistant import AssistantError
 from assistant.cli import check
 from assistant.cli import main as cli
-from assistant.models.chat import Usage, chat_model
+from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.settings import UserSettings
-from assistant.network.outbound import chat_http
 
 
 def provider_error():

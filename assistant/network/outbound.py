@@ -3,15 +3,11 @@
 import asyncio
 import ipaddress
 import socket
-from contextlib import nullcontext
 
 import httpx
 import httpx2
 
 from assistant import AssistantError
-from assistant.inspection import traces as inspector
-from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL
-from assistant.models.settings import UserSettings, service
 
 
 def public_ip(address):
@@ -75,33 +71,3 @@ class FeedTransport(PublicTransport):
 
 class MessagesTransport(_PinnedTransport, httpx2.AsyncHTTPTransport):
     http = httpx2
-
-
-def chat_http(settings):
-    protocol = (
-        (service("LLM", saved=settings).get("LLM_PROTOCOL") or DEFAULT_LLM_PROTOCOL).strip().lower()
-    )
-    if protocol in ("openai-completions", "openai-responses"):
-        if isinstance(settings, UserSettings):
-            return httpx.AsyncClient(
-                transport=PublicTransport(),
-                trust_env=False,
-                timeout=70,
-                follow_redirects=False,
-                event_hooks={"request": [inspector.wire]},
-            )
-        return httpx.AsyncClient(
-            timeout=70,
-            follow_redirects=False,
-            event_hooks={"request": [inspector.wire]},
-        )
-    if isinstance(settings, UserSettings):
-        return httpx2.AsyncClient(
-            transport=MessagesTransport(),
-            trust_env=False,
-            timeout=70,
-            event_hooks={"request": [inspector.wire]},
-        )
-    if inspector.current.get():
-        return httpx2.AsyncClient(timeout=70, event_hooks={"request": [inspector.wire]})
-    return nullcontext()

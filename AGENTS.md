@@ -94,6 +94,8 @@ uv run --locked ruff format --check .
 
 - 会话标题、列表及消息定位的 SQL 归 assistant/conversations，Web 通过会话操作获取。
 
+- models 选择模型协议与 HTTP 客户端；network 只提供出站连接。
+
 ## 订阅与日报
 
 - Web、引导和工具通过 subscriptions 调用业务操作。订阅库的 SQLAlchemy 2.1 映射、连接和事务只留在 _storage.py。每个操作使用独立 Session，NullPool 不保留空闲连接。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。

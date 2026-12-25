@@ -3,10 +3,9 @@
 from assistant.memory.backfill import backfill_account
 from assistant.memory.forgetting import resume_forget_tasks
 from assistant.memory.visibility import pending_forget_count
-from assistant.models.chat import Usage, chat_model
+from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.rerank import rerank_client
-from assistant.network.outbound import chat_http
 
 
 async def advance_account(root, saved, load, *, expected_dim=None, can_verify=True):

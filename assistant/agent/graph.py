@@ -29,11 +29,10 @@ from assistant.insights.selection import select_async as recommendations
 from assistant.inspection import traces as inspector
 from assistant.mcp_server.client import local_tools
 from assistant.memory.facts import Memory
-from assistant.models.chat import Usage, chat_model
+from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings
-from assistant.network.outbound import chat_http
 
 
 class State(TypedDict, total=False):
