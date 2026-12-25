@@ -17,7 +17,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import httpx
 import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -29,34 +28,22 @@ from starlette.staticfiles import StaticFiles
 from assistant import AssistantError
 from assistant.agent.graph import assistant
 from assistant.conversations.page import PageContext
-from assistant.conversations.timeline import Conflict, Timeline, exclusive, reader
+from assistant.conversations.timeline import Conflict, Timeline, exclusive
 from assistant.documents import files
 from assistant.inspection import traces as inspector
 from assistant.memory.visibility import pending_forget_count
-from assistant.models.chat import chat_model
-from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
 from assistant.models.errors import SERVICE_ERRORS, error_message
-from assistant.models.rerank import rerank_client, validate_rerank_config
 from assistant.models.settings import (
     GROUPS,
-    QIANWEN_EMBEDDING_DIM,
-    QIANWEN_EMBEDDING_MODEL,
-    QIANWEN_EMBEDDING_URL,
-    WEB_MODEL_GROUPS,
-    is_qianwen_embedding_config,
     read_settings,
     service,
-    site_group,
-    validate_qianwen_embedding_key,
-    validate_qianwen_embedding_url,
     web_settings,
     write_settings,
 )
-from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
-from web import profile, providers
+from web import profile
 from web.accounts import account as account_config
-from web.accounts.account import ENDPOINTS, ROOT, Account, AccountRequests
+from web.accounts.account import ROOT, Account, AccountRequests
 from web.auth.database import database
 from web.auth.portal import portal
 from web.chat.events import Events
@@ -65,209 +52,12 @@ from web.conversations.titles import Titles
 from web.documents import routes as documents
 from web.inspection import routes as inspection
 from web.memory import routes as memory
-from web.memory.scheduler import IndexTasks, embedding_progress
+from web.memory.scheduler import IndexTasks
+from web.settings import routes as settings_routes
 from web.subscriptions import routes as subscriptions
 from web.subscriptions.scheduler import Digests, scheduler
 
 STATIC = Path(__file__).parent / "dist"
-
-
-def has_local_memory():
-    path = account_config.PROFILE / "memory.sqlite"
-    if not path.exists():
-        return False
-    with closing(reader(path)) as db:
-        return db.execute("SELECT 1 FROM facts LIMIT 1").fetchone() is not None
-
-
-def public_settings(account=None):
-    raw = account.load() if account else read_settings()
-    directory = account.root if account else account_config.PROFILE
-    saved = web_settings(raw)
-    prof = profile.view(saved)
-    result = {}
-    for group in WEB_MODEL_GROUPS:
-        names = GROUPS[group]
-        custom = any(name in raw for name in names)
-        available = bool(site_group(group))
-        source = {"siteAvailable": available, "site": available and not custom} if available else {}
-        values = service(group, saved=saved)
-        base, key, model = names[:3]
-        address = values.get(base, "")
-        if address:
-            try:
-                url = httpx.URL(address)
-                if url.userinfo or url.query or url.fragment:
-                    address = ""
-            except httpx.InvalidURL:
-                address = ""
-        if group == "EMBEDDING":
-            valid_qw = is_qianwen_embedding_config(saved)
-            result[group] = {
-                "url": QIANWEN_EMBEDDING_URL,
-                "keySet": valid_qw,
-                "saved": custom,
-                **source,
-                "model": QIANWEN_EMBEDDING_MODEL,
-                "dim": QIANWEN_EMBEDDING_DIM,
-                "tested": prof["embeddingTested"],
-                "confirmed": prof["embeddingConfirmed"],
-                "local": False,
-                "backfill": embedding_progress(directory),
-            }
-            if account:
-                result[group]["urls"] = ENDPOINTS[group]
-            continue
-        result[group] = {
-            "url": "" if source.get("site") else address,
-            "keySet": bool(values.get(key)),
-            "saved": custom,
-            **source,
-            "model": values.get(model, ""),
-        }
-        if group == "LLM":
-            result[group]["protocol"] = values.get("LLM_PROTOCOL") or DEFAULT_LLM_PROTOCOL
-        if group == "RERANK":
-            result[group]["protocol"] = values.get("RERANK_PROTOCOL", "auto") or "auto"
-        if account:
-            result[group]["urls"] = ENDPOINTS[group]
-    return result
-
-
-async def change_settings(group, data, account=None):
-    saved = account.load() if account else read_settings()
-    provider = data.get("provider")
-    if group == "EMBEDDING":
-        previous = service("EMBEDDING", saved=saved)
-        if data.get("reset") is True:
-            for name in GROUPS["EMBEDDING"]:
-                saved.pop(name, None)
-            if "BINDINGS" in saved:
-                saved["BINDINGS"].pop("EMBEDDING", None)
-            if site_group(group) and data.get("confirm") is True:
-                saved.setdefault("WEB_PROFILE", {})
-                await profile.verify_embedding(web_settings(saved))
-            elif isinstance(saved.get("WEB_PROFILE"), dict):
-                saved["WEB_PROFILE"].pop("embedding_tested", None)
-                saved["WEB_PROFILE"].pop("embedding_confirmed", None)
-        else:
-            if data.get("local") is True:
-                raise AssistantError(
-                    "Web 不再支持本地 Ollama，请填写千问北京地域按量 Embedding Key"
-                )
-            if provider is not None:
-                items, bindings = providers.catalog(saved)
-                if not isinstance(provider, str) or provider not in items:
-                    raise AssistantError("请选择已保存的服务商")
-                vals = providers.bound_values(items[provider], "EMBEDDING")
-                validate_qianwen_embedding_url(vals["url"])
-                secret = validate_qianwen_embedding_key(vals["key"])
-                bindings["EMBEDDING"] = provider
-            else:
-                if "BINDINGS" in saved:
-                    saved["BINDINGS"].pop("EMBEDDING", None)
-                raw_url = data.get("url", "")
-                if raw_url:
-                    validate_qianwen_embedding_url(raw_url)
-                raw_model = data.get("model", "")
-                if raw_model and raw_model.strip() != QIANWEN_EMBEDDING_MODEL:
-                    raise AssistantError(f"Web 嵌入模型固定为 {QIANWEN_EMBEDDING_MODEL}")
-                raw_key = data.get("key", "")
-                if not isinstance(raw_key, str):
-                    raise AssistantError("Embedding Key 格式无效")
-                if not raw_key.strip() and is_qianwen_embedding_config(previous):
-                    secret = previous.get("EMBEDDING_API_KEY", "")
-                else:
-                    secret = validate_qianwen_embedding_key(raw_key)
-            if data.get("confirm") is not True:
-                raise AssistantError(
-                    "请先确认同意将旧笔记、历史消息、已发布日报与需重建的长期记忆正文发送至千问按量计费"
-                )
-            for name in GROUPS["EMBEDDING"]:
-                saved.pop(name, None)
-            saved.update(
-                {
-                    "EMBEDDING_BASE_URL": QIANWEN_EMBEDDING_URL,
-                    "EMBEDDING_API_KEY": secret,
-                    "EMBEDDING_MODEL": QIANWEN_EMBEDDING_MODEL,
-                }
-            )
-            await profile.verify_embedding(saved)
-        if account:
-            account.save(saved)
-            return public_settings(account)
-        try:
-            write_settings(saved)
-        except OSError:
-            raise AssistantError("无法写入 ~/.personal_assistant/config.json") from None
-        return public_settings()
-
-    if provider is not None:
-        items, bindings = providers.catalog(saved)
-        if not isinstance(provider, str) or provider not in items:
-            raise AssistantError("请选择已保存的服务商")
-        if "models" in data:
-            models = data["models"]
-            if (
-                not isinstance(models, list)
-                or len(models) > 5000
-                or not all(isinstance(m, str) and m.strip() for m in models)
-            ):
-                raise AssistantError("模型列表无效")
-            items[provider]["models"] = list(dict.fromkeys(models))
-        bindings[group] = provider
-        extra = {"protocol": data.get("protocol", "auto")} if group == "RERANK" else {}
-        data = {
-            **providers.bound_values(items[provider], group),
-            "model": data.get("model"),
-            **extra,
-        }
-    elif "BINDINGS" in saved:
-        saved["BINDINGS"].pop(group, None)
-    previous = service(group, saved=saved)
-    names = GROUPS[group]
-    for name in names:
-        saved.pop(name, None)
-    if data.get("reset") is not True:
-        base, key, model = names[:3]
-        url, secret, value = data.get("url", ""), data.get("key", ""), data.get("model")
-        if not isinstance(url, str) or not isinstance(secret, str):
-            raise AssistantError("服务地址或密钥格式无效")
-        if not isinstance(value, str) or not value.strip():
-            raise AssistantError("请填写模型名称")
-        value = value.strip()
-        if account and provider is None and (url not in ENDPOINTS[group] or data.get("local")):
-            raise AssistantError("请选择支持的服务")
-        url = url.strip().rstrip("/")
-        if not secret and url == previous.get(base, "").rstrip("/"):
-            secret = previous.get(key, "")
-        if not url or not secret:
-            raise AssistantError("请填写服务地址和 API 密钥，更换地址需重新输入密钥")
-        saved.update({base: url, key: secret, model: value})
-        if group == "LLM":
-            proto = data.get("protocol", DEFAULT_LLM_PROTOCOL)
-            if not isinstance(proto, str) or proto.strip().lower() not in LLM_PROTOCOLS:
-                raise AssistantError("模型接口协议无效")
-            saved["LLM_PROTOCOL"] = proto.strip().lower()
-            chat_model(settings=saved)
-            await profile.verify(saved)
-        elif group == "RERANK":
-            proto = data.get("protocol", "auto")
-            if not isinstance(proto, str):
-                raise AssistantError("重排协议格式无效")
-            _, _, _, resolved_proto = validate_rerank_config(url, secret, value, proto)
-            saved["RERANK_PROTOCOL"] = resolved_proto
-    elif group == "LLM" and site_group(group):
-        saved.setdefault("WEB_PROFILE", {})
-        await profile.verify(web_settings(saved))
-    if account:
-        account.save(saved)
-        return public_settings(account)
-    try:
-        write_settings(saved)
-    except OSError:
-        raise AssistantError("无法写入 ~/.personal_assistant/config.json") from None
-    return public_settings()
 
 
 def today():
@@ -468,26 +258,7 @@ def create_app(host, *, root=None):
             if path.startswith("/api/context/traces"):
                 return await inspection.traces(request)
             if path == "/api/tavily":
-                async with config_lock:
-                    saved = account.load() if account else read_settings()
-                    if request.method == "PUT":
-                        data = await request.json()
-                        if not isinstance(data, dict) or not isinstance(data.get("key", ""), str):
-                            raise AssistantError("Tavily 配置无效")
-                        if data.get("enabled") is False:
-                            saved["TAVILY_DISABLED"] = "1"
-                            saved.pop("TAVILY_API_KEY", None)
-                        else:
-                            saved.pop("TAVILY_DISABLED", None)
-                            candidate = data.get("key", "").strip() or search.key(saved)
-                            await search.request(candidate, "usage")
-                            if data.get("key", "").strip():
-                                saved["TAVILY_API_KEY"] = candidate
-                        if account:
-                            account.save(saved)
-                        else:
-                            write_settings(saved)
-                    return JSONResponse({"enabled": bool(search.key(saved))})
+                return await settings_routes.tavily(request)
             if path.startswith("/api/subscriptions"):
                 return await subscriptions.manage(request)
             if path.startswith("/api/files"):
@@ -563,116 +334,19 @@ def create_app(host, *, root=None):
                         write_settings(saved)
                     return JSONResponse(profile.view(runtime))
             if path in (
-                "/api/profile",
                 "/api/settings/LLM/test",
                 "/api/settings/EMBEDDING/test",
                 "/api/settings/RERANK/test",
-                "/api/onboarding/complete",
             ):
-                async with (
-                    runtime_chat.slots if path.endswith("/test") else nullcontext(),
-                    config_lock,
-                ):
+                return await settings_routes.test_model(request)
+            if path in ("/api/profile", "/api/onboarding/complete"):
+                async with config_lock:
                     saved = account.load() if account else read_settings()
                     saved.setdefault("WEB_PROFILE", {})
                     runtime = web_settings(saved)
                     if request.method == "GET":
                         return JSONResponse(profile.view(runtime))
-                    if path == "/api/settings/LLM/test":
-                        await profile.test_connection(runtime)
-                        saved.setdefault("WEB_PROFILE", {})["tested"] = profile.signature(runtime)
-                    elif path == "/api/settings/EMBEDDING/test":
-                        if runtime_chat.active(uid):
-                            raise Conflict("对话处理中，请稍后切换嵌入模型")
-                        body = await request.json() if await request.body() else {}
-                        if not isinstance(body, dict):
-                            raise AssistantError("请求格式无效")
-                        if body.get("confirm") is not True:
-                            raise AssistantError(
-                                "请先确认同意将旧笔记、历史消息、已发布日报与需重建的长期记忆正文发送至千问按量计费"
-                            )
-                        raw_key = body.get("key", "")
-                        if not isinstance(raw_key, str):
-                            raise AssistantError("Embedding Key 格式无效")
-                        if raw_key.strip():
-                            saved.get("BINDINGS", {}).pop("EMBEDDING", None)
-                            for key in GROUPS["EMBEDDING"]:
-                                saved.pop(key, None)
-                            saved.update(
-                                EMBEDDING_BASE_URL=QIANWEN_EMBEDDING_URL,
-                                EMBEDDING_API_KEY=validate_qianwen_embedding_key(raw_key),
-                                EMBEDDING_MODEL=QIANWEN_EMBEDDING_MODEL,
-                            )
-                            runtime = web_settings(saved)
-                        elif not is_qianwen_embedding_config(runtime):
-                            raise AssistantError("请填写千问按量 Embedding Key")
-                        await profile.verify_embedding(runtime)
-                        if account:
-                            account.save(saved)
-                        else:
-                            write_settings(saved)
-                        indexes.schedule(uid, directory)
-                        return JSONResponse(
-                            {
-                                "profile": profile.view(runtime),
-                                "settings": public_settings(account),
-                            }
-                        )
-                    elif path == "/api/settings/RERANK/test":
-                        body = await request.json() if await request.body() else {}
-                        if not isinstance(body, dict):
-                            raise AssistantError("请求格式无效")
-                        test_cfg = (
-                            saved.__class__(saved) if isinstance(saved, dict) else dict(saved)
-                        )
-                        if body.get("provider"):
-                            items, _ = providers.catalog(saved)
-                            pid = body["provider"]
-                            if not isinstance(pid, str) or pid not in items:
-                                raise AssistantError("请选择已保存的服务商")
-                            vals = providers.bound_values(items[pid], "RERANK")
-                            url, key = vals["url"], vals["key"]
-                            model_name = body.get("model", "")
-                            proto = body.get("protocol", "auto")
-                        elif body.get("url") or body.get("model") or body.get("key"):
-                            prev = service("RERANK", saved=saved)
-                            url = (
-                                (body.get("url") or prev.get("RERANK_BASE_URL", ""))
-                                .strip()
-                                .rstrip("/")
-                            )
-                            key = (body.get("key") or "").strip()
-                            if not key and url == prev.get("RERANK_BASE_URL", "").rstrip("/"):
-                                key = prev.get("RERANK_API_KEY", "")
-                            model_name = (body.get("model") or prev.get("RERANK_MODEL", "")).strip()
-                            proto = body.get("protocol") or prev.get("RERANK_PROTOCOL", "auto")
-                        else:
-                            prev = service("RERANK", saved=runtime)
-                            url = prev.get("RERANK_BASE_URL", "")
-                            key = prev.get("RERANK_API_KEY", "")
-                            model_name = prev.get("RERANK_MODEL", "")
-                            proto = prev.get("RERANK_PROTOCOL", "auto")
-                        endpoint, clean_key, clean_model, resolved_proto = validate_rerank_config(
-                            url, key, model_name, proto
-                        )
-                        test_cfg.update(
-                            {
-                                "RERANK_BASE_URL": endpoint,
-                                "RERANK_API_KEY": clean_key,
-                                "RERANK_MODEL": clean_model,
-                                "RERANK_PROTOCOL": resolved_proto,
-                            }
-                        )
-                        async with rerank_client(settings=test_cfg) as rr:
-                            results = await rr.verify()
-                        return JSONResponse(
-                            {
-                                "ok": True,
-                                "protocol": resolved_proto,
-                                "scores": [round(r.score, 4) for r in results],
-                            }
-                        )
-                    elif path == "/api/onboarding/complete":
+                    if path == "/api/onboarding/complete":
                         body = await request.json()
                         profile.complete(runtime)
                         if not saved["WEB_PROFILE"].get("subscriptions"):
@@ -694,38 +368,10 @@ def create_app(host, *, root=None):
                         write_settings(saved)
                     return JSONResponse(profile.view(web_settings(saved)))
             if request.url.path.startswith("/api/providers"):
-                async with config_lock:
-                    saved = account.load() if account else read_settings()
-                    if request.method == "GET":
-                        return JSONResponse(providers.listing(saved))
-                    data = {} if request.method == "DELETE" else await request.json()
-                    if not isinstance(data, dict):
-                        raise AssistantError("请求格式无效")
-                    if request.url.path == "/api/providers/detect":
-                        items, _ = providers.catalog(saved)
-                        id = data.get("id")
-                        if id is not None and (not isinstance(id, str) or id not in items):
-                            raise AssistantError("请选择已保存的服务商")
-                        item = await providers.validate(data, items.get(id), bool(account))
-                        return JSONResponse(await providers.detect(item, bool(account)))
-                    old_signature = profile.signature(saved)
-                    await providers.update(
-                        saved,
-                        request.method,
-                        request.path_params.get("identifier"),
-                        data,
-                        bool(account),
-                    )
-                    if old_signature != profile.signature(saved):
-                        await profile.verify(saved)
-                    if account:
-                        account.save(saved)
-                    else:
-                        write_settings(saved)
-                    return JSONResponse(providers.listing(saved))
+                return await settings_routes.providers_endpoint(request)
             if request.method == "GET":
                 if request.url.path == "/api/settings":
-                    return JSONResponse(public_settings(account))
+                    return await settings_routes.settings(request)
 
                 def history(timeline):
                     params = request.query_params
@@ -762,10 +408,10 @@ def create_app(host, *, root=None):
                     if not runtime_chat.busy(uid, cid):
                         timeline.recover()
                     return history(timeline)
-            data = await request.json()
-            if not isinstance(data, dict):
-                raise AssistantError("请求格式无效")
             if request.url.path == "/api/chat":
+                data = await request.json()
+                if not isinstance(data, dict):
+                    raise AssistantError("请求格式无效")
                 if "thread" in data:
                     raise AssistantError("网页已更新，请刷新页面")
                 ids = data.get("attachments", [])
@@ -871,31 +517,7 @@ def create_app(host, *, root=None):
                 finally:
                     del runtime_chat.pending[uid, source]
                     events.publish(directory, {"type": "sync", "history": cid})
-            group = request.path_params["group"]
-            if account and group == "worker":
-                if not isinstance(data.get("enabled"), bool):
-                    raise AssistantError("请选择是否启用后台整理")
-                with account.db:
-                    account.db.execute(
-                        "UPDATE users SET enabled=? WHERE id=?", (data["enabled"], uid)
-                    )
-                return JSONResponse({"enabled": data["enabled"]})
-            if group not in WEB_MODEL_GROUPS:
-                raise AssistantError("未知服务")
-            # Changing embedding space must wait for any facts being written by this turn.
-            async with config_lock:
-                if group != "EMBEDDING":
-                    return JSONResponse(await change_settings(group, data, account))
-                if runtime_chat.active(uid):
-                    raise Conflict("对话处理中，请稍后切换嵌入模型")
-                accounts.changing.add(uid)
-                try:
-                    updated = await change_settings(group, data, account)
-                    if updated["EMBEDDING"]["tested"]:
-                        indexes.schedule(uid, directory)
-                    return JSONResponse(updated)
-                finally:
-                    accounts.changing.remove(uid)
+            return await settings_routes.settings(request)
         except (json.JSONDecodeError, UnicodeError):
             return JSONResponse({"error": "请求格式无效"}, status_code=400)
         except Conflict as error:

@@ -11,8 +11,9 @@ from assistant.inspection import traces as inspector
 from assistant.models import endpoints, settings
 from assistant.models.chat import Usage, chat_model
 from assistant.network.outbound import MessagesTransport, PublicTransport, chat_http, public_ip
-from web import profile, providers, server
+from web import profile, server
 from web.accounts import account as account_config
+from web.settings import providers
 
 DEEP = {
     "url": "https://api.deepseek.com/anthropic",

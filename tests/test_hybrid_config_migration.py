@@ -256,7 +256,7 @@ async def test_web_mandatory_qianwen_embedding_onboarding_legacy_browsing_and_re
         async with httpx.AsyncClient(transport=httpx.MockTransport(mock_rerank_transport)) as http:
             yield Reranker(http, mod, ep, proto, key)
 
-    monkeypatch.setattr("web.server.rerank_client", mock_rr_client)
+    monkeypatch.setattr("web.settings.routes.rerank_client", mock_rr_client)
     rr_save = await web_client.post(
         "/api/settings/RERANK",
         json={

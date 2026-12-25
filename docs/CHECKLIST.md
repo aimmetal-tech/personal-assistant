@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-20 · Web 索引调度管理补建任务，通知和查询共用状态快照。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+21 · settings 集中模型与服务商操作，向量保存和授权检测共享个人配置更新。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 
