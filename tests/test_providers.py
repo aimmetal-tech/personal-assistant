@@ -293,7 +293,7 @@ async def test_detect(monkeypatch):
 
 
 async def test_blocked_intent_skips_advice(monkeypatch):
-    from assistant.intent import classify
+    from assistant.insights.intent import classify
 
     trace = {}
     monkeypatch.setenv("SITE_DASHSCOPE_BASE_URL", "https://127.0.0.1")

@@ -20,7 +20,7 @@ import numpy as np
 from langchain_core.messages import AIMessage
 
 from assistant.conversations.timeline import Timeline
-from assistant.evidence import Evidence, build_evidence_graph
+from assistant.insights.evidence import Evidence, build_evidence_graph
 from assistant.memory.forgetting import ForgottenFact, process_forget
 from assistant.memory.visibility import load_redactions
 from assistant.models.rerank import RerankResult

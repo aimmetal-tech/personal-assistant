@@ -4,7 +4,7 @@
 
 ## 当前迁移
 
-11 · mcp_server 通过包入口保留 stdio 命令，客户端和写事务分开。
+12 · insights 负责归纳与在线建议，memory-worker 保留原命令。
 
 ## 订阅持久化 S2
 

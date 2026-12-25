@@ -8,8 +8,9 @@ from unittest.mock import AsyncMock
 
 from langchain_core.messages import AIMessage
 
-from assistant import dreams, graph
-from assistant.evidence import BEIJING
+from assistant import graph
+from assistant.insights import worker as dreams
+from assistant.insights.evidence import BEIJING
 from assistant.mcp_server.client import local_tools
 from evals.always_on import assess, run
 from evals.timeline_probe import FixedReply

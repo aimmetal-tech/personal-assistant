@@ -8,13 +8,13 @@ import numpy as np
 import pytest
 from langchain_core.messages import AIMessage
 
-from assistant import dreams
 from assistant.conversations.history import install_history
 from assistant.conversations.page import Location, locate
 from assistant.conversations.timeline import Conflict, Timeline
-from assistant.dreams import Worker, select_batch, validate
-from assistant.evidence import BEIJING, Evidence, build_evidence_graph, snapshot
-from assistant.insights import select_async
+from assistant.insights import worker as dreams
+from assistant.insights.evidence import BEIJING, Evidence, build_evidence_graph, snapshot
+from assistant.insights.selection import select_async
+from assistant.insights.worker import Worker, select_batch, validate
 from assistant.mcp_server.client import _mcp_env
 from assistant.mcp_server.server import connect as connect_tools
 from assistant.mcp_server.server import make_server

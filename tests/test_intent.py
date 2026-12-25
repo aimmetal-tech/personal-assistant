@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from assistant import intent
+from assistant.insights import intent
 from assistant.models import settings
 from evals.intent import PRICES, cases, classify, recheck, summarize
 

@@ -15,9 +15,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from assistant.conversations.timeline import Timeline, reader, version
-from assistant.dreams import Worker
-from assistant.evidence import BEIJING
 from assistant.graph import assistant
+from assistant.insights.evidence import BEIJING
+from assistant.insights.worker import Worker
 from assistant.mcp_server.server import connect
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS

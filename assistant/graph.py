@@ -22,10 +22,10 @@ from assistant.context.compose import PAGE_POLICY, compose
 from assistant.context.messages import dump, estimate, turns
 from assistant.conversations.presentation import file_ref
 from assistant.documents import files
-from assistant.insights import has_candidates
-from assistant.insights import select_async as recommendations
+from assistant.insights.intent import classify
+from assistant.insights.selection import has_candidates
+from assistant.insights.selection import select_async as recommendations
 from assistant.inspection import traces as inspector
-from assistant.intent import classify
 from assistant.mcp_server.client import local_tools
 from assistant.memory.facts import Memory
 from assistant.models.chat import Usage, chat_model

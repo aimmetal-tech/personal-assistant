@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from assistant import AssistantError
 from assistant.context.messages import dump
 from assistant.conversations.timeline import exclusive, reader, version
-from assistant.evidence import (
+from assistant.insights.evidence import (
     BEIJING,
     available,
     build_evidence_graph,

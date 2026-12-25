@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from assistant.dreams import Worker, select_batch
-from assistant.evidence import snapshot
+from assistant.insights.evidence import snapshot
+from assistant.insights.worker import Worker, select_batch
 from evals import always_on_bench as bench
 
 
