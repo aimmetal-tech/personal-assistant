@@ -18,7 +18,7 @@
 
 ## GitHub Actions
 
-启用前在仓库 Settings → Environments 创建 production。只允许 main 分支和 v* 标签。用 Rulesets 限制版本标签的创建、更新和删除权限给发布维护者，保护 main。PR 和 CI 无生产凭据。
+启用前在仓库 Settings → Environments 创建 production。只允许 main 分支和 v* 标签。用 Rulesets 限制版本标签的创建、更新和删除权限给发布维护者，保护 main。下表中的 SSH 和镜像仓库凭据存放在 production 环境级 Secrets 中。当前 PR 和 CI 工作流不引用这些凭据或仓库级 `ENV_FILE`。
 
 | Environment secret | 内容 |
 |---|---|
@@ -56,7 +56,15 @@ docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /s
 
 ## Web 统一模型
 
-在服务器受限的 `.env` 中按组设置，变量清单见根目录 `.env.example`。Compose 将相同的组注入 web 和 worker。修改后同时重建这两个容器。本机预览真实服务时，向 Web 和 memory-worker 进程注入同一组变量。不要把带密钥的 Compose 展开结果写入日志。
+首次启用前，由服务器管理员把本版 `deploy/scripts/deploy.sh` 和 `deploy/compose.yaml` 安装到 `/opt/digital-assistant/bin/deploy.sh`（root，0700）和 `/opt/digital-assistant/compose.yaml`（root，0600），保留现有 SSH 强制命令和服务器 `.env`。首次用新版工作流发布支持统一模型的镜像。旧脚本拒绝带配置的新请求，保留版本的 Compose 缺少任一站点变量时也会在停服前拒绝非空配置。不要改写历史模板。
+
+在仓库 Settings → Secrets and variables → Actions → Repository secrets 编辑仓库级 Secret `ENV_FILE`。当前仅 `release.yml` 和 `rollback.yml` 的 production 作业在受限部署步骤引用它。production 环境保护规则只约束声明该环境的作业。有仓库写权限的人可以通过其他工作流引用仓库级 Secret，因此只应授予可信人员写权限。
+
+复制 [.env.example 第 24–35 行](../.env.example#L24-L35)，按下表填写所需组。每行 `KEY=value`，支持 LF、CRLF 和空行。第一个等号之后按字面传递，保留空格、等号、引号、反斜杠、`#` 和 `$`，无需加引号或转义。不写注释或 export。重复、未知、格式错误或仅空行的内容会被拒绝。
+
+- 保存 Secret 不会触发部署。下次标签发布或在 main 手动运行 Redeploy or roll back 时，production 的受限步骤经 SSH 标准输入传入本次配置。指定当前版本即可重新部署。手动回滚也使用本次 Secret，若要恢复历史站点设置，先填写对应值。
+- 非空时统一接管全部 12 项，遗漏和 `KEY=` 均传空字符串，协议等仍按应用默认值处理。清空或删除整个 Secret 后，下次部署恢复服务器 `.env` 模式。服务器主密钥、认证等配置始终留在原文件。
+- web 和 worker 使用同一组变量。服务器仅在 `active.site`（root，0600）保留当前覆盖值供失败恢复，切换失败按原配置启动旧版本。勿将 Compose 展开结果写入日志。手动重建容器也应走上述工作流。本机预览时给 Web 和 memory-worker 注入相同变量。
 
 | 用途 | 服务端变量 |
 | --- | --- |

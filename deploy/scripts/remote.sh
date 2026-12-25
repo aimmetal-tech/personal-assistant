@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+payload=${ENV_FILE:-}
+unset ENV_FILE
 dir=$(mktemp -d)
 trap 'rm -rf -- "$dir"' EXIT
 printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/key"
@@ -10,7 +12,14 @@ template=
 if [[ $ACTION == release ]]; then
   template=$(sha256sum deploy/compose.yaml | cut -d' ' -f1)
 fi
-printf '%s %s %s %s\n' "$ACTION" "$VERSION" "${DIGEST:-}" "$template" |
+if [[ -n $payload ]]; then
+  export LC_ALL=C
+  ACTION="site:${#payload}:$ACTION"
+fi
+{
+  printf '%s %s %s %s\n' "$ACTION" "$VERSION" "${DIGEST:-}" "$template"
+  printf '%s' "$payload"
+} |
   ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=15 -i "$dir/key" \
     -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST"

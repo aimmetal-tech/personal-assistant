@@ -34,6 +34,11 @@ digital-assistant/
 `-- .local/                  本机资料和评测运行数据，禁止提交
 ```
 
+## 生产部署
+
+- `deploy/scripts/remote.sh` 仅从 production 部署步骤读取仓库 Secret `ENV_FILE`，经 SSH 标准输入交给受限 `deploy.sh`。非空时整组覆盖 12 个站点变量，服务器 `.env` 保持原样，`active.site` 仅供失败恢复。首次安装与手动回滚见部署说明。
+- 在隔离 Linux 环境执行 `bash deploy/scripts/rehearse.sh`，模拟 SSH、Docker 和 HTTP，验证配置传输、恢复、版本保留和 SQLite 备份。
+
 ## 安装、验证与启动
 
 从根目录执行。先构建前端生成 `web/dist/`，再运行 Web 和浏览器测试。

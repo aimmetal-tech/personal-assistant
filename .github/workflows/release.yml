@@ -81,6 +81,7 @@ jobs:
           echo "$VERSION $digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Run restricted deployment
         env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
