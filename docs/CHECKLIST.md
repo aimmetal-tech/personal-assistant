@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-18 · Web 检查器接口与聊天请求处理分离。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+19 · Web 订阅接口和日报调度归 subscriptions，复用主会话锁。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

@@ -56,8 +56,7 @@ from assistant.models.settings import (
 )
 from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
-from assistant.subscriptions import delivery
-from web import digests, profile, providers
+from web import profile, providers
 from web.accounts import account as account_config
 from web.accounts.account import ENDPOINTS, ROOT, Account, AccountRequests
 from web.auth.database import database
@@ -67,6 +66,8 @@ from web.chat.runtime import ChatRuntime
 from web.conversations.titles import Titles
 from web.documents import routes as documents
 from web.inspection import routes as inspection
+from web.subscriptions import routes as subscriptions
+from web.subscriptions.scheduler import Digests, scheduler
 
 STATIC = Path(__file__).parent / "dist"
 
@@ -441,47 +442,7 @@ def create_app(host, *, root=None):
                 ):
                     schedule_backfill(uid, directory)
 
-    digest_busy = set()
-
-    async def run_digest(uid, cache, manual=False):
-        if uid in digest_busy:
-            if manual:
-                raise Conflict("订阅更新中")
-            return False
-        with closing(database(root)) if root else nullcontext() as db:
-            account = Account(root, db, uid) if root else None
-            directory = account.root if account else account_config.PROFILE
-            saved = account.load() if account else read_settings()
-            saved = web_settings(saved)
-            info = saved.get("WEB_PROFILE", {})
-            if (
-                not info.get("subscriptions")
-                or not profile.view(saved)["tested"]
-                or not profile.embedding_ready(saved)
-                or info.get("greeting")
-            ):
-                return False
-            digest_busy.add(uid)
-            try:
-
-                def phase(label):
-                    events.publish(directory, {"type": "digest", "activity": label})
-
-                with inspector.capture(directory, "main", None, account is not None):
-                    sent = await delivery.process(
-                        directory,
-                        saved,
-                        cache,
-                        manual,
-                        phase,
-                        runtime_chat.lock(uid, "main"),
-                    )
-                if sent:
-                    events.publish(directory, {"type": "sync", "history": "main"})
-                return sent
-            finally:
-                digest_busy.remove(uid)
-                events.publish(directory, {"type": "digest", "activity": None})
+    digests = Digests(root, runtime_chat, events.publish)
 
     def owners():
         if root is None:
@@ -492,7 +453,7 @@ def create_app(host, *, root=None):
     @asynccontextmanager
     async def lifespan(app):
         async with storage(app):
-            worker = asyncio.create_task(digests.scheduler(owners, run_digest))
+            worker = asyncio.create_task(scheduler(owners, digests.run))
             indexer = asyncio.create_task(index_loop())
             try:
                 yield
@@ -559,7 +520,7 @@ def create_app(host, *, root=None):
                 )
             if resetting:
                 if (
-                    uid in digest_busy
+                    uid in digests.busy
                     or accounts.active[uid] > 1
                     or any(folder == directory for folder, _ in titles.tasks)
                 ):
@@ -611,39 +572,7 @@ def create_app(host, *, root=None):
                             write_settings(saved)
                     return JSONResponse({"enabled": bool(search.key(saved))})
             if path.startswith("/api/subscriptions"):
-                if path.endswith("/digest"):
-                    return JSONResponse({"sent": await run_digest(uid, {}, True)})
-                if request.method != "GET":
-                    data = await request.json()
-                    if not isinstance(data, dict):
-                        raise AssistantError("请求格式无效")
-                with closing(Timeline(directory)) as timeline:
-                    if request.method == "POST":
-                        source = data.get("source")
-                        if not isinstance(source, str):
-                            raise AssistantError("请选择信息源")
-                        await feeds.subscribe(directory, source)
-                    elif request.method == "PATCH":
-                        enabled = data.get("enabled")
-                        if (
-                            type(enabled) != int
-                            or enabled not in (-1, 0, 1)
-                            or not isinstance(data.get("id"), str)
-                        ):
-                            raise AssistantError("订阅参数无效")
-                        feeds.change(directory, data["id"], enabled)
-                    elif request.method == "PUT":
-                        async with config_lock:
-                            saved = account.load() if account else read_settings()
-                            feeds.schedule(
-                                directory, data.get("enabled"), data.get("fixed"), data.get("focus")
-                            )
-                            saved.setdefault("WEB_PROFILE", {})["subscriptions"] = True
-                            if account:
-                                account.save(saved)
-                            else:
-                                write_settings(saved)
-                    return JSONResponse(delivery.settings(timeline))
+                return await subscriptions.manage(request)
             if path.startswith("/api/files"):
                 return await documents.files_endpoint(request)
             if path == "/api/events":
@@ -1100,6 +1029,7 @@ def create_app(host, *, root=None):
         ],
     )
 
+    app.state.digests = digests
     app.state.chat = runtime_chat
     app.state.events = events
     app.state.titles = titles
