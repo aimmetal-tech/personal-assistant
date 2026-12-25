@@ -32,8 +32,6 @@ from assistant.conversations.page import PageContext
 from assistant.conversations.timeline import Conflict, Timeline, exclusive, reader
 from assistant.documents import files
 from assistant.inspection import traces as inspector
-from assistant.memory.backfill import backfill_status
-from assistant.memory.maintenance import advance_account
 from assistant.memory.visibility import pending_forget_count
 from assistant.models.chat import chat_model
 from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
@@ -66,6 +64,8 @@ from web.chat.runtime import ChatRuntime
 from web.conversations.titles import Titles
 from web.documents import routes as documents
 from web.inspection import routes as inspection
+from web.memory import routes as memory
+from web.memory.scheduler import IndexTasks, embedding_progress
 from web.subscriptions import routes as subscriptions
 from web.subscriptions.scheduler import Digests, scheduler
 
@@ -78,13 +78,6 @@ def has_local_memory():
         return False
     with closing(reader(path)) as db:
         return db.execute("SELECT 1 FROM facts LIMIT 1").fetchone() is not None
-
-
-def _qianwen_identity():
-    import hashlib
-
-    svc = hashlib.sha256(QIANWEN_EMBEDDING_URL.encode()).hexdigest()[:16]
-    return f"openai:{svc}:{QIANWEN_EMBEDDING_MODEL}"
 
 
 def public_settings(account=None):
@@ -120,9 +113,7 @@ def public_settings(account=None):
                 "tested": prof["embeddingTested"],
                 "confirmed": prof["embeddingConfirmed"],
                 "local": False,
-                "backfill": backfill_status(directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM)
-                if directory.exists()
-                else {"total": 0, "done": 0, "pending": 0, "ready": True, "domains": {}},
+                "backfill": embedding_progress(directory),
             }
             if account:
                 result[group]["urls"] = ENDPOINTS[group]
@@ -376,72 +367,7 @@ def create_app(host, *, root=None):
     runtime_chat = ChatRuntime()
     events = Events()
     titles = Titles(events.publish)
-    backfills = {}
-
-    async def _run_backfill(uid, directory, account_factory):
-        try:
-            saved = account_factory()
-            if not saved or saved.get("RESETTING") or not profile.view(saved)["embeddingTested"]:
-                return
-            with exclusive(directory, "memory-worker"):
-                await advance_account(
-                    directory,
-                    saved,
-                    account_factory,
-                    expected_dim=QIANWEN_EMBEDDING_DIM,
-                    can_verify=profile.view(saved)["tested"],
-                )
-        except (asyncio.CancelledError, *SERVICE_ERRORS, sqlite3.Error, OSError):
-            return
-        finally:
-            events.publish(
-                directory,
-                {
-                    "type": "index",
-                    "backfill": backfill_status(
-                        directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM
-                    )
-                    if directory.exists()
-                    else {"total": 0, "done": 0, "pending": 0, "ready": True, "domains": {}},
-                    "pendingForgets": pending_forget_count(directory),
-                },
-            )
-
-    def schedule_backfill(uid, directory):
-        existing = backfills.get(uid)
-        if existing and not existing.done():
-            return
-
-        def load_current():
-            if root is not None:
-                with closing(database(root)) as db:
-                    return Account(root, db, uid).runtime()
-            return web_settings(read_settings())
-
-        task = asyncio.create_task(_run_backfill(uid, directory, load_current))
-        backfills[uid] = task
-
-        def cleanup(_):
-            if backfills.get(uid) is task:
-                backfills.pop(uid, None)
-
-        task.add_done_callback(cleanup)
-
-    async def index_loop():
-        while True:
-            await asyncio.sleep(30)
-            for uid in owners():
-                directory = (root / "users" / uid) if root is not None else account_config.PROFILE
-                if not directory.exists():
-                    continue
-                if (
-                    pending_forget_count(directory) > 0
-                    or not backfill_status(directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM)[
-                        "ready"
-                    ]
-                ):
-                    schedule_backfill(uid, directory)
-
+    indexes = IndexTasks(root, events.publish)
     digests = Digests(root, runtime_chat, events.publish)
 
     def owners():
@@ -454,11 +380,11 @@ def create_app(host, *, root=None):
     async def lifespan(app):
         async with storage(app):
             worker = asyncio.create_task(scheduler(owners, digests.run))
-            indexer = asyncio.create_task(index_loop())
+            indexer = asyncio.create_task(indexes.index_loop(owners))
             try:
                 yield
             finally:
-                tasks = [worker, indexer, *titles.tasks.values(), *backfills.values()]
+                tasks = [worker, indexer, *titles.tasks.values(), *indexes.tasks.values()]
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
@@ -525,7 +451,7 @@ def create_app(host, *, root=None):
                     or any(folder == directory for folder, _ in titles.tasks)
                 ):
                     raise Conflict("夸夸正在处理请求，请稍后重试")
-                bf = backfills.pop(uid, None)
+                bf = indexes.tasks.pop(uid, None)
                 if bf and not bf.done():
                     bf.cancel()
                     with suppress(asyncio.CancelledError):
@@ -534,16 +460,7 @@ def create_app(host, *, root=None):
                 events.publish(directory, {"type": "reset"})
                 return JSONResponse({})
             if path == "/api/index/status":
-                return JSONResponse(
-                    {
-                        "backfill": backfill_status(
-                            directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM
-                        )
-                        if directory.exists()
-                        else {"total": 0, "done": 0, "pending": 0, "ready": True, "domains": {}},
-                        "pendingForgets": pending_forget_count(directory),
-                    }
-                )
+                return await memory.status(request)
             if "thread" in request.query_params:
                 raise AssistantError("网页已更新，请刷新页面")
             if path == "/api/settings/inspector":
@@ -694,7 +611,7 @@ def create_app(host, *, root=None):
                             account.save(saved)
                         else:
                             write_settings(saved)
-                        schedule_backfill(uid, directory)
+                        indexes.schedule(uid, directory)
                         return JSONResponse(
                             {
                                 "profile": profile.view(runtime),
@@ -975,7 +892,7 @@ def create_app(host, *, root=None):
                 try:
                     updated = await change_settings(group, data, account)
                     if updated["EMBEDDING"]["tested"]:
-                        schedule_backfill(uid, directory)
+                        indexes.schedule(uid, directory)
                     return JSONResponse(updated)
                 finally:
                     accounts.changing.remove(uid)
@@ -1030,6 +947,7 @@ def create_app(host, *, root=None):
     )
 
     app.state.digests = digests
+    app.state.indexes = indexes
     app.state.chat = runtime_chat
     app.state.events = events
     app.state.titles = titles

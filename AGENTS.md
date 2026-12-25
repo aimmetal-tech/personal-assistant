@@ -20,6 +20,7 @@ digital-assistant/
 |   |-- conversations/  titles.py
 |   |-- documents/  routes.py
 |   |-- inspection/  routes.py
+|   |-- memory/  routes.py, scheduler.py
 |   |-- subscriptions/  routes.py, scheduler.py
 |   `-- dist/  前端构建产物
 |-- assistant/

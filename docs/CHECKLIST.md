@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-19 · Web 订阅接口和日报调度归 subscriptions，复用主会话锁。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+20 · Web 索引调度管理补建任务，通知和查询共用状态快照。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

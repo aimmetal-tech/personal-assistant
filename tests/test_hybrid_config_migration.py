@@ -645,7 +645,7 @@ async def test_web_backfill_stops_before_forget(web_client, monkeypatch, paused)
 
     pending_check = Mock(return_value=1)
     monkeypatch.setattr("assistant.memory.maintenance.pending_forget_count", pending_check)
-    monkeypatch.setattr(server, "pending_forget_count", pending)
+    monkeypatch.setattr("web.memory.scheduler.pending_forget_count", pending)
     monkeypatch.setattr("assistant.memory.maintenance.backfill_account", interrupt)
     assert (await web_client.post("/api/settings/LLM/test", json={})).is_success
     assert (
