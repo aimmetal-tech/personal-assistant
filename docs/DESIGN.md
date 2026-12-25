@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- application 只负责启动、生命周期、统一账号校验与路由注册，保留 web 和 web-production 命令。
 - 账号模块提供已配置用户列表与整理开关，认证模块核验 SSE 会话。
 - 模型协议选择客户端，network 仅管理连接固定和出站限制。
 - 会话标题写入、列表、消息定位统一归会话模块，Web 不直接查询会话表。
@@ -67,7 +68,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 ## 一次请求如何流转
 
-[网页入口](../web/server.py)只监听本机随机端口，校验 Host 和请求来源。浏览器通过同源接口发送消息，服务端顺序执行助理请求。`POST /api/chat` 接收 `text`、`request_id`，成功返回 `seq` 和 `reply`。`GET /api/history` 返回 `turns` 和 `next_before`，每页 50 轮，传 `before` 向前查。服务端固定 `web:main`，旧 `thread` 请求要求刷新。`GET /api/settings` 只返回 LLM、EMBEDDING、RERANK 的非密钥字段和配置状态。旧客户端写入或重置 `/api/settings/INTENT` 返回 400，不修改账号。服务商迁移保留已有路径和共享密钥，移除旧意图绑定。网页和终端复用同一组业务数据库。
+[网页入口](../web/application/app.py)只监听本机随机端口，校验 Host 和请求来源。浏览器通过同源接口发送消息，服务端顺序执行助理请求。`POST /api/chat` 接收 `text`、`request_id`，成功返回 `seq` 和 `reply`。`GET /api/history` 返回 `turns` 和 `next_before`，每页 50 轮，传 `before` 向前查。服务端固定 `web:main`，旧 `thread` 请求要求刷新。`GET /api/settings` 只返回 LLM、EMBEDDING、RERANK 的非密钥字段和配置状态。旧客户端写入或重置 `/api/settings/INTENT` 返回 400，不修改账号。服务商迁移保留已有路径和共享密钥，移除旧意图绑定。网页和终端复用同一组业务数据库。
 
 [模型设置](../assistant/models/settings.py)按服务读取用户目录配置或环境变量。Web 意图分类直接读取服务进程的 `SITE_DASHSCOPE_*`，跳过个人配置和普通环境变量，模型名默认 `tongyi-intent-detect-v3`。评测命令按三裁判名单请求并记录本次名单。离线复算从原清单读取名单。
 
@@ -192,7 +193,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 Web 工具按账号动态合并到 LangGraph ToolNode。订阅和时间工具只读写对应目录。调用新工具不复用 MCP 本地业务对象格式，后台归纳建议的只读限制继续生效。Tavily 对固定 API 域名使用账号密钥，任意订阅 URL 需经过公网校验和地址固定。RSSHub 路由仅从内置目录选择。
 
-订阅与日报由 assistant/subscriptions 负责。catalog 管理目录、抓取和偏好，delivery 选择文章并组织投递，_storage 独占 subscriptions.sqlite 的 feeds、articles、prefs、reports 四表访问。网页、引导及工具只传当前资料目录或时间线。Timeline 提供发送时间和主聊阻塞判断。Web 调度仍在 web/digests.py，主聊锁与事件由 web/server.py 持有。
+订阅与日报由 assistant/subscriptions 负责。catalog 管理目录、抓取和偏好，delivery 选择文章并组织投递，_storage 独占 subscriptions.sqlite 的 feeds、articles、prefs、reports 四表访问。网页、引导及工具只传当前资料目录或时间线。Timeline 提供发送时间和主聊阻塞判断。Web 调度归 web/subscriptions/scheduler.py，主聊锁与事件归 web/chat。
 
 订阅持久化试点采用 SQLAlchemy 2.1 同步映射和 Core 语句，范围仅限 subscriptions.sqlite。四表声明生成初始化 DDL，沿用原始列名、类型、可空性、默认值、主键和 rowid。旧库只执行 IF NOT EXISTS 与默认偏好初始化。Engine 按资料绝对路径和初始化模式做有界缓存，NullPool 在操作结束时关闭连接，重置后同一路径能重新建库。每次数据库操作使用短 Session，先取得连接再计算 24 小时未读和 30 分钟刷新截止时间。驱动失败回滚后按原有 sqlite3 异常类型传播。
 

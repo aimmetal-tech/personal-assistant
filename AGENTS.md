@@ -13,8 +13,9 @@ digital-assistant/
 |   |   `-- components/      登录、引导、聊天、文件预览与设置
 |   `-- e2e/                 Playwright 浏览器回归
 |-- web/
-|   |-- __init__.py, server.py
+|   |-- __init__.py
 |   |-- accounts/  __main__.py, account.py, worker.py
+|   |-- application/  app.py, lifespan.py, startup.py
 |   |-- auth/  database.py, portal.py
 |   |-- chat/  events.py, routes.py, runtime.py
 |   |-- conversations/  routes.py, titles.py
@@ -98,10 +99,12 @@ uv run --locked ruff format --check .
 
 - 账号列表与后台开关归 web/accounts，SSE 会话有效性查询归 web/auth。
 
+- Docker 构建仅包含 assistant 与 web 下的 Python 源码及 documents/skills 中的 SKILL.md。
+
 ## 订阅与日报
 
 - Web、引导和工具通过 subscriptions 调用业务操作。订阅库的 SQLAlchemy 2.1 映射、连接和事务只留在 _storage.py。每个操作使用独立 Session，NullPool 不保留空闲连接。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
-- web/digests.py 按账号调度，web/server.py 管理主聊锁与 SSE。发布前在主聊锁内复核偏好及文章身份，自动投递成功才标已读。
+- web/subscriptions/scheduler.py 按账号调度，web/chat/runtime.py 管理主聊锁，web/chat/events.py 负责 SSE。发布前在主聊锁内复核偏好及文章身份，自动投递成功才标已读。
 
 ## 数据与评测
 

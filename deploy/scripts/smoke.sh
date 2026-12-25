@@ -13,7 +13,7 @@ trap 'docker compose down --timeout 5; cd /; sudo rm -rf -- "$dir"' EXIT
 sudo install -d -o 10001 -g 10001 -m 700 data
 docker compose up -d --pull never --wait --wait-timeout 120
 curl -fsS -H 'Host: smoke.invalid' http://127.0.0.1:8080/login > login.html
-docker compose exec -T web python -c 'from web.server import STATIC; print(*(p.name for p in (STATIC/"assets").glob("*.js")))' > chunks
+docker compose exec -T web python -c 'from web import STATIC; print(*(p.name for p in (STATIC/"assets").glob("*.js")))' > chunks
 python3 - <<'PY'
 import re
 import urllib.request

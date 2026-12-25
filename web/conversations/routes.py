@@ -45,6 +45,8 @@ async def manage(request):
 
 
 async def read_history(request):
+    if request.method != "GET":
+        raise AssistantError("请求格式无效")
     directory = request.state.directory
     uid = request.state.uid
     runtime_chat = request.app.state.chat

@@ -33,8 +33,8 @@ from assistant.retrieval.indexing import (
     migrate_memory_db,
     migrate_tools_db,
 )
-from web import server
 from web.accounts import account as accounts
+from web.application import app as server
 from web.auth import database as auth
 
 

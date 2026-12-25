@@ -29,8 +29,8 @@ dependencies = [
 ]
 
 [project.scripts]
-web = "web.server:main"
-web-production = "web.server:production"
+web = "web.application.startup:main"
+web-production = "web.application.startup:production"
 memory-worker = "assistant.insights.worker:main"
 
 [build-system]

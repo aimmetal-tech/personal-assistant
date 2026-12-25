@@ -3,10 +3,11 @@
 !uv.lock
 !assistant/
 assistant/**
-!assistant/*.py
+!assistant/**/*.py
+!assistant/documents/skills/*/SKILL.md
 !web/
 web/**
-!web/*.py
+!web/**/*.py
 !frontend/
 frontend/**
 !frontend/package.json
@@ -17,8 +18,3 @@ frontend/**
 !frontend/src/
 !frontend/src/**
 frontend/src/**/*.test.ts
-
-!assistant/office/
-!assistant/office/*.py
-!assistant/skills/
-!assistant/skills/**

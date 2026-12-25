@@ -9,7 +9,7 @@ from pathlib import Path
 from assistant.agent.webtools import web_tools
 from assistant.conversations.timeline import Timeline
 from assistant.mcp_server.server import make_server
-from web import server
+from web.application import app as server
 
 ROOT = Path(__file__).parents[1]
 

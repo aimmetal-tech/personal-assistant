@@ -11,8 +11,8 @@ from assistant.inspection import traces as inspector
 from assistant.models import endpoints, settings
 from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.network.outbound import MessagesTransport, PublicTransport, public_ip
-from web import server
 from web.accounts import account as account_config
+from web.application import app as server
 from web.onboarding import profile
 from web.settings import providers
 

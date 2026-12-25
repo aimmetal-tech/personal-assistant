@@ -18,9 +18,9 @@ from langchain_core.messages import AIMessage
 from starlette.responses import JSONResponse
 
 from assistant.conversations.timeline import Timeline
+from web.application.app import create_app
 from web.auth.database import database
 from web.auth.portal import portal
-from web.server import create_app
 
 PORT = int(os.environ.get("PREVIEW_PORT", "8766"))
 LOCAL = f"http://127.0.0.1:{PORT}"

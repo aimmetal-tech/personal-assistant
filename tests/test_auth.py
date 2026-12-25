@@ -199,9 +199,9 @@ async def test_account_isolation(tmp_path, monkeypatch):
     from uuid import uuid4
 
     from assistant.conversations.timeline import Timeline
-    from web import server
     from web.accounts.account import ENDPOINTS, Account
     from web.accounts.worker import sweep
+    from web.application import app as server
 
     monkeypatch.setenv("LLM_API_KEY", "sitekey")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sitekey")
@@ -257,7 +257,7 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
 
     from starlette.responses import JSONResponse
 
-    from web import server
+    from web.application import app as server
 
     monkeypatch.setattr("web.onboarding.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
@@ -306,8 +306,8 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
 
     from langchain_core.messages import AIMessage
 
-    from web import server
     from web.accounts.account import ENDPOINTS
+    from web.application import app as server
 
     started, release = asyncio.Event(), asyncio.Event()
 
@@ -394,8 +394,8 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
 
 
 async def test_reset_isolated_per_account(tmp_path, monkeypatch):
-    from web import server
     from web.accounts.account import Account
+    from web.application import app as server
 
     async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
         client,
@@ -444,8 +444,8 @@ async def test_reset_isolated_per_account(tmp_path, monkeypatch):
 async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 
-    from web import server
     from web.accounts.account import ENDPOINTS, Account
+    from web.application import app as server
     from web.onboarding import profile
 
     monkeypatch.setenv("LLM_API_KEY", "cli-only")

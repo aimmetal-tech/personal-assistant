@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-28 · 账号模块提供已配置用户列表与整理开关，认证模块核验 SSE 会话。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+29 · application 只负责启动、生命周期、统一账号校验与路由注册，保留 web 和 web-production 命令。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

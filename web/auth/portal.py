@@ -8,7 +8,6 @@ import re
 import secrets
 import time
 from contextlib import asynccontextmanager, closing
-from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -18,10 +17,11 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.routing import Mount, Route
 
+from web import STATIC
 from web.auth.database import database
 
 COOKIE = "__Host-assistant"
-STATIC = Path(__file__).parents[1] / "dist"
+
 MONTH = 30 * 86400
 LOGIN_WINDOW = 15 * 60
 SALT_BYTES = 16

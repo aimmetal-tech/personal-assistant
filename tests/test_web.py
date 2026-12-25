@@ -19,8 +19,8 @@ from evals.judge import runner
 from evals.judge.__main__ import main
 from evals.judge.client import Endpoint
 from evals.judge.report import report
-from web import server
 from web.accounts import account as account_config
+from web.application import app as server
 from web.onboarding import profile as onboarding_profile
 
 
