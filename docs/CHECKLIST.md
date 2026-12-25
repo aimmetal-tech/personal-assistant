@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-09 · conversations 统一消息存档、页面与回查，图不再查询会话表。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+10 · documents 管理文件和 Office 资源，附件访问授权由 Timeline 核实。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

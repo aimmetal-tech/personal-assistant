@@ -32,9 +32,11 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from assistant import AssistantError, files
+from assistant import AssistantError
 from assistant.conversations.page import PageContext
 from assistant.conversations.timeline import Conflict, Timeline, exclusive, reader
+from assistant.documents import files
+from assistant.documents.office import preview
 from assistant.graph import assistant
 from assistant.inspection import traces as inspector
 from assistant.memory.backfill import backfill_status
@@ -59,7 +61,6 @@ from assistant.models.settings import (
     web_settings,
     write_settings,
 )
-from assistant.office import preview
 from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery

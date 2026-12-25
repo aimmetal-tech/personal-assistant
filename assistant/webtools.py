@@ -125,7 +125,7 @@ def web_tools(timeline, settings):
         from assistant.conversations.history import install_history
 
         install_history(register, timeline)
-        from assistant.office import install
+        from assistant.documents.office.operations import install
 
         install(register, timeline)
     return tools

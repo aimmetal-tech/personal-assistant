@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant import AssistantError
 from assistant.context.messages import dump
-from assistant.conversations.history import linked_file
 from assistant.conversations.presentation import digest_ref, file_ref
 
 Index = Annotated[int, Field(gt=0, le=2**63 - 1)]
@@ -90,7 +89,7 @@ def describe(t, location, row, outputs):
 def preview_ref(t, preview):
     links = set()
     try:
-        row = linked_file(t, preview.file_id, links)
+        row = t.linked_file(preview.file_id, links)
     except AssistantError:
         return {"available": False}
     if preview.version != row["version"]:

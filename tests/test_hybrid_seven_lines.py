@@ -860,7 +860,8 @@ async def test_review1_replay_fragments(tmp_path, where):
 
 
 async def test_review1_direct_and_derived_visibility(tmp_path):
-    from assistant import AssistantError, files
+    from assistant import AssistantError
+    from assistant.documents import files
     from assistant.memory.forgetting import ForgottenFact, process_forget
 
     leak = "上午9:00刷题"

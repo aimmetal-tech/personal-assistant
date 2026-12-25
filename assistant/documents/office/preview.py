@@ -7,7 +7,8 @@ import threading
 import httpx
 import pypdfium2 as pdfium
 
-from assistant import AssistantError, files
+from assistant import AssistantError
+from assistant.documents import files
 
 LOCK = threading.Lock()
 CONVERT = threading.Lock()
@@ -87,7 +88,7 @@ def render(root, row, page=None, small=False):
 def grid(root, row, sheet, start, col):
     from openpyxl import load_workbook
 
-    from assistant.office.excel import display
+    from assistant.documents.office.excel import display
 
     book = load_workbook(files.path(root, row), read_only=True)
     try:

@@ -9,9 +9,9 @@ from zipfile import BadZipFile
 
 from lxml.etree import XMLSyntaxError
 
-from assistant import AssistantError, files
-from assistant.conversations.history import linked_file
-from assistant.office import excel, powerpoint, preview, word
+from assistant import AssistantError
+from assistant.documents import files
+from assistant.documents.office import excel, powerpoint, preview, word
 
 SKILLS = {"word": word, "powerpoint": powerpoint, "excel": excel}
 ROOT = Path(__file__).parents[1] / "skills"
@@ -36,7 +36,7 @@ def install(register, timeline):
                 raise AssistantError("请先加载对应文档技能")
             params = params or {}
             links = set()
-            parent = linked_file(timeline, file_id, links) if action != "create" else None
+            parent = timeline.linked_file(file_id, links) if action != "create" else None
             images = {}
             if module in (word, powerpoint) and action not in ("read", "validate"):
                 parts = params.get("blocks" if module is word else "slides", [])
@@ -49,7 +49,7 @@ def install(register, timeline):
                         fid = part["image"]
                     else:
                         continue
-                    row = linked_file(timeline, fid, links)
+                    row = timeline.linked_file(fid, links)
                     images[fid] = row
             result = await asyncio.to_thread(
                 execute, timeline, module, action, parent, name, params, images

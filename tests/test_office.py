@@ -4,8 +4,8 @@ from contextlib import closing
 import pytest
 from langchain_core.tools import ToolException
 
-from assistant import files
 from assistant.conversations.timeline import Timeline
+from assistant.documents import files
 from assistant.webtools import web_tools
 
 
@@ -120,7 +120,7 @@ async def test_excel(office):
 async def test_renderer(office, tmp_path):
     import os
 
-    from assistant.office import preview
+    from assistant.documents.office import preview
 
     if not os.getenv("OFFICE_RENDER_URL"):
         pytest.skip("isolated renderer not configured")

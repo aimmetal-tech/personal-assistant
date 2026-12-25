@@ -12,11 +12,12 @@ import httpx
 import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from assistant import AssistantError, files
+from assistant import AssistantError
 from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
 from assistant.conversations.page import Location, describe, locate, snapshot
 from assistant.conversations.presentation import present
+from assistant.documents import files
 from assistant.inspection import traces as inspector
 from assistant.memory.facts import topic_keys
 from assistant.memory.visibility import load_redactions
@@ -371,6 +372,34 @@ class Timeline:
             ).lastrowid
             self._index_turn_fts(source, pres_json)
             return seq
+
+    def linked_file(self, fid, links):
+        """Resolve a current upload/output or a file actually published in a surviving turn."""
+        if not isinstance(fid, str):
+            raise AssistantError("文件 ID 无效")
+        row = files.get(self.root, self.cid, fid)
+        invalid = self.refresh(self.day)
+        blocked_att = self.redacted_attachments | self.pending_attachments
+        if fid in blocked_att:
+            raise AssistantError("文件引用已失效")
+        if (
+            row["source"] == self.source or any(f["id"] == fid for f in self.attachments)
+        ) and self.db.execute(
+            "SELECT 1 FROM web_turns WHERE source=? AND conversation=? AND status='running'",
+            (self.source, self.cid),
+        ).fetchone():
+            return row
+        sources = self.db.execute(
+            """SELECT source,request,reply FROM web_turns
+            WHERE conversation=? AND status='done' AND (source=? OR
+                (?='' AND EXISTS (SELECT 1 FROM json_each(attachments) WHERE json_extract(value,'$.id')=?)))""",
+            (self.cid, row["source"], row["source"], fid),
+        )
+        for src, _request, _reply in sources:
+            if src not in invalid:
+                links.add(src)
+                return row
+        raise AssistantError("文件引用已失效")
 
     def sent_times(self, since):
         return (

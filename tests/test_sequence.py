@@ -153,7 +153,7 @@ async def test_published_digest_read(tmp_path):
 async def test_read_preview_is_scoped_and_versioned(tmp_path, monkeypatch):
     from langchain_core.tools import ToolException
 
-    from assistant.office import preview
+    from assistant.documents.office import preview
     from assistant.webtools import web_tools
 
     monkeypatch.delenv("OFFICE_RENDER_URL", raising=False)
@@ -193,7 +193,7 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
 
     from langchain_core.tools import ToolException
 
-    from assistant import files
+    from assistant.documents import files
     from assistant.webtools import web_tools
     from web.profile import challenge
 
@@ -361,7 +361,7 @@ async def test_digest_waits_for_inflight_main_turn(tmp_path):
 
 
 def test_file_cards_stay_on_their_own_messages(tmp_path, monkeypatch):
-    from assistant import files
+    from assistant.documents import files
 
     def card(fid, kind):
         return {"id": fid, "name": "报告." + kind, "version": 1, "kind": kind}

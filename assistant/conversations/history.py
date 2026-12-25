@@ -6,39 +6,13 @@ import sqlite3
 
 import httpx
 
-from assistant import AssistantError, files
+from assistant import AssistantError
 from assistant.context.messages import dump
 from assistant.conversations.presentation import file_ref
+from assistant.documents import files
 from assistant.retrieval.indexing import account_lexicon, get_meta
 from assistant.retrieval.lexical import exact_identifiers
 from assistant.retrieval.ranking import bm25_search, hybrid_rank, vec_search, vec_unpack
-
-
-def linked_file(t, fid, links):
-    """Resolve a current upload/output or a file actually published in a surviving turn."""
-    if not isinstance(fid, str):
-        raise AssistantError("文件 ID 无效")
-    row = files.get(t.root, t.cid, fid)
-    invalid = t.refresh(t.day)
-    blocked_att = t.redacted_attachments | t.pending_attachments
-    if fid in blocked_att:
-        raise AssistantError("文件引用已失效")
-    if (row["source"] == t.source or any(f["id"] == fid for f in t.attachments)) and t.db.execute(
-        "SELECT 1 FROM web_turns WHERE source=? AND conversation=? AND status='running'",
-        (t.source, t.cid),
-    ).fetchone():
-        return row
-    sources = t.db.execute(
-        """SELECT source,request,reply FROM web_turns
-        WHERE conversation=? AND status='done' AND (source=? OR
-            (?='' AND EXISTS (SELECT 1 FROM json_each(attachments) WHERE json_extract(value,'$.id')=?)))""",
-        (t.cid, row["source"], row["source"], fid),
-    )
-    for src, _request, _reply in sources:
-        if src not in invalid:
-            links.add(src)
-            return row
-    raise AssistantError("文件引用已失效")
 
 
 def page_text(data, offset):
@@ -342,10 +316,10 @@ def install_history(register, t):
         offset: int = 0,
     ):
         """读取已发布 Office 预览。指定 page 获取该页图片，或指定 sheet、起始行 start 和列 col 读取 50×20 工作表区域。编号从 1 开始，超长表格按 next_offset 续读。"""
-        from assistant.office import preview
+        from assistant.documents.office import preview
 
         links = set()
-        row = linked_file(t, file_id, links)
+        row = t.linked_file(file_id, links)
         if row["version"] != version or row["kind"] == "image":
             raise AssistantError("请核对文档版本和类型")
         if sheet > 0 and not page and row["kind"] == "xlsx":
@@ -386,7 +360,7 @@ def install_history(register, t):
     async def attachment_view(file_id: str):
         """按当前对话历史图片引用查看原图。仅用户请求查看或问题确实需要该图片时调用。"""
         links = set()
-        row = linked_file(t, file_id, links)
+        row = t.linked_file(file_id, links)
         if row["kind"] != "image":
             raise AssistantError("只支持图片")
         if (

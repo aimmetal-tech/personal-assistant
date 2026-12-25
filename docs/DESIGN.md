@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- documents 管理文件和 Office 资源，附件访问授权由 Timeline 核实。
 - conversations 统一消息存档、页面与回查，图不再查询会话表。
 - memory.maintenance 统一补建后复查，保留 Web、生产与本机后台的门槛和锁。
 - memory 拥有事实、遗忘可见性和跨库补建，检索原语不再依赖会话或隐私状态。

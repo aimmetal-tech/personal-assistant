@@ -4,7 +4,7 @@
 
 ## 当前迁移
 
-09 · conversations 统一消息存档、页面与回查，图不再查询会话表。
+10 · documents 管理文件和 Office 资源，附件访问授权由 Timeline 核实。
 
 ## 订阅持久化 S2
 

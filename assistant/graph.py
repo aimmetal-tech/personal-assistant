@@ -17,10 +17,11 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from assistant import AssistantError, files
+from assistant import AssistantError
 from assistant.context.compose import PAGE_POLICY, compose
 from assistant.context.messages import dump, estimate, turns
 from assistant.conversations.presentation import file_ref
+from assistant.documents import files
 from assistant.insights import has_candidates
 from assistant.insights import select_async as recommendations
 from assistant.inspection import traces as inspector
