@@ -27,7 +27,7 @@ from assistant.models.settings import (
     read_settings,
 )
 from web.accounts import account as account_config
-from web.accounts.account import ROOT, Account, AccountRequests
+from web.accounts.account import ROOT, Account, AccountRequests, configured_users
 from web.auth.database import database
 from web.auth.portal import portal
 from web.chat import routes as chat_routes
@@ -60,7 +60,7 @@ def create_app(host, *, root=None):
         if root is None:
             return ["local"]
         with closing(database(root)) as db:
-            return [r[0] for r in db.execute("SELECT id FROM users WHERE settings IS NOT NULL")]
+            return configured_users(db)
 
     @asynccontextmanager
     async def lifespan(app):

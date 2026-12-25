@@ -43,6 +43,10 @@ class Account:
             raise InvalidToken()
         return UserSettings(record["settings"], enabled=bool(enabled))
 
+    def enable_worker(self, enabled):
+        with self.db:
+            self.db.execute("UPDATE users SET enabled=? WHERE id=?", (enabled, self.uid))
+
     def runtime(self):
         return web_settings(self.load())
 
@@ -63,3 +67,9 @@ class AccountRequests:
 
 
 PROFILE = Path(".local/profile")
+
+
+def configured_users(db):
+    return [
+        uid for (uid,) in db.execute("SELECT id FROM users WHERE settings IS NOT NULL").fetchall()
+    ]

@@ -24,3 +24,13 @@ def database(root):
         ):
             db.execute("ALTER TABLE users ADD COLUMN password_hash BLOB")
     return db
+
+
+def session_active(db, digest, uid):
+    return (
+        db.execute(
+            "SELECT 1 FROM sessions WHERE digest=? AND user=? AND expires>unixepoch()",
+            (digest, uid),
+        ).fetchone()
+        is not None
+    )

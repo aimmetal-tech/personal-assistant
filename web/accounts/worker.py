@@ -16,12 +16,12 @@ from assistant.models.errors import SERVICE_ERRORS
 from assistant.models.settings import (
     QIANWEN_EMBEDDING_DIM,
 )
-from web.accounts.account import Account
+from web.accounts.account import Account, configured_users
 from web.auth.database import database
 
 
 async def sweep(root, db):
-    for (uid,) in db.execute("SELECT id FROM users WHERE settings IS NOT NULL").fetchall():
+    for uid in configured_users(db):
         Path("/tmp/worker.heartbeat").write_text(str(time.time()))
         account = Account(root, db, uid)
         try:

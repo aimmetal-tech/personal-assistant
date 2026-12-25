@@ -180,8 +180,7 @@ async def settings(request):
     if account and group == "worker":
         if not isinstance(data.get("enabled"), bool):
             raise AssistantError("请选择是否启用后台整理")
-        with account.db:
-            account.db.execute("UPDATE users SET enabled=? WHERE id=?", (data["enabled"], uid))
+        account.enable_worker(data["enabled"])
         return JSONResponse({"enabled": data["enabled"]})
     if group not in WEB_MODEL_GROUPS:
         raise AssistantError("未知服务")

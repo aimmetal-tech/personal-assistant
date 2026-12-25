@@ -5,6 +5,7 @@ from contextlib import (
 )
 
 from assistant.conversations.timeline import Timeline
+from web.auth.database import session_active
 
 
 class Events:
@@ -50,12 +51,8 @@ class Events:
                 except TimeoutError:
                     yield ": heartbeat\n\n"
                     continue
-                if (
-                    request.state.account is not None
-                    and not request.state.accounts.execute(
-                        "SELECT 1 FROM sessions WHERE digest=? AND user=? AND expires>unixepoch()",
-                        (request.state.session, uid),
-                    ).fetchone()
+                if request.state.account is not None and not session_active(
+                    request.state.accounts, request.state.session, uid
                 ):
                     return
                 if event["type"] == "sync":

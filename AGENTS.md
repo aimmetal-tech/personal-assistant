@@ -96,6 +96,8 @@ uv run --locked ruff format --check .
 
 - models 选择模型协议与 HTTP 客户端；network 只提供出站连接。
 
+- 账号列表与后台开关归 web/accounts，SSE 会话有效性查询归 web/auth。
+
 ## 订阅与日报
 
 - Web、引导和工具通过 subscriptions 调用业务操作。订阅库的 SQLAlchemy 2.1 映射、连接和事务只留在 _storage.py。每个操作使用独立 Session，NullPool 不保留空闲连接。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
