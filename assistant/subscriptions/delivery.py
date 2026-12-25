@@ -67,10 +67,9 @@ async def report(timeline, usage, fields, manual=False, main_lock=None, emb_clie
         if manual:
             raise AssistantError("请先完成主对话中的命名或回复")
         return False
-    items = feeds.articles(root, unread=not manual)
+    items, identities = _storage.report_items(root, unread=not manual)
     if not items:
         return False
-    identities = _storage.identities(root, items)
     source = "digest:" + key
     inspector.bind_source(source)
     if not _storage.reserve(root, key):

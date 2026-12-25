@@ -332,13 +332,15 @@ async def test_digest_waits_for_inflight_main_turn(tmp_path):
             await release.wait()
             return AIMessage('[{"n":1,"summary":"今日摘要"}]')
 
-    with closing(Timeline(tmp_path)) as t, closing(_storage.database(tmp_path)) as db:
+    with closing(Timeline(tmp_path)) as t:
         feeds.schedule(tmp_path, True, "00:00", "")
-        with db:
-            db.execute(
-                "INSERT INTO feeds(id,title,url,enabled) VALUES('x','test','https://example.org',1)"
-            )
-            _storage.record(db, "x", {"x": ("news", "https://example.org", "update")})
+        _storage.subscribe(
+            tmp_path,
+            "x",
+            "test",
+            "https://example.org",
+            {"x": ("news", "https://example.org", "update")},
+        )
         task = asyncio.create_task(report(t, Model(), {}, main_lock=gate))
         await asyncio.wait_for(started.wait(), 2)
         async with gate:

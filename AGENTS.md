@@ -24,7 +24,7 @@ digital-assistant/
 |   |-- subscriptions/
 |   |   |-- catalog.py       来源、抓取、偏好和推荐时间
 |   |   |-- delivery.py      自动选材、发布复核和日报结算
-|   |   `-- _storage.py      订阅库四表、短连接和事务
+|   |   `-- _storage.py      订阅库四表映射、SQLAlchemy 短会话和事务
 |   |-- tools.py, mcp_server.py, webtools.py  本地业务工具与联网功能
 |   `-- files.py, office/, skills/          文件版本、Office 操作、预览与技能
 |-- tests/                   后端离线测试与隔离预览入口 preview.py
@@ -78,7 +78,7 @@ uv run --locked ruff format --check .
 
 ## 订阅与日报
 
-- Web、引导和工具通过 subscriptions 调用业务操作。订阅库连接和四表 SQL 只留在 _storage.py。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
+- Web、引导和工具通过 subscriptions 调用业务操作。订阅库的 SQLAlchemy 2.1 映射、连接和事务只留在 _storage.py。每个操作使用独立 Session，NullPool 不保留空闲连接。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
 - web/digests.py 按账号调度，web/server.py 管理主聊锁与 SSE。发布前在主聊锁内复核偏好及文章身份，自动投递成功才标已读。
 
 ## 数据与评测

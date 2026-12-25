@@ -93,15 +93,17 @@ async def test_digest_is_single_and_not_a_greeting(tmp_path):
             self.calls.append(stage)
             return AIMessage('[{"n":1,"summary":"新版本修复了问题"}]')
 
-    with closing(Timeline(tmp_path)) as main, closing(_storage.database(tmp_path)) as db:
+    with closing(Timeline(tmp_path)) as main:
         feeds.schedule(tmp_path, True, "00:00", "")
         usage = Model()
         assert not await report(main, usage, {}, False)
-        with db:
-            db.execute(
-                "INSERT INTO feeds(id,title,url,enabled) VALUES('x','test','https://example.org',1)"
-            )
-            _storage.record(db, "x", {"x": ("news", "https://example.org", "update")})
+        _storage.subscribe(
+            tmp_path,
+            "x",
+            "test",
+            "https://example.org",
+            {"x": ("news", "https://example.org", "update")},
+        )
         assert await report(main, usage, {}, False)
         assert not await report(main, usage, {}, False)
         assert usage.calls == ["digest"]
@@ -192,9 +194,10 @@ async def test_publication_rechecks_after_model(tmp_path, change, publish):
 
     with closing(Timeline(tmp_path)) as t, closing(_storage.database(tmp_path)) as db:
         feeds.schedule(tmp_path, True, "00:00", "")
-        with db:
-            db.execute("INSERT INTO feeds(id,title,enabled) VALUES('x','A',1),('y','B',1)")
-            _storage.record(db, "x", {"g": ("Title", "https://example.org", "Text")})
+        _storage.subscribe(tmp_path, "y", "B", "url", {})
+        _storage.subscribe(
+            tmp_path, "x", "A", "url", {"g": ("Title", "https://example.org", "Text")}
+        )
         task = report(t, Model(), {}, manual=change == "manual")
         if change in ("failure", "cancel_task"):
             with pytest.raises(AssistantError if change == "failure" else asyncio.CancelledError):
@@ -278,3 +281,109 @@ def test_subscription_sql_stays_in_storage():
                 if isinstance(node, ast.Constant) and isinstance(node.value, str):
                     assert not sql.search(node.value), (path, node.lineno)
                     assert node.value != "subscriptions.sqlite", (path, node.lineno)
+
+
+def test_subscription_storage_legacy_rules(tmp_path, monkeypatch):
+    monkeypatch.setattr(_storage, "time", lambda: 1800000000)
+    _storage.preferences(tmp_path)
+    items = {str(i): (str(i), "link", "中" * 230) for i in range(301)}
+    _storage.subscribe(tmp_path, "a", "first", "url", items)
+    _storage.change(tmp_path, "a", 0)
+    _storage.subscribe(tmp_path, "a", "second", "url2", {"0": ("changed", "", "")})
+    rows = _storage.articles(tmp_path, limit=500)
+    assert [r["title"] for r in rows] == list(map(str, range(300)))
+    assert rows[0]["summary"] == "中" * 220 and rows[0]["source"] == "first"
+    assert _storage.pending_feeds(tmp_path) == []
+    assert _storage.reserve(tmp_path, "day")
+    assert not _storage.reserve(tmp_path, "day")
+    _storage.complete(tmp_path, "day", "body", [], [("a", "0", 1800000000)])
+    assert _storage.articles(tmp_path)[0]["title"] == "1"
+    assert _storage.articles(tmp_path, unread=False)[0]["title"] == "0"
+    _storage.change(tmp_path, "a", -1)
+    assert _storage.list_feeds(tmp_path) == []
+
+
+def test_subscription_reservation_race_and_atomic_completion(tmp_path):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+
+    _storage.preferences(tmp_path)
+    _storage.subscribe(tmp_path, "x", "source", "url", {"g": ("title", "link", "text")})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert sum(pool.map(lambda _: _storage.reserve(tmp_path, "day"), range(8))) == 1
+    with closing(sqlite3.connect(tmp_path / "subscriptions.sqlite")) as db:
+        identity = db.execute("SELECT feed,guid,seen FROM articles").fetchone()
+        db.execute(
+            "CREATE TRIGGER reject BEFORE UPDATE ON reports BEGIN SELECT RAISE(ABORT,'stop'); END"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            _storage.complete(tmp_path, "day", "body", [], [identity])
+        assert db.execute("SELECT read FROM articles").fetchone() == (0,)
+        assert db.execute("SELECT status FROM reports").fetchone() == ("running",)
+    (tmp_path / "subscriptions.sqlite").unlink()
+    assert _storage.list_feeds(tmp_path) == []
+
+
+def test_cutoffs_use_time_after_connection_checkout(tmp_path, monkeypatch):
+    now = 1800000000
+    monkeypatch.setattr(_storage, "time", lambda: now)
+    _storage.preferences(tmp_path)
+    _storage.subscribe(tmp_path, "x", "source", "url", {"g": ("item", "", "")})
+    connect = _storage._connect
+
+    def delayed(root):
+        nonlocal now
+        db = connect(root)
+        now += 2
+        return db
+
+    monkeypatch.setattr(_storage, "_connect", delayed)
+    now += 1800
+    assert [row["id"] for row in _storage.pending_feeds(tmp_path)] == ["x"]
+    now = 1800000000 + 86400
+    assert not _storage.articles(tmp_path)
+
+
+def test_report_selection_and_recheck_use_constant_queries(tmp_path, monkeypatch):
+    statements = []
+    connect = _storage._connect
+
+    def trace(root):
+        db = connect(root)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(_storage, "_connect", trace)
+    prefs = _storage.preferences(tmp_path)
+    _storage.subscribe(
+        tmp_path, "x", "source", "url", {str(i): ("item", "", "") for i in range(10)}
+    )
+    statements.clear()
+    items, identities = _storage.report_items(tmp_path, unread=True)
+    assert len(items) == len(identities) == 10
+    assert items == [
+        {"n": i, "source": "source", "title": "item", "link": "", "summary": ""}
+        for i in range(1, 11)
+    ]
+    assert _storage.still_current(tmp_path, prefs, list(identities.values()))
+    assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) == 3
+
+
+def test_subscription_account_scope_and_error_parameters(tmp_path):
+    import sqlite3
+
+    left, right = tmp_path / "left", tmp_path / "right"
+    for root in (left, right):
+        _storage.preferences(root)
+        _storage.subscribe(root, "x", root.name, "url", {"g": (root.name, "", "")})
+    assert _storage.articles(left)[0]["title"] == "left"
+    assert _storage.articles(right)[0]["title"] == "right"
+    with closing(sqlite3.connect(left / "subscriptions.sqlite")) as db:
+        db.execute(
+            "CREATE TRIGGER reject BEFORE UPDATE ON prefs BEGIN SELECT RAISE(ABORT,'stop'); END"
+        )
+    with pytest.raises(sqlite3.IntegrityError) as failure:
+        _storage.schedule(left, True, "", "synthetic-private-focus")
+    assert "synthetic-private-focus" not in str(failure.value)
+    assert _storage.preferences(left)["focus"] == ""
+    assert _storage.schedule(right, True, "", "science")["focus"] == "science"

@@ -163,6 +163,10 @@ Web 工具按账号动态合并到 LangGraph ToolNode。订阅和时间工具只
 
 订阅与日报由 assistant/subscriptions 负责。catalog 管理目录、抓取和偏好，delivery 选择文章并组织投递，_storage 独占 subscriptions.sqlite 的 feeds、articles、prefs、reports 四表访问。网页、引导及工具只传当前资料目录或时间线。Timeline 提供发送时间和主聊阻塞判断。Web 调度仍在 web/digests.py，主聊锁与事件由 web/server.py 持有。
 
+订阅持久化试点采用 SQLAlchemy 2.1 同步映射和 Core 语句，范围仅限 subscriptions.sqlite。四表声明生成初始化 DDL，沿用原始列名、类型、可空性、默认值、主键和 rowid。旧库只执行 IF NOT EXISTS 与默认偏好初始化。Engine 按资料绝对路径和初始化模式做有界缓存，NullPool 在操作结束时关闭连接，重置后同一路径能重新建库。每次数据库操作使用短 Session，先取得连接再计算 24 小时未读和 30 分钟刷新截止时间。驱动失败回滚后按原有 sqlite3 异常类型传播。
+
+选材与发布复核共用 _VISIBLE，文章身份 (feed, guid, seen) 由 _IDENTITY 定义。选材时同一次查询返回展示字段和身份，后者只在模块内使用。模型输入保持 n、source、title、link、summary 五个字段。发布前新会话复读偏好并批量复核选中文章，自动投递成功后按同一身份批量标记已读。停用与取消、同一来源复订、选源和报告占位保留原条件写入语义。
+
 投递先提交占位，再调用模型。主聊锁内重读偏好，按 feed、guid、seen 和来源启用状态复核选中文章，随后发布。锁外尝试向量化，再结算报告和自动投递的已读状态。抓取、调用模型和嵌入期间不持有订阅连接。发布与结算仍然分库。
 
 Web 生命周期内调度订阅，不依赖 memory-worker。主对话的 greeting、chat、digest 使用独立消息类型。日报按账号和北京时间日期占位，自动选源单独计量，失败不标已读。主对话与旁聊的用户发送时间计入统计，空消息和无法恢复原始发送时间的旧记录不计。GET/POST/PATCH/PUT /api/subscriptions 用于列表、新增、启停或取消及设置；POST /api/subscriptions/digest 请求手动摘要。
