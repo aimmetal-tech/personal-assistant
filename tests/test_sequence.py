@@ -195,7 +195,7 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
 
     from assistant.agent.webtools import web_tools
     from assistant.documents import files
-    from web.profile import challenge
+    from web.onboarding.profile import challenge
 
     monkeypatch.delenv("OFFICE_RENDER_URL", raising=False)
     raw = base64.b64decode(challenge()[0][0]["source"]["data"])

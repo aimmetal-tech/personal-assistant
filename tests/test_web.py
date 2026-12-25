@@ -7,7 +7,9 @@ from uuid import uuid4
 import httpx
 import pytest
 from langchain_core.messages import AIMessage
+from starlette.responses import JSONResponse
 
+from assistant.conversations.timeline import Timeline, exclusive, today
 from assistant.insights import intent
 from assistant.memory.facts import Fact, Memory
 from assistant.models import settings
@@ -19,6 +21,7 @@ from evals.judge.client import Endpoint
 from evals.judge.report import report
 from web import server
 from web.accounts import account as account_config
+from web.onboarding import profile as onboarding_profile
 
 
 @pytest.fixture
@@ -29,8 +32,8 @@ async def browser(tmp_path, monkeypatch):
             monkeypatch.delenv(name, raising=False)
     from unittest.mock import AsyncMock
 
-    monkeypatch.setattr("web.profile.test_connection", AsyncMock())
-    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_connection", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
@@ -96,7 +99,7 @@ async def test_web_onboarding(browser, monkeypatch):
                 usage_metadata={"input_tokens": 5, "output_tokens": 4, "total_tokens": 9},
             )
 
-    monkeypatch.setattr("web.profile.chat_model", lambda **kwargs: Model())
+    monkeypatch.setattr("web.onboarding.profile.chat_model", lambda **kwargs: Model())
     monkeypatch.setattr("assistant.agent.graph.chat_model", lambda **kwargs: Model())
     from contextlib import asynccontextmanager
 
@@ -193,7 +196,7 @@ async def test_web_onboarding(browser, monkeypatch):
         assert stage == "naming" and choice == "choose_name"
         return AIMessage("", tool_calls=[{"name": choice, "args": {"name": "小舟"}, "id": "name"}])
 
-    monkeypatch.setattr("web.profile.Usage.ask", name_reply)
+    monkeypatch.setattr("web.onboarding.profile.Usage.ask", name_reply)
     answer = await browser.post(
         "/api/chat", json={"request_id": str(uuid4()), "text": "以后就叫你小舟吧"}
     )
@@ -677,20 +680,20 @@ async def test_parallel_conversations(browser, monkeypatch):
     async def title(*args):
         return "主题", {}
 
-    monkeypatch.setattr(server.profile, "conversation_title", title)
+    monkeypatch.setattr(onboarding_profile, "conversation_title", title)
     entered = set()
     both = asyncio.Event()
     release = asyncio.Event()
 
     async def chat(timeline, source, text, *args):
-        timeline.begin(source, text, server.today())
+        timeline.begin(source, text, today())
         timeline.set_activity("calendar" if timeline.cid == "main" else "note")
         entered.add(timeline.cid)
         if len(entered) == 2:
             both.set()
         await release.wait()
         timeline.recover()
-        return server.JSONResponse({})
+        return JSONResponse({})
 
     monkeypatch.setattr(server, "chat", chat)
     assert (
@@ -740,21 +743,21 @@ def test_migrate_main(tmp_path):
         CREATE TABLE web_turns(seq INTEGER PRIMARY KEY,source TEXT,day TEXT,request TEXT,reply TEXT,status TEXT,updated REAL,operations TEXT);
         INSERT INTO web_turns VALUES(8,'a','2026-01-01','旧','答','done',1,'[]');
         """)
-    with closing(server.Timeline(tmp_path)) as t:
-        assert t.restore("好", server.today())["summary"] == "旧摘要"
+    with closing(Timeline(tmp_path)) as t:
+        assert t.restore("好", today())["summary"] == "旧摘要"
         assert t.history()["turns"][0]["seq"] == 8
-        assert t.add_exchange("b", server.today(), "新", "答") > 8
+        assert t.add_exchange("b", today(), "新", "答") > 8
 
 
 def test_stale_summary_during_generation(tmp_path, monkeypatch):
     with (
-        closing(server.Timeline(tmp_path)) as t,
-        closing(server.Timeline(tmp_path, t.create_side())) as side,
+        closing(Timeline(tmp_path)) as t,
+        closing(Timeline(tmp_path, t.create_side())) as side,
     ):
-        t.add_exchange("old", server.today(), "旧", "答")
-        state = t.begin("new", "新", server.today())
+        t.add_exchange("old", today(), "旧", "答")
+        state = t.begin("new", "新", today())
         monkeypatch.setattr(side, "revoked", lambda: {"old"})
-        side.refresh(server.today())
+        side.refresh(today())
         t.finish(
             {
                 **state,
@@ -764,7 +767,7 @@ def test_stale_summary_during_generation(tmp_path, monkeypatch):
                 "dependencies": {},
             }
         )
-        assert t.restore("继续", server.today())["summary"] == ""
+        assert t.restore("继续", today())["summary"] == ""
 
 
 @pytest.mark.parametrize("action", ["success", "rename", "delete", "failure"])
@@ -782,11 +785,11 @@ async def test_side_title(browser, monkeypatch, action):
         return "模型标题", {"stage": "title", "input": 7}
 
     async def chat(timeline, source, text, *args):
-        timeline.begin(source, text, server.today())
+        timeline.begin(source, text, today())
         timeline.recover()
-        return server.JSONResponse({})
+        return JSONResponse({})
 
-    monkeypatch.setattr(server.profile, "conversation_title", title)
+    monkeypatch.setattr(onboarding_profile, "conversation_title", title)
     monkeypatch.setattr(server, "chat", chat)
     assert (
         await browser.post(
@@ -827,7 +830,7 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
     models = {"OLLAMA_MODEL": "local", "JUDGE_MODELS": ["a", "b", "c"], "LLM_API_KEY": "saved"}
     settings.write_settings({**models, "WEB_PROFILE": {"tested": "stale"}})
     (root / "other.txt").write_text("keep")
-    with server.exclusive(root, "memory-worker"):
+    with exclusive(root, "memory-worker"):
         assert (await browser.post(reset, json=args)).status_code == 400
     assert (root / "memory.sqlite").exists()
     original = type(root).unlink
@@ -882,7 +885,7 @@ async def test_tavily_user_key(browser, monkeypatch):
 async def test_uploaded_image_is_scoped(browser):
     import base64
 
-    raw = base64.b64decode(server.profile.challenge()[0][0]["source"]["data"])
+    raw = base64.b64decode(onboarding_profile.challenge()[0][0]["source"]["data"])
     cid = (await browser.post("/api/conversations")).json()["id"]
     url = "/api/files?name=test.png&conversation_id=" + cid
     assert (await browser.post(url, content=b"fake")).status_code == 400

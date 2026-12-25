@@ -11,8 +11,9 @@ from assistant.inspection import traces as inspector
 from assistant.models import endpoints, settings
 from assistant.models.chat import Usage, chat_model
 from assistant.network.outbound import MessagesTransport, PublicTransport, chat_http, public_ip
-from web import profile, server
+from web import server
 from web.accounts import account as account_config
+from web.onboarding import profile
 from web.settings import providers
 
 DEEP = {
@@ -114,7 +115,7 @@ async def test_catalog(tmp_path, monkeypatch):
     monkeypatch.setattr(account_config, "PROFILE", tmp_path)
     from unittest.mock import AsyncMock
 
-    monkeypatch.setattr("web.profile.test_connection", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_connection", AsyncMock())
     app = server.create_app("localhost")
     async with (
         app.router.lifespan_context(app),

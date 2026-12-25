@@ -13,7 +13,6 @@ from contextlib import (
     nullcontext,
     suppress,
 )
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -28,7 +27,7 @@ from starlette.staticfiles import StaticFiles
 from assistant import AssistantError
 from assistant.agent.graph import assistant
 from assistant.conversations.page import PageContext
-from assistant.conversations.timeline import Conflict, Timeline, exclusive
+from assistant.conversations.timeline import Conflict, Timeline, exclusive, today
 from assistant.documents import files
 from assistant.inspection import traces as inspector
 from assistant.memory.visibility import pending_forget_count
@@ -40,8 +39,6 @@ from assistant.models.settings import (
     web_settings,
     write_settings,
 )
-from assistant.subscriptions import catalog as feeds
-from web import profile
 from web.accounts import account as account_config
 from web.accounts.account import ROOT, Account, AccountRequests
 from web.auth.database import database
@@ -53,15 +50,13 @@ from web.documents import routes as documents
 from web.inspection import routes as inspection
 from web.memory import routes as memory
 from web.memory.scheduler import IndexTasks
+from web.onboarding import profile
+from web.onboarding import routes as onboarding
 from web.settings import routes as settings_routes
 from web.subscriptions import routes as subscriptions
 from web.subscriptions.scheduler import Digests, scheduler
 
 STATIC = Path(__file__).parent / "dist"
-
-
-def today():
-    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
 
 
 async def chat(timeline, source, text, settings, account=None):
@@ -302,37 +297,7 @@ def create_app(host, *, root=None):
                     events.publish(directory, {"type": "sync"})
                     return JSONResponse({})
             if path == "/api/onboarding/greeting":
-                async with lock, runtime_chat.slots, config_lock:
-                    saved = account.load() if account else read_settings()
-                    runtime = web_settings(saved)
-                    if not profile.view(runtime)["greeting"]:
-                        return JSONResponse(profile.view(runtime))
-                    if not profile.view(runtime)["tested"]:
-                        raise AssistantError("请先完成识图测试")
-                    if not profile.view(runtime)["embeddingTested"]:
-                        raise AssistantError("请先配置并验证千问按量 Embedding Key")
-                    source = saved["WEB_PROFILE"]["greeting"]
-                    with closing(Timeline(directory)) as timeline:
-                        if timeline.receipt(source, "") is None:
-                            data = await request.json()
-                            if not isinstance(data, dict):
-                                raise AssistantError("请求格式无效")
-                            if data.get("skip") is not True:
-                                with inspector.capture(
-                                    directory, "main", source, account is not None
-                                ):
-                                    reply = await profile.onboarding_reply(runtime)
-                                name = profile.view(runtime)["fields"]["assistantName"]
-                                choices = list(dict.fromkeys([name, "夸夸", "小满", "小舟"]))
-                                timeline.add_exchange(
-                                    source, today(), "", reply, presentation={"choices": choices}
-                                )
-                    del saved["WEB_PROFILE"]["greeting"]
-                    if account:
-                        account.save(saved)
-                    else:
-                        write_settings(saved)
-                    return JSONResponse(profile.view(runtime))
+                return await onboarding.greeting(request)
             if path in (
                 "/api/settings/LLM/test",
                 "/api/settings/EMBEDDING/test",
@@ -340,33 +305,7 @@ def create_app(host, *, root=None):
             ):
                 return await settings_routes.test_model(request)
             if path in ("/api/profile", "/api/onboarding/complete"):
-                async with config_lock:
-                    saved = account.load() if account else read_settings()
-                    saved.setdefault("WEB_PROFILE", {})
-                    runtime = web_settings(saved)
-                    if request.method == "GET":
-                        return JSONResponse(profile.view(runtime))
-                    if path == "/api/onboarding/complete":
-                        body = await request.json()
-                        profile.complete(runtime)
-                        if not saved["WEB_PROFILE"].get("subscriptions"):
-                            feeds.schedule(
-                                directory,
-                                isinstance(body, dict) and body.get("daily") is True,
-                                "",
-                                "",
-                            )
-                            saved.setdefault("WEB_PROFILE", {})["subscriptions"] = True
-                    else:
-                        data = await request.json()
-                        if not isinstance(data, dict):
-                            raise AssistantError("请求格式无效")
-                        profile.update(saved, data)
-                    if account:
-                        account.save(saved)
-                    else:
-                        write_settings(saved)
-                    return JSONResponse(profile.view(web_settings(saved)))
+                return await onboarding.profile_settings(request)
             if request.url.path.startswith("/api/providers"):
                 return await settings_routes.providers_endpoint(request)
             if request.method == "GET":

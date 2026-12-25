@@ -31,7 +31,7 @@ async def sweep(root, db):
             if saved.get("RESETTING"):
                 continue
             # Resume background index backfill and pending forget tasks whenever valid embedding/LLM exist.
-            from web.profile import embedding_ready, view
+            from web.onboarding.profile import embedding_ready, view
 
             if not embedding_ready(saved) or not view(saved)["tested"]:
                 continue

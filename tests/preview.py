@@ -162,14 +162,14 @@ def serve(root):
     # Loopback preview may resolve providers through a local Fake-IP proxy.
     with (
         patch("assistant.network.outbound.public_ip", lambda address: True),
-        patch("web.profile.test_connection"),
-        patch("web.profile.test_embedding"),
+        patch("web.onboarding.profile.test_connection"),
+        patch("web.onboarding.profile.test_embedding"),
         patch("assistant.memory.maintenance.backfill_account", return_value={"paused": False}),
-        patch("web.profile.chosen_name", return_value=None),
+        patch("web.onboarding.profile.chosen_name", return_value=None),
         patch("web.server.chat", preview_chat),
         patch("assistant.subscriptions.delivery.process", return_value=False),
-        patch("web.profile.conversation_title", return_value=("模拟主题", {})),
-        patch("web.profile.onboarding_reply", preview_reply),
+        patch("web.onboarding.profile.conversation_title", return_value=("模拟主题", {})),
+        patch("web.onboarding.profile.onboarding_reply", preview_reply),
     ):
         uvicorn.run(wrapper, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
 

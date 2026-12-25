@@ -13,7 +13,7 @@ digital-assistant/
 |   |   `-- components/      登录、引导、聊天、文件预览与设置
 |   `-- e2e/                 Playwright 浏览器回归
 |-- web/
-|   |-- __init__.py, profile.py, server.py
+|   |-- __init__.py, server.py
 |   |-- accounts/  __main__.py, account.py, worker.py
 |   |-- auth/  database.py, portal.py
 |   |-- chat/  events.py, runtime.py
@@ -21,6 +21,7 @@ digital-assistant/
 |   |-- documents/  routes.py
 |   |-- inspection/  routes.py
 |   |-- memory/  routes.py, scheduler.py
+|   |-- onboarding/  profile.py, routes.py
 |   |-- settings/  embedding.py, models.py, providers.py, routes.py
 |   |-- subscriptions/  routes.py, scheduler.py
 |   `-- dist/  前端构建产物

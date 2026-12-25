@@ -689,7 +689,7 @@ async def test_worker_rechecks_web_authorization_before_embedding(
     tmp_path, monkeypatch, production
 ):
     from assistant.models.settings import UserSettings, web_settings
-    from web import profile
+    from web.onboarding import profile
 
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
     raw = {"WEB_PROFILE": {}, "LLM_API_KEY": "synthetic-chat"}
@@ -708,8 +708,8 @@ async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, pau
     from unittest.mock import Mock
 
     from assistant.models.settings import UserSettings, web_settings
-    from web import profile
     from web.accounts import worker as accounts
+    from web.onboarding import profile
 
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
     raw = UserSettings({"WEB_PROFILE": {}, "LLM_API_KEY": "synthetic-chat"})
@@ -755,7 +755,7 @@ async def test_worker_stops_on_account_switch_between_stages(
     tmp_path, monkeypatch, model, embeddings
 ):
     from assistant.models.settings import UserSettings, web_settings
-    from web import profile
+    from web.onboarding import profile
 
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
     cfg = web_settings(UserSettings({"LLM_API_KEY": "synthetic-chat"}))

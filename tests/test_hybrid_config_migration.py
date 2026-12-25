@@ -69,7 +69,7 @@ async def web_client(tmp_path, monkeypatch):
     for fields in settings.GROUPS.values():
         for name in fields:
             monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("web.profile.test_connection", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_connection", AsyncMock())
     host = "127.0.0.1:8092"
     app = server.create_app(host)
     async with (
@@ -122,7 +122,7 @@ async def test_web_mandatory_qianwen_embedding_onboarding_legacy_browsing_and_re
                 (settings or {}).get("EMBEDDING_API_KEY", ""),
             )
 
-    monkeypatch.setattr("web.profile.embedding_client", mock_emb_client)
+    monkeypatch.setattr("web.onboarding.profile.embedding_client", mock_emb_client)
     monkeypatch.setattr("assistant.memory.maintenance.embedding_client", mock_emb_client)
 
     # Setup profile & LLM first (without embedding)
@@ -578,7 +578,7 @@ async def test_site_groups_stay_runtime_only(web_client, monkeypatch):
         "DASHSCOPE_API_KEY": "synthetic-site-intent",
     }.items():
         monkeypatch.setenv("SITE_" + key, value)
-    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
@@ -624,7 +624,7 @@ async def test_web_backfill_stops_before_forget(web_client, monkeypatch, paused)
     monkeypatch.setenv("SITE_LLM_MODEL", "vision")
     monkeypatch.setenv("SITE_LLM_BASE_URL", "https://site.example")
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic-embed")
-    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
         "assistant.memory.maintenance.embedding_client", lambda **_: nullcontext(None)
     )

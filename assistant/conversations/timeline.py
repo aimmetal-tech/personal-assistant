@@ -5,6 +5,7 @@ import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -32,6 +33,10 @@ from assistant.retrieval.indexing import (
 )
 from assistant.retrieval.lexical import index_text
 from assistant.retrieval.ranking import vec_pack
+
+
+def today():
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
 
 
 def version(value):

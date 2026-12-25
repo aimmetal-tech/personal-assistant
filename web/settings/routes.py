@@ -11,7 +11,7 @@ from assistant.models.settings import (
     write_settings,
 )
 from assistant.search import tavily as search
-from web import profile
+from web.onboarding import profile
 from web.settings import embedding, providers
 from web.settings.models import change_settings, public_settings
 

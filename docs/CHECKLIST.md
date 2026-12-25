@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-21 · settings 集中模型与服务商操作，向量保存和授权检测共享个人配置更新。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+22 · onboarding 管理资料、问候与引导完成，用户消息日期由 conversations 提供。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

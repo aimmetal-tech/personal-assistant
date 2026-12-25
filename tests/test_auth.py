@@ -20,7 +20,7 @@ async def session(tmp_path, monkeypatch, application=None):
     monkeypatch.setenv("APP_ENCRYPTION_KEY", "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=")
     from unittest.mock import AsyncMock
 
-    monkeypatch.setattr("web.profile.test_connection", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_connection", AsyncMock())
     sent = {}
 
     def handle(request):
@@ -259,7 +259,7 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
 
     from web import server
 
-    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
@@ -354,7 +354,7 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
 
     monkeypatch.setattr("assistant.agent.graph.chat_model", Model)
     monkeypatch.setattr("assistant.agent.graph.embedding_client", mock_emb)
-    monkeypatch.setattr("web.profile.test_embedding", AsyncMock())
+    monkeypatch.setattr("web.onboarding.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
@@ -444,8 +444,9 @@ async def test_reset_isolated_per_account(tmp_path, monkeypatch):
 async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 
-    from web import profile, server
+    from web import server
     from web.accounts.account import ENDPOINTS, Account
+    from web.onboarding import profile
 
     monkeypatch.setenv("LLM_API_KEY", "cli-only")
     monkeypatch.setenv("RERANK_API_KEY", "cli-only")

@@ -374,7 +374,7 @@ async def test_image_prompt_without_base64_history(tmp_path):
     import base64
 
     from assistant.documents import files
-    from web.profile import challenge
+    from web.onboarding.profile import challenge
 
     raw = base64.b64decode(challenge()[0][0]["source"]["data"])
     with (

@@ -22,10 +22,10 @@ from assistant.models.settings import (
     web_settings,
     write_settings,
 )
-from web import profile
 from web.accounts import account as account_config
 from web.accounts.account import ENDPOINTS
 from web.memory.scheduler import embedding_progress
+from web.onboarding import profile
 from web.settings import embedding, providers
 
 

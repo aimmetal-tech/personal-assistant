@@ -6,7 +6,7 @@ from contextlib import (
 )
 
 from assistant.models.errors import SERVICE_ERRORS
-from web import profile
+from web.onboarding import profile
 
 
 class Titles:

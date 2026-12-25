@@ -10,7 +10,7 @@ from assistant.models.settings import (
     validate_qianwen_embedding_url,
     web_settings,
 )
-from web import profile
+from web.onboarding import profile
 from web.settings import providers
 
 

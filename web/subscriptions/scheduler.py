@@ -14,10 +14,10 @@ from assistant.models.settings import (
     web_settings,
 )
 from assistant.subscriptions import delivery
-from web import profile
 from web.accounts import account as account_config
 from web.accounts.account import Account
 from web.auth.database import database
+from web.onboarding import profile
 
 
 class Digests:
