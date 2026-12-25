@@ -18,6 +18,7 @@ digital-assistant/
 |   |-- auth/  database.py, portal.py
 |   |-- chat/  events.py, runtime.py
 |   |-- conversations/  titles.py
+|   |-- documents/  routes.py
 |   `-- dist/  前端构建产物
 |-- assistant/
 |   |-- __init__.py, __main__.py

@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-16 · 聊天并发、账号请求、SSE 监听和标题任务均随应用实例创建与释放。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+17 · Web 文档接口仅处理会话内上传、下载与预览。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 
