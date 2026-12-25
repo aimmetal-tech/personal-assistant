@@ -21,9 +21,9 @@ from langchain_core.messages import AIMessage
 
 from assistant.evidence import Evidence, build_evidence_graph
 from assistant.forgetting import ForgottenFact, load_redactions, process_forget
-from assistant.lexical import chunk_text, exact_identifiers, index_text
 from assistant.models.rerank import RerankResult
-from assistant.retrieval import (
+from assistant.retrieval.lexical import chunk_text, exact_identifiers, index_text
+from assistant.retrieval.ranking import (
     bm25_search,
     ensure_vec_table,
     hybrid_rank,

@@ -12,13 +12,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from assistant import AssistantError
 from assistant.forgetting import load_redactions
-from assistant.indexing import account_lexicon, get_meta
 from assistant.inspection import traces as inspector
 from assistant.memory import Memory
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.network.outbound import chat_http
-from assistant.retrieval import bm25_search, rrf_merge, vec_search, vec_unpack
+from assistant.retrieval.indexing import account_lexicon, get_meta
+from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_search, vec_unpack
 from assistant.subscriptions import _storage
 from assistant.subscriptions import catalog as feeds
 from assistant.timeline import Timeline

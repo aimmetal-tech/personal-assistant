@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- 检索原语归 retrieval，冻结排序复算入口随迁。
 - context 拥有消息序列化、轮次分组和预算。
 - 联网查询归 search，保留调用额度与账号密钥规则。
 - 模型协议与验证归 models，公网校验归 network，核心不再导入 Web 资料或 CLI。
@@ -12,7 +13,7 @@
 ![统一两阶段混合检索内核与运行模式](figures/hybrid_core.svg)
 
 - **配置与运行模式**：新版 Web 强制配置自选对话模型与千问 AI 平台北京地域按量 Embedding Key（固定 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/embeddings`、`qwen3.7-text-embedding-flash`、1024 维，禁止 Token Plan 密钥和端点），不再有“仅聊天模型”的常规 Web 配置。可选 Cross-Encoder 重排（`assistant/models/rerank.py` 适配百炼 `gte-rerank`、BGE、Cohere、Jina，复用公网校验与连接固定、禁止重定向、超时自动回退标准模式）。CLI 与离线评测继续兼容本机 Ollama 及既有远程嵌入配置。
-- **共享内核与无损迁移**：`assistant/lexical.py` 实现纯 Python 中文双向最大匹配分词（按账号隔离 `labels`/标题词典、保留编号与专名、减少相邻双字产生的伪词）、安全 FTS5 `MATCH` 与 ~600 字/80 重叠切块；`assistant/retrieval.py` 声明 `sqlite-vec` 直接依赖，先按账号、会话、可见性、有效版本与遗忘状态前置过滤再取 Top-K（扩展不可用时无感回退 NumPy），以 `rrf_merge(k=60)` 与精确专名保留位融合，保留旧 `terms/candidates/Score/rank/eligible` 供冻结审计复算；`assistant/indexing.py` 执行零外部请求的幂等本地结构迁移、无损多空间暂存切换（完整校验后原子切换，禁止跨空间混用）以及可暂停/重启/断点续跑的后台分批补建。
+- **共享内核与无损迁移**：`assistant/retrieval/lexical.py` 实现纯 Python 中文双向最大匹配分词（按账号隔离 `labels`/标题词典、保留编号与专名、减少相邻双字产生的伪词）、安全 FTS5 `MATCH` 与 ~600 字/80 重叠切块；`assistant/retrieval/ranking.py` 声明 `sqlite-vec` 直接依赖，先按账号、会话、可见性、有效版本与遗忘状态前置过滤再取 Top-K（扩展不可用时无感回退 NumPy），以 `rrf_merge(k=60)` 与精确专名保留位融合，保留旧 `terms/candidates/Score/rank/eligible` 供冻结审计复算；`assistant/retrieval/indexing.py` 执行零外部请求的幂等本地结构迁移、无损多空间暂存切换（完整校验后原子切换，禁止跨空间混用）以及可暂停/重启/断点续跑的后台分批补建。
 - **七条业务线**：
   1. **长期记忆（`memory.py`）**：`observe` 双路各 30 → RRF 10 对齐 `key/scope`；`recall` 双路各 50 → 融合 20（含精确专名保留位，解决 61 条样本中向量第 61 名精确课程代号 `CS4417` 跌落问题）→ 可选精排门控 Top-5，移除线上 `/peak` 与模型名特判。
   2. **Web 主动建议（`insights.py`）**：保留语义意图分类与正常工具边界；结论与关联标题 BM25 + 归纳向量各 20 → RRF 15 → 按对象标题、归纳与逐字引文精排最多 2 条；删除线上 `SequenceMatcher` 与固定 `+0.1` 加分；追问仅用上轮已注入签名与原问题向量复核，失效绝不替换。
@@ -104,7 +105,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 ### 长期事实的检索与排序
 
-[检索模块](../assistant/retrieval.py)在有效版本内分别检索词法与向量候选。标准模式按 RRF 排序，长期事实语义下限为 0.45，精确专名命中可放宽至 0.15。增强模式按重排结果取最多五条，重排超时回到标准模式。旧的峰值归一化和模型专用阈值只供冻结审计复算。
+[检索模块](../assistant/retrieval/ranking.py)在有效版本内分别检索词法与向量候选。标准模式按 RRF 排序，长期事实语义下限为 0.45，精确专名命中可放宽至 0.15。增强模式按重排结果取最多五条，重排超时回到标准模式。旧的峰值归一化和模型专用阈值只供冻结审计复算。
 
 离线合成对照中，61 条记录里 CS4417 的词法排名为 1，向量排名为 61。两路各取 50 条时，普通 RRF 将它排在第 50 位，无法进入前 20。保留精确专名后它进入最终前 5，缺失编号对照未触发保留。该样例支持保留专名候选，无法确定真实服务的最佳阈值或保留数量。遗忘组经真实 Timeline、遗忘任务和墓碑读回计算，向量和结构化核验由离线模拟提供。其余检索组主要测共享内核，七条业务入口另由集成测试覆盖。
 

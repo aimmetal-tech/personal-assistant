@@ -14,7 +14,8 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from assistant import AssistantError
 from assistant.context.messages import dump
 from assistant.forgetting import ForgottenFact, enqueue_forget, load_redactions, process_forget
-from assistant.indexing import (
+from assistant.models.embeddings import Embeddings
+from assistant.retrieval.indexing import (
     account_lexicon,
     delete_vec_rows,
     get_meta,
@@ -23,9 +24,8 @@ from assistant.indexing import (
     text_version,
     upsert_vec_row,
 )
-from assistant.lexical import exact_identifiers, index_text
-from assistant.models.embeddings import Embeddings
-from assistant.retrieval import (
+from assistant.retrieval.lexical import exact_identifiers, index_text
+from assistant.retrieval.ranking import (
     HybridResult,
     bm25_search,
     candidates,

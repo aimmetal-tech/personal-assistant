@@ -22,7 +22,7 @@ from assistant.mcp_server import connect
 from assistant.memory import Memory
 from assistant.models.chat import chat_model
 from assistant.models.embeddings import embedding_client
-from assistant.retrieval import SIGNALS, Score, rank
+from assistant.retrieval.ranking import SIGNALS, Score, rank
 from assistant.tools import local_tools
 from evals.manifest import write_manifest
 

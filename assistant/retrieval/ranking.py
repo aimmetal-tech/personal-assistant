@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 
 from assistant.inspection import traces as inspector
-from assistant.lexical import fts_match
+from assistant.retrieval.lexical import fts_match
 
 SIGNALS = ("vector", "bm25", "hybrid")
 

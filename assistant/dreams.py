@@ -27,8 +27,6 @@ from assistant.evidence import (
     snapshot,
 )
 from assistant.forgetting import pending_forget_count, resume_forget_tasks
-from assistant.indexing import account_lexicon, backfill_account
-from assistant.lexical import index_text
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS, error_message
@@ -36,7 +34,9 @@ from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings, read_settings, web_settings
 from assistant.models.verification import embedding_ready, vision_ready
 from assistant.network.outbound import chat_http
-from assistant.retrieval import vec_pack, vec_unpack
+from assistant.retrieval.indexing import account_lexicon, backfill_account
+from assistant.retrieval.lexical import index_text
+from assistant.retrieval.ranking import vec_pack, vec_unpack
 from assistant.timeline import exclusive, reader, version
 
 

@@ -10,7 +10,6 @@ import pytest
 
 from assistant import AssistantError
 from assistant.inspection import traces as inspector
-from assistant.lexical import chunk_text, exact_identifiers, fts_match, index_text, tokenize
 from assistant.models.rerank import (
     RerankError,
     detect_protocol,
@@ -19,7 +18,14 @@ from assistant.models.rerank import (
 )
 from assistant.models.settings import UserSettings
 from assistant.network.outbound import PublicTransport
-from assistant.retrieval import (
+from assistant.retrieval.lexical import (
+    chunk_text,
+    exact_identifiers,
+    fts_match,
+    index_text,
+    tokenize,
+)
+from assistant.retrieval.ranking import (
     ensure_vec_table,
     hybrid_rank,
     rrf_merge,

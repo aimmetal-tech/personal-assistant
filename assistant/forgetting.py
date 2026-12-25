@@ -19,15 +19,15 @@ from pydantic import BaseModel, Field
 
 from assistant import AssistantError
 from assistant.context.messages import dump
-from assistant.indexing import (
+from assistant.inspection import traces as inspector
+from assistant.retrieval.indexing import (
     account_lexicon,
     migrate_checkpoints_db,
     migrate_tools_db,
     text_version,
 )
-from assistant.inspection import traces as inspector
-from assistant.lexical import chunk_text, index_text
-from assistant.retrieval import bm25_search, vec_unpack
+from assistant.retrieval.lexical import chunk_text, index_text
+from assistant.retrieval.ranking import bm25_search, vec_unpack
 
 _SERVICE_ERRS = (
     AnthropicError,
@@ -93,7 +93,7 @@ def _available(db: sqlite3.Connection, table: str) -> bool:
 
 
 def _legacy_topic_keys(text: str) -> set[str]:
-    from assistant.retrieval import terms
+    from assistant.retrieval.ranking import terms
 
     return {
         hashlib.sha256(t.encode()).hexdigest()

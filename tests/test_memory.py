@@ -8,7 +8,7 @@ from assistant import memory
 from assistant.context.compose import compose
 from assistant.graph import valid_history
 from assistant.memory import Fact, Memory
-from assistant.retrieval import Score, candidates, eligible, rank, terms
+from assistant.retrieval.ranking import Score, candidates, eligible, rank, terms
 
 
 @pytest.mark.parametrize(

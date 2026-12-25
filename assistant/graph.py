@@ -21,7 +21,6 @@ from langgraph.prebuilt import ToolNode
 from assistant import AssistantError, files
 from assistant.context.compose import PAGE_POLICY, compose
 from assistant.context.messages import dump, estimate, turns
-from assistant.indexing import turn_index_payload
 from assistant.insights import has_candidates
 from assistant.insights import select_async as recommendations
 from assistant.inspection import traces as inspector
@@ -33,6 +32,7 @@ from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings
 from assistant.network.outbound import chat_http
 from assistant.presentation import file_ref
+from assistant.retrieval.indexing import turn_index_payload
 from assistant.tools import local_tools
 from assistant.webtools import web_tools
 

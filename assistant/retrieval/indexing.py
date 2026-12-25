@@ -13,8 +13,8 @@ from pathlib import Path
 import numpy as np
 
 from assistant import AssistantError
-from assistant.lexical import chunk_text, index_text
-from assistant.retrieval import ensure_vec_table, load_vec, vec_pack
+from assistant.retrieval.lexical import chunk_text, index_text
+from assistant.retrieval.ranking import ensure_vec_table, load_vec, vec_pack
 
 
 def text_version(*parts: str) -> str:

@@ -248,7 +248,7 @@ async def test_indirect_answer_cannot_replay_after_forgetting(tmp_path, embeddin
         app = Assistant(ScriptedModel(["早饭喝豆浆"]), store, tools, InMemorySaver())
         history = [HumanMessage("我喜欢豆浆", id="p"), AIMessage("已了解")]
         request = "查一下明天的日程"
-        from assistant.retrieval import HybridResult
+        from assistant.retrieval.ranking import HybridResult
 
         async def no_recall(*args, **kwargs):
             return {}, HybridResult([], [], "standard")

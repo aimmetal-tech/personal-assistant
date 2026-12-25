@@ -9,7 +9,7 @@ import statistics
 from collections import Counter
 from pathlib import Path
 
-from assistant.retrieval import SIGNALS
+from assistant.retrieval.ranking import SIGNALS
 from evals.context_probe import expected_events
 from evals.longmemeval import SHA256, SOURCE, TYPES
 from evals.rank_audit import audit

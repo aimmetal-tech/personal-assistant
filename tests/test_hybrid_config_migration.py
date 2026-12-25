@@ -12,15 +12,6 @@ import pytest
 from cryptography.fernet import Fernet
 
 from assistant import AssistantError
-from assistant.indexing import (
-    account_lexicon,
-    backfill_account,
-    backfill_status,
-    get_meta,
-    migrate_checkpoints_db,
-    migrate_memory_db,
-    migrate_tools_db,
-)
 from assistant.mcp_server import connect as connect_tools
 from assistant.models import settings
 from assistant.models.embeddings import Embeddings
@@ -30,6 +21,15 @@ from assistant.models.settings import (
     QIANWEN_EMBEDDING_URL,
     validate_qianwen_embedding_key,
     validate_qianwen_embedding_url,
+)
+from assistant.retrieval.indexing import (
+    account_lexicon,
+    backfill_account,
+    backfill_status,
+    get_meta,
+    migrate_checkpoints_db,
+    migrate_memory_db,
+    migrate_tools_db,
 )
 from assistant.timeline import Timeline
 from web import accounts, auth, server

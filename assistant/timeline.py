@@ -14,7 +14,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from assistant import AssistantError, files
 from assistant.context.messages import dump
 from assistant.forgetting import load_redactions, migrate_legacy_exclusions
-from assistant.indexing import (
+from assistant.inspection import traces as inspector
+from assistant.memory import topic_keys
+from assistant.page import Location, describe, locate, snapshot
+from assistant.presentation import present
+from assistant.retrieval.indexing import (
     account_lexicon,
     delete_vec_rows,
     get_meta,
@@ -24,12 +28,8 @@ from assistant.indexing import (
     turn_index_payload,
     upsert_vec_row,
 )
-from assistant.inspection import traces as inspector
-from assistant.lexical import index_text
-from assistant.memory import topic_keys
-from assistant.page import Location, describe, locate, snapshot
-from assistant.presentation import present
-from assistant.retrieval import vec_pack
+from assistant.retrieval.lexical import index_text
+from assistant.retrieval.ranking import vec_pack
 
 
 def version(value):

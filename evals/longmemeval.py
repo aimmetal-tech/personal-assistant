@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from assistant.models.embeddings import OLLAMA_MODEL, embedding_client
-from assistant.retrieval import SIGNALS, candidates, entities, rank, terms
+from assistant.retrieval.ranking import SIGNALS, candidates, entities, rank, terms
 from evals.manifest import write_manifest
 
 SOURCE = Path(".local/data/longmemeval_s_cleaned.json")
