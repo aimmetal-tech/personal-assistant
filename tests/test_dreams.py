@@ -9,13 +9,13 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from assistant import dreams
+from assistant.conversations.timeline import Timeline
 from assistant.dreams import Worker, select_batch
 from assistant.evidence import BEIJING, connected, snapshot
 from assistant.graph import Assistant
 from assistant.insights import select
 from assistant.mcp_server import connect
 from assistant.memory.facts import Fact, Memory
-from assistant.timeline import Timeline
 from assistant.tools import local_tools
 from evals.timeline_probe import FixedReply
 
@@ -301,7 +301,7 @@ def router(monkeypatch):
 
 
 async def test_quoted_digest_precedes_previous_advice(tmp_path, model, embeddings, router):
-    from assistant.page import PageContext
+    from assistant.conversations.page import PageContext
 
     populate(tmp_path)
     turn_clock(tmp_path, NOW - 600)

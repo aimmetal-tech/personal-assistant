@@ -53,11 +53,14 @@ async def run(base, version, reports):
         from assistant.models.settings import UserSettings
     else:
         from assistant.settings import UserSettings
-    from assistant.timeline import Timeline
+    if version == "current":
+        from assistant.conversations.timeline import Timeline
+    else:
+        from assistant.timeline import Timeline
     from evals.timeline_probe import FixedReply
 
     if version == "current":
-        from assistant.page import PageContext
+        from assistant.conversations.page import PageContext
 
     class Script(FixedReply):
         summary_input = 0

@@ -10,12 +10,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from assistant.conversations.timeline import reader
 from assistant.evidence import snapshot
 from assistant.inspection import traces as inspector
 from assistant.retrieval.indexing import account_lexicon
 from assistant.retrieval.lexical import index_text, tokenize
 from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_unpack
-from assistant.timeline import reader
 
 
 @dataclass

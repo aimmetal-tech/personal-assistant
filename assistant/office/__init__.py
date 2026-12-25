@@ -10,7 +10,7 @@ from zipfile import BadZipFile
 from lxml.etree import XMLSyntaxError
 
 from assistant import AssistantError, files
-from assistant.history import linked_file
+from assistant.conversations.history import linked_file
 from assistant.office import excel, powerpoint, preview, word
 
 SKILLS = {"word": word, "powerpoint": powerpoint, "excel": excel}

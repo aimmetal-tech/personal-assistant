@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from assistant.conversations.timeline import Timeline, reader, version
 from assistant.dreams import Worker
 from assistant.evidence import BEIJING
 from assistant.graph import assistant
@@ -21,7 +22,6 @@ from assistant.mcp_server import connect
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS
 from assistant.models.settings import read_settings, service
-from assistant.timeline import Timeline, reader, version
 from evals.manifest import write_manifest
 from evals.timeline_probe import probe, web_probe
 

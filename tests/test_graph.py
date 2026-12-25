@@ -268,7 +268,7 @@ async def test_indirect_answer_cannot_replay_after_forgetting(tmp_path, embeddin
 
 async def test_web_embedding_outage_still_reaches_tool_loop(tmp_path):
     from assistant import AssistantError
-    from assistant.timeline import Timeline
+    from assistant.conversations.timeline import Timeline
 
     class Offline:
         identity = "offline"

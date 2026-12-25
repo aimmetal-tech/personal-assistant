@@ -17,7 +17,7 @@ from cryptography.fernet import Fernet
 from langchain_core.messages import AIMessage
 from starlette.responses import JSONResponse
 
-from assistant.timeline import Timeline
+from assistant.conversations.timeline import Timeline
 from web.auth import database, portal
 from web.server import create_app
 

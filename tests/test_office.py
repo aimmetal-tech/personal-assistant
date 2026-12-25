@@ -5,7 +5,7 @@ import pytest
 from langchain_core.tools import ToolException
 
 from assistant import files
-from assistant.timeline import Timeline
+from assistant.conversations.timeline import Timeline
 from assistant.webtools import web_tools
 
 

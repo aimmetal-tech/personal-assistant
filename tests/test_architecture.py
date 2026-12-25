@@ -6,8 +6,8 @@ import json
 from contextlib import closing
 from pathlib import Path
 
+from assistant.conversations.timeline import Timeline
 from assistant.mcp_server import make_server
-from assistant.timeline import Timeline
 from assistant.webtools import web_tools
 from web import server
 

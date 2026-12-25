@@ -6,9 +6,9 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from assistant import AssistantError
+from assistant.conversations.timeline import Timeline
 from assistant.subscriptions import _storage
 from assistant.subscriptions import catalog as feeds
-from assistant.timeline import Timeline
 from assistant.webtools import web_tools
 
 

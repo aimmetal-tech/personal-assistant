@@ -9,12 +9,12 @@ from uuid import uuid4
 from langchain_core.messages import HumanMessage
 
 from assistant import AssistantError
+from assistant.conversations.timeline import exclusive
 from assistant.graph import assistant
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.settings import read_settings
-from assistant.timeline import exclusive
 
 
 async def check_services(*, deepseek=False):

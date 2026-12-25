@@ -11,12 +11,12 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from assistant.conversations.timeline import Timeline, reader
 from assistant.dreams import Worker
 from assistant.evidence import BEIJING
 from assistant.graph import assistant
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.settings import read_settings, service
-from assistant.timeline import Timeline, reader
 from evals.manifest import write_manifest
 
 

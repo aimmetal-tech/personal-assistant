@@ -4,7 +4,6 @@ import asyncio
 import copy
 import hashlib
 import json
-import sqlite3
 import time
 from contextlib import asynccontextmanager, closing, nullcontext
 from pathlib import Path
@@ -21,6 +20,7 @@ from langgraph.prebuilt import ToolNode
 from assistant import AssistantError, files
 from assistant.context.compose import PAGE_POLICY, compose
 from assistant.context.messages import dump, estimate, turns
+from assistant.conversations.presentation import file_ref
 from assistant.insights import has_candidates
 from assistant.insights import select_async as recommendations
 from assistant.inspection import traces as inspector
@@ -31,8 +31,6 @@ from assistant.models.embeddings import embedding_client
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings
 from assistant.network.outbound import chat_http
-from assistant.presentation import file_ref
-from assistant.retrieval.indexing import turn_index_payload
 from assistant.tools import local_tools
 from assistant.webtools import web_tools
 
@@ -234,16 +232,7 @@ class Assistant:
         }
 
     async def route_advice(self, text):
-        page = self.timeline.page_context
-        if page and page.quoted_message:
-            quote = page.quoted_message
-            last = self.timeline.db.execute(
-                "SELECT max(seq) FROM web_turns WHERE conversation=? AND status='done'",
-                (self.timeline.cid,),
-            ).fetchone()[0]
-            if quote.role != "assistant" or quote.seq != last:
-                return
-        elif page and (page.last_preview or not page.at_latest):
+        if not self.timeline.allows_advice_from_page():
             return
         previous = self.timeline.last_advice()
         if not previous and not has_candidates(
@@ -627,37 +616,8 @@ class Assistant:
                     try:
                         result = await self.graph.ainvoke(request, config)
                         self.timeline.finish(result)
-                        if self.memory.client is not None and request[
-                            "source"
-                        ] not in self.timeline.refresh(day):
-                            try:
-                                row = self.timeline.db.execute(
-                                    "SELECT request, reply, presentation FROM web_turns WHERE source=? AND status='done'",
-                                    (request["source"],),
-                                ).fetchone()
-                                if row:
-                                    payload = turn_index_payload(
-                                        self.timeline.db,
-                                        request["source"],
-                                        row["request"] or "",
-                                        row["reply"] or "",
-                                        row["presentation"] or "{}",
-                                    )
-                                    if payload:
-                                        vec = (await self.memory.client.embed([payload[:2400]]))[0]
-                                        self.timeline.store_turn_vector(
-                                            request["source"], self.memory.client.identity, vec
-                                        )
-                            except (
-                                AssistantError,
-                                ValueError,
-                                TypeError,
-                                RuntimeError,
-                                sqlite3.Error,
-                                httpx.HTTPError,
-                                OSError,
-                            ):
-                                self.trace.setdefault("index_degraded", "turn_vector_deferred")
+                        if not await self.timeline.index_completed_turn(request["source"], day):
+                            self.trace.setdefault("index_degraded", "turn_vector_deferred")
                     finally:
                         self.timeline.recover()
                 else:

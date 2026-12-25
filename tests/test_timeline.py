@@ -5,10 +5,10 @@ import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from assistant.conversations.timeline import Conflict, Timeline, exclusive
 from assistant.graph import Assistant, valid_history
 from assistant.mcp_server import connect
 from assistant.memory.facts import Fact, Memory, topic_keys
-from assistant.timeline import Conflict, Timeline, exclusive
 from assistant.tools import local_tools
 from evals.timeline_probe import FixedReply, web_probe
 

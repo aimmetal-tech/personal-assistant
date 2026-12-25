@@ -12,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from assistant import AssistantError
+from assistant.conversations.timeline import Timeline
 from assistant.mcp_server import connect as connect_tools
 from assistant.memory.backfill import backfill_account, backfill_status
 from assistant.models import settings
@@ -30,7 +31,6 @@ from assistant.retrieval.indexing import (
     migrate_memory_db,
     migrate_tools_db,
 )
-from assistant.timeline import Timeline
 from web import accounts, auth, server
 
 

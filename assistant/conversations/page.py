@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant import AssistantError
 from assistant.context.messages import dump
-from assistant.history import linked_file
-from assistant.presentation import digest_ref, file_ref
+from assistant.conversations.history import linked_file
+from assistant.conversations.presentation import digest_ref, file_ref
 
 Index = Annotated[int, Field(gt=0, le=2**63 - 1)]
 

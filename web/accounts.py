@@ -10,6 +10,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from assistant.conversations.timeline import exclusive
 from assistant.dreams import Worker
 from assistant.memory.maintenance import advance_account
 from assistant.models.errors import SERVICE_ERRORS
@@ -19,7 +20,6 @@ from assistant.models.settings import (
     UserSettings,
     web_settings,
 )
-from assistant.timeline import exclusive
 from web.auth import database
 
 ROOT = Path("/data")

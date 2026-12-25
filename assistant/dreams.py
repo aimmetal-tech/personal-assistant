@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from assistant import AssistantError
 from assistant.context.messages import dump
+from assistant.conversations.timeline import exclusive, reader, version
 from assistant.evidence import (
     BEIJING,
     available,
@@ -37,7 +38,6 @@ from assistant.network.outbound import chat_http
 from assistant.retrieval.indexing import account_lexicon
 from assistant.retrieval.lexical import index_text
 from assistant.retrieval.ranking import vec_pack, vec_unpack
-from assistant.timeline import exclusive, reader, version
 
 
 class Citation(BaseModel):

@@ -15,11 +15,11 @@ from pathlib import Path
 
 import numpy as np
 
+from assistant.conversations.timeline import reader, version
 from assistant.memory.visibility import load_redactions
 from assistant.retrieval.indexing import account_lexicon
 from assistant.retrieval.lexical import tokenize
 from assistant.retrieval.ranking import bm25_search
-from assistant.timeline import reader, version
 
 BEIJING = timezone(timedelta(hours=8))
 

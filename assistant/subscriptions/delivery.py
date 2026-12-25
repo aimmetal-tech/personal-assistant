@@ -11,6 +11,7 @@ import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from assistant import AssistantError
+from assistant.conversations.timeline import Timeline
 from assistant.inspection import traces as inspector
 from assistant.memory.facts import Memory
 from assistant.memory.visibility import load_redactions
@@ -21,7 +22,6 @@ from assistant.retrieval.indexing import account_lexicon, get_meta
 from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_search, vec_unpack
 from assistant.subscriptions import _storage
 from assistant.subscriptions import catalog as feeds
-from assistant.timeline import Timeline
 
 
 def settings(timeline):

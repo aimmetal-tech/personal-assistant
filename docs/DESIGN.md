@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- conversations 统一消息存档、页面与回查，图不再查询会话表。
 - memory.maintenance 统一补建后复查，保留 Web、生产与本机后台的门槛和锁。
 - memory 拥有事实、遗忘可见性和跨库补建，检索原语不再依赖会话或隐私状态。
 - checkpoints 统一初始化会话库与旧版排除记录迁移，保留触发器和事务顺序。
@@ -78,7 +79,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 ## 网页持续对话的存储
 
-[时间线](../assistant/timeline.py)在 `checkpoints.sqlite` 维护 `web_turns`、`conversations` 和 `web_sources`，分别保存每轮记录、最新工作状态和来源。网页写进程使用资料目录内的独立 SQLite 锁，图的节点快照仅用于本轮执行。每次写操作发送前先记录操作 ID，进程中断后用业务库回执还原已确认对象。`processed` 只证明记忆提取完成，网页仅对完整有效的回复重放。终端保留原检查点。
+[时间线](../assistant/conversations/timeline.py)在 `checkpoints.sqlite` 维护 `web_turns`、`conversations` 和 `web_sources`，分别保存每轮记录、最新工作状态和来源。网页写进程使用资料目录内的独立 SQLite 锁，图的节点快照仅用于本轮执行。每次写操作发送前先记录操作 ID，进程中断后用业务库回执还原已确认对象。`processed` 只证明记忆提取完成，网页仅对完整有效的回复重放。终端保留原检查点。
 
 ## 状态与数据归属
 

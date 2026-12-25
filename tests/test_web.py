@@ -894,8 +894,8 @@ async def test_uploaded_image_is_scoped(browser):
 
 
 async def test_subscriptions_http_and_time_tool_share_preferences(browser, monkeypatch):
+    from assistant.conversations.timeline import Timeline
     from assistant.subscriptions import catalog
-    from assistant.timeline import Timeline
     from assistant.webtools import web_tools
 
     async def fetch(url):

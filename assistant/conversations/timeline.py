@@ -8,17 +8,18 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from assistant import AssistantError, files
 from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
+from assistant.conversations.page import Location, describe, locate, snapshot
+from assistant.conversations.presentation import present
 from assistant.inspection import traces as inspector
 from assistant.memory.facts import topic_keys
 from assistant.memory.visibility import load_redactions
-from assistant.page import Location, describe, locate, snapshot
-from assistant.presentation import present
 from assistant.retrieval.indexing import (
     account_lexicon,
     delete_vec_rows,
@@ -126,6 +127,53 @@ class Timeline:
                 "INSERT INTO web_messages_fts(rowid, tokens) VALUES(?, ?)",
                 (r["id"], index_text(body, lexicon=lex)),
             )
+
+    def allows_advice_from_page(self):
+        page = self.page_context
+        if page and page.quoted_message:
+            quote = page.quoted_message
+            last = self.db.execute(
+                "SELECT max(seq) FROM web_turns WHERE conversation=? AND status='done'",
+                (self.cid,),
+            ).fetchone()[0]
+            if quote.role != "assistant" or quote.seq != last:
+                return False
+        elif page and (page.last_preview or not page.at_latest):
+            return False
+        return True
+
+    async def index_completed_turn(self, source, day):
+        """Return False only on a deferred vector write. Refresh errors still propagate."""
+        client = self.embedding_client
+        if client is None or source in self.refresh(day):
+            return True
+        try:
+            row = self.db.execute(
+                "SELECT request, reply, presentation FROM web_turns WHERE source=? AND status='done'",
+                (source,),
+            ).fetchone()
+            if row:
+                payload = turn_index_payload(
+                    self.db,
+                    source,
+                    row["request"] or "",
+                    row["reply"] or "",
+                    row["presentation"] or "{}",
+                )
+                if payload:
+                    vec = (await client.embed([payload[:2400]]))[0]
+                    self.store_turn_vector(source, client.identity, vec)
+        except (
+            AssistantError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+            sqlite3.Error,
+            httpx.HTTPError,
+            OSError,
+        ):
+            return False
+        return True
 
     def store_turn_vector(self, source: str, model_id: str, vector: np.ndarray) -> None:
         """Persist a completed turn's vector into web_turn_vectors and web_turn_vec if still active."""

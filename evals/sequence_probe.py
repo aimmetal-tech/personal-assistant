@@ -24,7 +24,10 @@ async def run(mode, base):
         from assistant.memory.facts import Memory
     else:
         from assistant.memory import Memory
-    from assistant.timeline import Timeline
+    if mode != "baseline":
+        from assistant.conversations.timeline import Timeline
+    else:
+        from assistant.timeline import Timeline
     from evals.timeline_probe import FixedEmbedding, FixedReply
 
     class Model(FixedReply):

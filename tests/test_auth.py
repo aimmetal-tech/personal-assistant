@@ -198,7 +198,7 @@ async def test_attempts_and_expiry(tmp_path, monkeypatch):
 async def test_account_isolation(tmp_path, monkeypatch):
     from uuid import uuid4
 
-    from assistant.timeline import Timeline
+    from assistant.conversations.timeline import Timeline
     from web import server
     from web.accounts import ENDPOINTS, Account, sweep
 

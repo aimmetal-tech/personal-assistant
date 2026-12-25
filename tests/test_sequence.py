@@ -4,7 +4,7 @@ from contextlib import closing
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
-from assistant.timeline import Conflict, Timeline
+from assistant.conversations.timeline import Conflict, Timeline
 
 
 def test_sequence(tmp_path):
@@ -223,9 +223,9 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
 
 async def test_visible_locations_stay_scoped_after_compression(tmp_path):
     from assistant import AssistantError
+    from assistant.conversations.page import PageContext
     from assistant.graph import Assistant
     from assistant.memory.facts import Memory
-    from assistant.page import PageContext
     from tests.test_timeline import CalendarModel
 
     with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
@@ -261,8 +261,8 @@ async def test_visible_locations_stay_scoped_after_compression(tmp_path):
 
 
 def test_forgotten_side_title(tmp_path):
+    from assistant.conversations.page import PageContext
     from assistant.memory.facts import Memory, topic_keys
-    from assistant.page import PageContext
 
     with (
         closing(Timeline(tmp_path)) as main,
@@ -285,7 +285,7 @@ def test_forgotten_side_title(tmp_path):
 
 
 def test_quoted_side_and_role_are_checked_and_replayed(tmp_path):
-    from assistant.page import PageContext
+    from assistant.conversations.page import PageContext
 
     with closing(Timeline(tmp_path)) as t:
         seq = t.add_exchange("orig", "day", "用户的原文", "回复的原文")

@@ -8,7 +8,7 @@ import httpx
 
 from assistant import AssistantError, files
 from assistant.context.messages import dump
-from assistant.presentation import file_ref
+from assistant.conversations.presentation import file_ref
 from assistant.retrieval.indexing import account_lexicon, get_meta
 from assistant.retrieval.lexical import exact_identifiers
 from assistant.retrieval.ranking import bm25_search, hybrid_rank, vec_search, vec_unpack
