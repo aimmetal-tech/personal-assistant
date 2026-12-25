@@ -13,7 +13,8 @@ digital-assistant/
 |   |   `-- components/      登录、引导、聊天、文件预览与设置
 |   `-- e2e/                 Playwright 浏览器回归
 |-- web/
-|   |-- __init__.py, accounts.py, digests.py, profile.py, providers.py, server.py
+|   |-- __init__.py, digests.py, profile.py, providers.py, server.py
+|   |-- accounts/  __main__.py, account.py, worker.py
 |   |-- auth/  database.py, portal.py
 |   `-- dist/  前端构建产物
 |-- assistant/

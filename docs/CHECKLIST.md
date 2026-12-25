@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-14 · auth 包管理登录会话、账号表及旧密码列迁移。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+15 · accounts 管理账号配置和生产 Worker，保留 python -m web.accounts。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

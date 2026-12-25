@@ -4,7 +4,7 @@
 
 ## 当前迁移
 
-14 · auth 包管理登录会话、账号表及旧密码列迁移。
+15 · accounts 管理账号配置和生产 Worker，保留 python -m web.accounts。
 
 ## 订阅持久化 S2
 

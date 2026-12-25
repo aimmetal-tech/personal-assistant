@@ -200,7 +200,8 @@ async def test_account_isolation(tmp_path, monkeypatch):
 
     from assistant.conversations.timeline import Timeline
     from web import server
-    from web.accounts import ENDPOINTS, Account, sweep
+    from web.accounts.account import ENDPOINTS, Account
+    from web.accounts.worker import sweep
 
     monkeypatch.setenv("LLM_API_KEY", "sitekey")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sitekey")
@@ -306,7 +307,7 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
     from langchain_core.messages import AIMessage
 
     from web import server
-    from web.accounts import ENDPOINTS
+    from web.accounts.account import ENDPOINTS
 
     started, release = asyncio.Event(), asyncio.Event()
 
@@ -394,7 +395,7 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
 
 async def test_reset_isolated_per_account(tmp_path, monkeypatch):
     from web import server
-    from web.accounts import Account
+    from web.accounts.account import Account
 
     async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
         client,
@@ -444,7 +445,7 @@ async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch)
     from unittest.mock import AsyncMock
 
     from web import profile, server
-    from web.accounts import ENDPOINTS, Account
+    from web.accounts.account import ENDPOINTS, Account
 
     monkeypatch.setenv("LLM_API_KEY", "cli-only")
     monkeypatch.setenv("RERANK_API_KEY", "cli-only")
@@ -505,3 +506,24 @@ async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch)
         assert profile.embedding_ready(account.runtime())
         assert profile.test_connection.await_count == 1
         assert profile.test_embedding.await_count == 1
+
+
+async def test_production_worker_opens_accounts_database(tmp_path, monkeypatch):
+    import asyncio
+
+    from cryptography.fernet import Fernet
+
+    from web.accounts import worker
+
+    seen = []
+
+    async def once(root, db):
+        seen.append((root, db.execute("SELECT count(*) FROM users").fetchone()[0]))
+        raise asyncio.CancelledError
+
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(worker, "Path", lambda _: tmp_path / "heartbeat")
+    monkeypatch.setattr(worker, "sweep", once)
+    with pytest.raises(asyncio.CancelledError):
+        await worker.schedule(tmp_path)
+    assert seen == [(tmp_path, 0)]

@@ -65,7 +65,7 @@ from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery
 from web import digests, profile, providers
-from web.accounts import ENDPOINTS, ROOT, Account
+from web.accounts.account import ENDPOINTS, ROOT, Account
 from web.auth.database import database
 from web.auth.portal import portal
 

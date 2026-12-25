@@ -708,7 +708,8 @@ async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, pau
     from unittest.mock import Mock
 
     from assistant.models.settings import UserSettings, web_settings
-    from web import accounts, profile
+    from web import profile
+    from web.accounts import worker as accounts
 
     monkeypatch.setenv("SITE_EMBEDDING_API_KEY", "synthetic")
     raw = UserSettings({"WEB_PROFILE": {}, "LLM_API_KEY": "synthetic-chat"})

@@ -1,7 +1,6 @@
 """Account-scoped configuration and the production memory & index scheduler."""
 
 import asyncio
-import json
 import os
 import sqlite3
 import time
@@ -16,49 +15,9 @@ from assistant.memory.maintenance import advance_account
 from assistant.models.errors import SERVICE_ERRORS
 from assistant.models.settings import (
     QIANWEN_EMBEDDING_DIM,
-    QIANWEN_EMBEDDING_URL,
-    UserSettings,
-    web_settings,
 )
+from web.accounts.account import Account
 from web.auth.database import database
-
-ROOT = Path("/data")
-ENDPOINTS = {
-    "LLM": ["https://api.deepseek.com/anthropic", "https://dashscope.aliyuncs.com/apps/anthropic"],
-    "EMBEDDING": [QIANWEN_EMBEDDING_URL],
-    "RERANK": [
-        "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank",
-        "https://api.cohere.com/v2/rerank",
-        "https://api.jina.ai/v1/rerank",
-    ],
-}
-
-
-class Account:
-    def __init__(self, root, db, uid):
-        self.root = root / "users" / uid
-        self.db = db
-        self.uid = uid
-        self.cipher = Fernet(os.environ["APP_ENCRYPTION_KEY"])
-
-    def load(self):
-        blob, enabled = self.db.execute(
-            "SELECT settings,enabled FROM users WHERE id=?", (self.uid,)
-        ).fetchone()
-        if not blob:
-            return UserSettings()
-        record = json.loads(self.cipher.decrypt(blob))
-        if record["uid"] != self.uid:
-            raise InvalidToken()
-        return UserSettings(record["settings"], enabled=bool(enabled))
-
-    def runtime(self):
-        return web_settings(self.load())
-
-    def save(self, settings):
-        blob = self.cipher.encrypt(json.dumps({"uid": self.uid, "settings": settings}).encode())
-        with self.db:
-            self.db.execute("UPDATE users SET settings=? WHERE id=?", (blob, self.uid))
 
 
 async def sweep(root, db):
@@ -96,7 +55,3 @@ async def schedule(root):
             Path("/tmp/worker.heartbeat").write_text(str(time.time()))
             await sweep(root, db)
             await asyncio.sleep(60)
-
-
-if __name__ == "__main__":
-    asyncio.run(schedule(ROOT))
