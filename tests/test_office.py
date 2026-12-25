@@ -174,9 +174,9 @@ async def test_bad_preview_not_cached(office, tmp_path, monkeypatch):
 async def test_cross_tool_graph_and_replay(tmp_path, monkeypatch):
     from langchain_core.messages import AIMessageChunk
 
-    from assistant import search
     from assistant.graph import Assistant
     from assistant.memory import Memory
+    from assistant.search import tavily as search
 
     async def lookup(secret, endpoint, **args):
         assert secret == "synthetic" and endpoint == "search"

@@ -855,7 +855,7 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
 
 
 async def test_tavily_user_key(browser, monkeypatch):
-    from assistant import search
+    from assistant.search import tavily as search
     from assistant.webtools import web_tools
 
     monkeypatch.setenv("TAVILY_API_KEY", "local-only")

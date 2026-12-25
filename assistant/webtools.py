@@ -5,7 +5,8 @@ from datetime import datetime
 
 from langchain_core.tools import StructuredTool, ToolException
 
-from assistant import AssistantError, search
+from assistant import AssistantError
+from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
 
 
