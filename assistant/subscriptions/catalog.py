@@ -4,11 +4,9 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import unescape
-from time import time
 from urllib.parse import urljoin
 from xml.etree.ElementTree import ParseError
 
@@ -18,6 +16,23 @@ from defusedxml.common import DefusedXmlException
 
 from assistant import AssistantError
 from assistant.outbound import FeedTransport
+from assistant.subscriptions import _storage
+from assistant.subscriptions._storage import articles, change, list_feeds
+
+__all__ = [
+    "TZ",
+    "articles",
+    "catalog",
+    "change",
+    "fetch",
+    "list_feeds",
+    "parse",
+    "recommend",
+    "schedule",
+    "schedule_time",
+    "select_sources",
+    "subscribe",
+]
 
 TZ = timezone(timedelta(hours=8))
 CATALOG = {
@@ -35,13 +50,11 @@ def catalog():
     }
 
 
-def recommend(db, now):
+def recommend(timeline, now):
     today = now.date()
     start = datetime.combine(today - timedelta(days=28), datetime.min.time(), TZ)
     buckets = set()
-    for (stamp,) in db.execute(
-        "SELECT sent_at FROM web_turns WHERE sent_at>=? AND request<>''", (start.timestamp(),)
-    ):
+    for stamp in timeline.sent_times(start.timestamp()):
         d = datetime.fromtimestamp(stamp, TZ)
         if (
             d.date() < today
@@ -59,20 +72,6 @@ def recommend(db, now):
         "time": f"{slot // 60:02}:{slot % 60:02}",
         "scores": {f"{k // 60:02}:{k % 60:02}": v for k, v in sorted(counts.items())},
     }
-
-
-def database(root):
-    root.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(root / "subscriptions.sqlite")
-    db.row_factory = sqlite3.Row
-    db.executescript("""
-    CREATE TABLE IF NOT EXISTS feeds(id TEXT PRIMARY KEY,title TEXT,url TEXT,enabled INTEGER,checked REAL DEFAULT 0,error TEXT DEFAULT '');
-    CREATE TABLE IF NOT EXISTS articles(feed TEXT,guid TEXT,title TEXT,link TEXT,summary TEXT,seen REAL,read INTEGER DEFAULT 0,PRIMARY KEY(feed,guid));
-    CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY,enabled INTEGER DEFAULT 1,fixed TEXT DEFAULT '',focus TEXT DEFAULT '',selected INTEGER DEFAULT 0);
-    INSERT OR IGNORE INTO prefs(id) VALUES(1);
-    CREATE TABLE IF NOT EXISTS reports(day TEXT PRIMARY KEY,status TEXT,usage TEXT,body TEXT);
-    """)
-    return db
 
 
 def clean(s):
@@ -147,7 +146,8 @@ async def fetch(url):
     return parse(bytes(raw), url)
 
 
-async def subscribe(db, source):
+async def subscribe(root, source):
+    _storage.database(root).close()
     if source in CATALOG:
         label, url = CATALOG[source]
     else:
@@ -156,47 +156,15 @@ async def subscribe(db, source):
             raise AssistantError("请提供公开 HTTPS 订阅地址或信息源 ID")
     key = hashlib.sha256(url.encode()).hexdigest()[:24]
     title, items = await fetch(url)
-    with db:
-        db.execute(
-            "INSERT INTO feeds(id,title,url,enabled) VALUES(?,?,?,1) ON CONFLICT(id) DO UPDATE SET enabled=1",
-            (key, label or title or url, url),
-        )
-        record(db, key, items)
+    _storage.subscribe(root, key, label or title or url, url, items)
     return {"id": key, "title": label or title or url}
 
 
-def record(db, key, items):
-    now = time()
-    db.executemany(
-        "INSERT OR IGNORE INTO articles(feed,guid,title,link,summary,seen) VALUES(?,?,?,?,?,?)",
-        [(key, g, *v, now) for g, v in items.items()],
-    )
-    db.execute("UPDATE feeds SET checked=?,error='' WHERE id=?", (now, key))
-    db.execute(
-        "DELETE FROM articles WHERE feed=? AND rowid NOT IN (SELECT rowid FROM articles WHERE feed=? ORDER BY seen DESC,rowid LIMIT 300)",
-        (key, key),
-    )
+def schedule_time(root, enabled, fixed):
+    return schedule(root, enabled, fixed, _storage.preferences(root)["focus"])
 
 
-def list_feeds(db):
-    return [
-        dict(r)
-        for r in db.execute("SELECT id,title,enabled,checked,error FROM feeds WHERE enabled>=0")
-    ]
-
-
-def change(db, key, enabled):
-    with db:
-        if not db.execute(
-            "UPDATE feeds SET enabled=? WHERE id=? AND enabled>=0", (enabled, key)
-        ).rowcount:
-            raise AssistantError("订阅不存在")
-        if enabled == -1:
-            db.execute("DELETE FROM articles WHERE feed=?", (key,))
-    return {"id": key, "enabled": enabled}
-
-
-def schedule(db, enabled, fixed, focus):
+def schedule(root, enabled, fixed, focus):
     if (
         not isinstance(enabled, bool)
         or not isinstance(fixed, str)
@@ -205,45 +173,25 @@ def schedule(db, enabled, fixed, focus):
         or len(focus) > 300
     ):
         raise AssistantError("请检查日报时间与关注方向")
-    with db:
-        db.execute("UPDATE prefs SET enabled=?,fixed=?,focus=?", (enabled, fixed, focus))
-    return {"enabled": enabled, "fixed": fixed, "focus": focus}
+    return _storage.schedule(root, enabled, fixed, focus)
 
 
-def articles(db, key="", unread=True, limit=10):
-    return [
-        dict(r)
-        for r in db.execute(
-            """SELECT a.rowid AS n,f.title AS source,a.title,a.link,substr(a.summary,1,220) AS summary FROM articles a JOIN feeds f ON f.id=a.feed WHERE f.enabled=1 AND (?='' OR a.feed=?) AND (?=0 OR (a.read=0 AND seen>=?)) ORDER BY seen DESC,a.rowid LIMIT ?""",
-            (key, key, unread, time() - 86400, limit),
-        )
-    ]
-
-
-async def select_sources(db, fields, usage):
-
+async def select_sources(root, fields, usage):
     available = catalog()
-    if db.execute("SELECT selected FROM prefs").fetchone()[0]:
+    if _storage.preferences(root)["selected"]:
         return []
     if fields.get("background") or fields.get("goals") or fields.get("interests"):
         key = "select:" + datetime.now(TZ).date().isoformat()
-        with db:
-            if not db.execute(
-                "INSERT OR IGNORE INTO reports VALUES(?,'running',NULL,NULL)", (key,)
-            ).rowcount:
-                return []
+        if not _storage.reserve(root, key):
+            return []
         try:
-            return await select_from_model(db, fields, usage, available)
+            return await select_from_model(root, fields, usage, available)
         finally:
-            with db:
-                db.execute(
-                    "UPDATE reports SET status=CASE WHEN (SELECT selected FROM prefs)=1 THEN 'done' ELSE 'failed' END,usage=? WHERE day=?",
-                    (json.dumps(usage.calls), key),
-                )
-    return save_selection(db, ["hn", "zhihu"] if "zhihu" in available else ["hn"])
+            _storage.finish_selection(root, key, usage.calls)
+    return save_selection(root, ["hn", "zhihu"] if "zhihu" in available else ["hn"])
 
 
-async def select_from_model(db, fields, usage, available):
+async def select_from_model(root, fields, usage, available):
     from langchain_core.messages import HumanMessage, SystemMessage
 
     result = await usage.ask(
@@ -263,19 +211,12 @@ async def select_from_model(db, fields, usage, available):
         not isinstance(k, str) or k not in available for k in picks
     ):
         raise AssistantError("订阅推荐包含未知来源")
-    return save_selection(db, picks or ["hn"])
+    return save_selection(root, picks or ["hn"])
 
 
-def save_selection(db, picks):
-    if not db.execute("SELECT enabled FROM prefs").fetchone()[0]:
-        return []
-    with db:
-        for k in list(dict.fromkeys(picks))[:5]:
-            label, url = CATALOG[k]
-            key = hashlib.sha256(url.encode()).hexdigest()[:24]
-            db.execute(
-                "INSERT OR IGNORE INTO feeds(id,title,url,enabled) VALUES(?,?,?,1)",
-                (key, label, url),
-            )
-        db.execute("UPDATE prefs SET selected=1")
-    return list_feeds(db)
+def save_selection(root, picks):
+    rows = []
+    for k in list(dict.fromkeys(picks))[:5]:
+        label, url = CATALOG[k]
+        rows.append((hashlib.sha256(url.encode()).hexdigest()[:24], label, url))
+    return _storage.save_selection(root, rows)

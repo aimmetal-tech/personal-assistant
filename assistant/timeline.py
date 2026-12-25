@@ -406,6 +406,22 @@ class Timeline:
             self._index_turn_fts(source, pres_json)
             return seq
 
+    def sent_times(self, since):
+        return (
+            stamp
+            for (stamp,) in self.db.execute(
+                "SELECT sent_at FROM web_turns WHERE sent_at>=? AND request<>''", (since,)
+            )
+        )
+
+    def digest_blocked(self):
+        return bool(
+            self.opening()
+            or self.db.execute(
+                "SELECT 1 FROM web_turns WHERE conversation='main' AND status='running'"
+            ).fetchone()
+        )
+
     def opening(self):
         row = self.db.execute(
             "SELECT seq,source,reply FROM web_turns WHERE conversation=? ORDER BY seq DESC LIMIT 1",

@@ -13,7 +13,7 @@
   4. **MCP 笔记搜索（`mcp_server.py`、`tools.py`）**：`tools.sqlite` 同事务维护 `notes`、`notes_fts`（BM25F 标题:正文 = 2:1）与 600/80 分块；分块向量按 `note_id` MaxSim 聚合，双路各 30 融合与可选精排，返回最匹配段落摘要；MCP 按账号经 `env` 取配置（密钥绝不进命令行与日志），向量临时故障优雅降级 BM25。
   5. **语义遗忘（`forgetting.py`）**：先立即撤销事实、重复、遗忘指令、`web_sources` 与 `web_advice` 确定项；再对历史、附件名与派生证据执行 BM25 Top-50 ∪ Vector Top-50 高召回并集（不经 RRF 截断），经可选重排调整核验顺序与聊天模型结构化二分类区分“相关话题”（如“九月算法课表”保留）与“实质复述”（如“上午9:00刷题”拦截）。模型请求前在记忆事务中通过附加的检查点库登记 `forget_tasks` 与分任务的 `forget_targets`，只存事实描述、来源 ID 和对象版本，不复制候选正文。向量扫描中断时先隔离扫描范围，完成后收窄到两路并集，核验命中项写入 `redacted_turns`：用户仍可手动翻看可疑记录，助理在上下文、工具回查、页面引用/附件、摘要、重放、建议、后台证据、日报、索引补建九处全拦截，服务恢复后跨重启幂等续跑并恢复无关项；一次性迁移旧 `exclusions` 不复活旧偏好，移除线上 `topic_keys` 碰撞扫描，清空检查器，保留业务原件与后续独立重学。
   6. **后台记忆整理（`evidence.py`、`dreams.py`）**：`dreams.sqlite` 增量缓存 `source_cache` 来源版本与向量；结构化 `event_id` 强边 + 跨来源向量 kNN + BM25 产边并语义提纯，BFS 最多 10 条，选择与 `validate()` 复用同一提纯图，去除手工 `NOISE` 停用词表。
-  7. **每日资讯兴趣（`web/digests.py`）**：以 `background`、`goals`、`focus` 检索活跃 `key + scope + value`，双路各 15 → RRF 4（故障回退 BM25 4，不调重排），参与首次自动选源与日报生成。
+  7. **每日资讯兴趣（`assistant/subscriptions/delivery.py`）**：以 `background`、`goals`、`focus` 检索活跃 `key + scope + value`，双路各 15 → RRF 4（故障回退 BM25 4，不调重排），参与首次自动选源与日报生成。
 - **检查器与离线对照**：检查器展示脱敏双路排名、RRF、重排分与实际降级状态；离线 `uv run --locked python -m evals.hybrid_probe` 输出同义、伪词、专名 61 条、相邻实体、同义遗忘五组合成对照（不含付费调用，真实在线阈值与语义覆盖仍需接通真实模型复验）。
 
 ## Web 对话
@@ -160,6 +160,10 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 ## 外部工具、日报与文档
 
 Web 工具按账号动态合并到 LangGraph ToolNode。订阅和时间工具只读写对应目录。调用新工具不复用 MCP 本地业务对象格式，后台归纳建议的只读限制继续生效。Tavily 对固定 API 域名使用账号密钥，任意订阅 URL 需经过公网校验和地址固定。RSSHub 路由仅从内置目录选择。
+
+订阅与日报由 assistant/subscriptions 负责。catalog 管理目录、抓取和偏好，delivery 选择文章并组织投递，_storage 独占 subscriptions.sqlite 的 feeds、articles、prefs、reports 四表访问。网页、引导及工具只传当前资料目录或时间线。Timeline 提供发送时间和主聊阻塞判断。Web 调度仍在 web/digests.py，主聊锁与事件由 web/server.py 持有。
+
+投递先提交占位，再调用模型。主聊锁内重读偏好，按 feed、guid、seen 和来源启用状态复核选中文章，随后发布。锁外尝试向量化，再结算报告和自动投递的已读状态。抓取、调用模型和嵌入期间不持有订阅连接。发布与结算仍然分库。
 
 Web 生命周期内调度订阅，不依赖 memory-worker。主对话的 greeting、chat、digest 使用独立消息类型。日报按账号和北京时间日期占位，自动选源单独计量，失败不标已读。主对话与旁聊的用户发送时间计入统计，空消息和无法恢复原始发送时间的旧记录不计。GET/POST/PATCH/PUT /api/subscriptions 用于列表、新增、启停或取消及设置；POST /api/subscriptions/digest 请求手动摘要。
 

@@ -21,6 +21,10 @@ digital-assistant/
 |   |-- timeline.py, history.py, page.py, inspector.py    会话、回查、页面感知与检查器
 |   |-- memory.py, retrieval.py, indexing.py, forgetting.py 记忆、混合检索、补建与遗忘
 |   |-- dreams.py, evidence.py, insights.py, intent.py    后台归纳、证据与建议分类
+|   |-- subscriptions/
+|   |   |-- catalog.py       来源、抓取、偏好和推荐时间
+|   |   |-- delivery.py      自动选材、发布复核和日报结算
+|   |   `-- _storage.py      订阅库四表、短连接和事务
 |   |-- tools.py, mcp_server.py, webtools.py  本地业务工具与联网功能
 |   `-- files.py, office/, skills/          文件版本、Office 操作、预览与技能
 |-- tests/                   后端离线测试与隔离预览入口 preview.py
@@ -71,6 +75,11 @@ uv run --locked ruff format --check .
 - 本机及生产 Web 建议分类仅用站长提供的 `SITE_DASHSCOPE_BASE_URL`、`SITE_DASHSCOPE_API_KEY` 和可选 `SITE_DASHSCOPE_INTENT_MODEL`。不回退到旧账号、普通变量或项目 `.env`。只发送本轮问句和上轮建议标记，追问复核原建议。未配置或分类失败跳过归纳，聊天与工具照常。
 - 对话模型用两张合成图片验证。Web 向量固定为千问北京按量 `qwen3.7-text-embedding-flash`，1024 维，禁用 Token Plan。旧账号补测，签名失效后重新验证。向量验证通过并获用户确认后才可补建旧资料。补建暂停或配置变化时结束本轮，不沿用旧配置续跑遗忘。后台整理前复核实际配置、验证和授权，只读原始资料，独立写入归纳库。
 - 「设置 → 个人资料 → 重置夸夸」须二次确认，仅在隔离资料上测试。清除当前用户的助理资料、订阅、文件与业务库（含记忆和归纳），保留登录账号、模型和服务商配置、模型密钥、有效验证与后台整理开关，随后重新引导。
+
+## 订阅与日报
+
+- Web、引导和工具通过 subscriptions 调用业务操作。订阅库连接和四表 SQL 只留在 _storage.py。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
+- web/digests.py 按账号调度，web/server.py 管理主聊锁与 SSE。发布前在主聊锁内复核偏好及文章身份，自动投递成功才标已读。
 
 ## 数据与评测
 

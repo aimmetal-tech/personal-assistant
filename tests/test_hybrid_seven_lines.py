@@ -22,10 +22,10 @@ from assistant.mcp_server import connect as connect_tools
 from assistant.mcp_server import make_server
 from assistant.memory import Fact, Memory, topic_keys
 from assistant.page import Location, locate
+from assistant.subscriptions import delivery as digests
 from assistant.timeline import Conflict, Timeline
 from assistant.tools import _mcp_env
 from evals.hybrid_probe import MockReranker, _synth_vec
-from web import digests
 
 DAY = "2026-12-20"
 NOW = datetime(2026, 12, 20, 9, tzinfo=BEIJING).timestamp()
@@ -661,7 +661,7 @@ async def test_line7_digests_interests_custom_key_and_bm25_fallback(tmp_path, mo
 
     from contextlib import nullcontext
 
-    from assistant import feeds
+    from assistant.subscriptions import catalog as feeds
 
     stages = []
 
@@ -685,8 +685,7 @@ async def test_line7_digests_interests_custom_key_and_bm25_fallback(tmp_path, mo
     monkeypatch.setattr(digests, "chat_http", lambda saved: nullcontext(None))
     monkeypatch.setattr(digests, "embedding_client", lambda **kwargs: nullcontext(emb))
     monkeypatch.setattr(feeds, "fetch", fetch)
-    with closing(feeds.database(tmp_path)) as db:
-        feeds.schedule(db, True, "00:00", "Rust 并发")
+    feeds.schedule(tmp_path, True, "00:00", "Rust 并发")
     saved = {"WEB_PROFILE": {"fields": fields}}
     assert await digests.process(tmp_path, saved, {}, False, lambda phase: None)
     assert not await digests.process(tmp_path, saved, {}, False, lambda phase: None)

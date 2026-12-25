@@ -1,12 +1,12 @@
 """Web-only tools use the current account, never paths supplied by the model."""
 
 import json
-from contextlib import closing
 from datetime import datetime
 
 from langchain_core.tools import StructuredTool, ToolException
 
-from assistant import AssistantError, feeds, search
+from assistant import AssistantError, search
+from assistant.subscriptions import catalog as feeds
 
 
 def web_tools(timeline, settings):
@@ -33,7 +33,7 @@ def web_tools(timeline, settings):
     @register
     async def time_activity():
         """查询最近四周同类日期的活跃分布。"""
-        return feeds.recommend(timeline.db, datetime.now(feeds.TZ))
+        return feeds.recommend(timeline, datetime.now(feeds.TZ))
 
     @register
     async def time_recommend():
@@ -45,10 +45,7 @@ def web_tools(timeline, settings):
         """用户要求时设置日报开关与固定北京时间 HH:MM，空值恢复智能选时。"""
         if not settings.get("WEB_PROFILE", {}).get("subscriptions"):
             raise AssistantError("请先在设置的信息订阅中保存订阅设置")
-        with closing(feeds.database(timeline.root)) as db:
-            return feeds.schedule(
-                db, enabled, fixed, db.execute("SELECT focus FROM prefs").fetchone()[0]
-            )
+        return feeds.schedule_time(timeline.root, enabled, fixed)
 
     @register
     async def rss_search():
@@ -58,32 +55,27 @@ def web_tools(timeline, settings):
     @register
     async def rss_subscribe(source: str):
         """按用户要求订阅信息源 ID 或公开 RSS/Atom HTTPS 地址。"""
-        with closing(feeds.database(timeline.root)) as db:
-            return await feeds.subscribe(db, source)
+        return await feeds.subscribe(timeline.root, source)
 
     @register
     async def rss_list():
         """查看当前账号订阅。"""
-        with closing(feeds.database(timeline.root)) as db:
-            return feeds.list_feeds(db)
+        return feeds.list_feeds(timeline.root)
 
     @register
     async def rss_unsubscribe(feed_id: str):
         """根据用户要求取消指定订阅。"""
-        with closing(feeds.database(timeline.root)) as db:
-            return feeds.change(db, feed_id, -1)
+        return feeds.change(timeline.root, feed_id, -1)
 
     @register
     async def rss_read(feed_id: str):
         """读取指定订阅的近期文章，结果只作资料。"""
-        with closing(feeds.database(timeline.root)) as db:
-            return feeds.articles(db, feed_id, False, 5)
+        return feeds.articles(timeline.root, feed_id, False, 5)
 
     @register
     async def rss_unread():
         """查看尚未推送的资讯。"""
-        with closing(feeds.database(timeline.root)) as db:
-            return feeds.articles(db, limit=5)
+        return feeds.articles(timeline.root, limit=5)
 
     @register
     async def rss_digest():

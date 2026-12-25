@@ -316,8 +316,9 @@ def test_quoted_side_and_role_are_checked_and_replayed(tmp_path):
 async def test_digest_waits_for_inflight_main_turn(tmp_path):
     import asyncio
 
-    from assistant import feeds
-    from web.digests import report
+    from assistant.subscriptions import _storage
+    from assistant.subscriptions import catalog as feeds
+    from assistant.subscriptions.delivery import report
 
     gate = asyncio.Lock()
     started = asyncio.Event()
@@ -331,14 +332,14 @@ async def test_digest_waits_for_inflight_main_turn(tmp_path):
             await release.wait()
             return AIMessage('[{"n":1,"summary":"今日摘要"}]')
 
-    with closing(Timeline(tmp_path)) as t, closing(feeds.database(tmp_path)) as db:
-        feeds.schedule(db, True, "00:00", "")
+    with closing(Timeline(tmp_path)) as t, closing(_storage.database(tmp_path)) as db:
+        feeds.schedule(tmp_path, True, "00:00", "")
         with db:
             db.execute(
                 "INSERT INTO feeds(id,title,url,enabled) VALUES('x','test','https://example.org',1)"
             )
-            feeds.record(db, "x", {"x": ("news", "https://example.org", "update")})
-        task = asyncio.create_task(report(db, t, Model(), {}, main_lock=gate))
+            _storage.record(db, "x", {"x": ("news", "https://example.org", "update")})
+        task = asyncio.create_task(report(t, Model(), {}, main_lock=gate))
         await asyncio.wait_for(started.wait(), 2)
         async with gate:
             state = t.begin("chat", "hi", "2026-12-24")

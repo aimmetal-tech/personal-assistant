@@ -166,7 +166,7 @@ def serve(root):
         patch("web.server.backfill_account", return_value={"paused": False}),
         patch("web.profile.chosen_name", return_value=None),
         patch("web.server.chat", preview_chat),
-        patch("web.digests.process", return_value=False),
+        patch("assistant.subscriptions.delivery.process", return_value=False),
         patch("web.profile.conversation_title", return_value=("模拟主题", {})),
         patch("web.profile.onboarding_reply", preview_reply),
     ):

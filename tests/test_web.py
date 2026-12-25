@@ -888,3 +888,29 @@ async def test_uploaded_image_is_scoped(browser):
     assert (await browser.get(path + "?conversation_id=" + cid)).content == raw
     await browser.delete("/api/conversations/" + cid)
     assert (await browser.get(path + "?conversation_id=" + cid)).status_code == 400
+
+
+async def test_subscriptions_http_and_time_tool_share_preferences(browser, monkeypatch):
+    from assistant.subscriptions import catalog
+    from assistant.timeline import Timeline
+    from assistant.webtools import web_tools
+
+    async def fetch(url):
+        return "test", {"one": ("item", "https://example.org", "body")}
+
+    monkeypatch.setattr(catalog, "fetch", fetch)
+    path = "/api/subscriptions"
+    saved = await browser.put(path, json={"enabled": True, "fixed": "08:10", "focus": "科技"})
+    assert saved.json()["fixed"] == "08:10"
+    with closing(Timeline(server.PROFILE)) as timeline:
+        tools = web_tools(timeline, settings.read_settings())
+        result = await tools["time_schedule"].ainvoke({"enabled": True, "fixed": "20:10"})
+        assert json.loads(result)["focus"] == "科技"
+        added = (await browser.post(path, json={"source": "hn"})).json()
+        assert added["fixed"] == "20:10" and added["focus"] == "科技"
+        feed = added["feeds"][0]
+        assert json.loads(await tools["rss_list"].ainvoke({})) == [feed]
+        deleted = await browser.patch(path, json={"id": feed["id"], "enabled": -1})
+        assert deleted.json()["feeds"] == []
+        assert json.loads(await tools["rss_unread"].ainvoke({})) == []
+        assert (await browser.get(path)).json()["focus"] == "科技"

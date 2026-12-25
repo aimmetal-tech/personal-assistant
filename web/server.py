@@ -32,7 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from assistant import AssistantError, feeds, files, inspector, search
+from assistant import AssistantError, files, inspector, search
 from assistant.__main__ import SERVICE_ERRORS, error_message
 from assistant.embeddings import embedding_client
 from assistant.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
@@ -59,6 +59,8 @@ from assistant.settings import (
     web_settings,
     write_settings,
 )
+from assistant.subscriptions import catalog as feeds
+from assistant.subscriptions import delivery
 from assistant.timeline import Conflict, Timeline, exclusive, reader
 from web import digests, profile, providers
 from web.accounts import ENDPOINTS, ROOT, Account
@@ -597,7 +599,7 @@ def create_app(host, *, root=None):
                     publish(directory, {"type": "digest", "activity": label})
 
                 with inspector.capture(directory, "main", None, account is not None):
-                    sent = await digests.process(
+                    sent = await delivery.process(
                         directory,
                         saved,
                         cache,
@@ -763,15 +765,12 @@ def create_app(host, *, root=None):
                     data = await request.json()
                     if not isinstance(data, dict):
                         raise AssistantError("请求格式无效")
-                with (
-                    closing(feeds.database(directory)) as db,
-                    closing(Timeline(directory)) as timeline,
-                ):
+                with closing(Timeline(directory)) as timeline:
                     if request.method == "POST":
                         source = data.get("source")
                         if not isinstance(source, str):
                             raise AssistantError("请选择信息源")
-                        await feeds.subscribe(db, source)
+                        await feeds.subscribe(directory, source)
                     elif request.method == "PATCH":
                         enabled = data.get("enabled")
                         if (
@@ -780,19 +779,19 @@ def create_app(host, *, root=None):
                             or not isinstance(data.get("id"), str)
                         ):
                             raise AssistantError("订阅参数无效")
-                        feeds.change(db, data["id"], enabled)
+                        feeds.change(directory, data["id"], enabled)
                     elif request.method == "PUT":
                         async with config_lock:
                             saved = account.load() if account else read_settings()
                             feeds.schedule(
-                                db, data.get("enabled"), data.get("fixed"), data.get("focus")
+                                directory, data.get("enabled"), data.get("fixed"), data.get("focus")
                             )
                             saved.setdefault("WEB_PROFILE", {})["subscriptions"] = True
                             if account:
                                 account.save(saved)
                             else:
                                 write_settings(saved)
-                    return JSONResponse(digests.settings(db, timeline))
+                    return JSONResponse(delivery.settings(timeline))
             if path.startswith("/api/files"):
                 cid = request.query_params.get("conversation_id", "main")
                 if request.method == "POST":
@@ -1026,10 +1025,12 @@ def create_app(host, *, root=None):
                         body = await request.json()
                         profile.complete(runtime)
                         if not saved["WEB_PROFILE"].get("subscriptions"):
-                            with closing(feeds.database(directory)) as db:
-                                feeds.schedule(
-                                    db, isinstance(body, dict) and body.get("daily") is True, "", ""
-                                )
+                            feeds.schedule(
+                                directory,
+                                isinstance(body, dict) and body.get("daily") is True,
+                                "",
+                                "",
+                            )
                             saved.setdefault("WEB_PROFILE", {})["subscriptions"] = True
                     else:
                         data = await request.json()
