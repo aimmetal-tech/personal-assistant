@@ -20,7 +20,7 @@ from assistant.models.settings import (
     UserSettings,
     web_settings,
 )
-from web.auth import database
+from web.auth.database import database
 
 ROOT = Path("/data")
 ENDPOINTS = {

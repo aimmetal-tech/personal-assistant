@@ -31,7 +31,8 @@ from assistant.retrieval.indexing import (
     migrate_memory_db,
     migrate_tools_db,
 )
-from web import accounts, auth, server
+from web import accounts, server
+from web.auth import database as auth
 
 
 def test_qianwen_key_and_url_validation_rejects_token_plan_and_wrong_hosts():

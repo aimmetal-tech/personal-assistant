@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- auth 包管理登录会话、账号表及旧密码列迁移。
 - agent 拥有图与工具授权，cli 负责终端交互和自检，Assistant 根包仅保留异常与命令入口。
 - insights 负责归纳与在线建议，memory-worker 保留原命令。
 - mcp_server 通过包入口保留 stdio 命令，客户端和写事务分开。

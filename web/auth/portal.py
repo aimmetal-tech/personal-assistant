@@ -6,7 +6,6 @@ import hmac
 import os
 import re
 import secrets
-import sqlite3
 import time
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
@@ -19,37 +18,14 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.routing import Mount, Route
 
+from web.auth.database import database
+
 COOKIE = "__Host-assistant"
-STATIC = Path(__file__).parent / "dist"
+STATIC = Path(__file__).parents[1] / "dist"
 MONTH = 30 * 86400
 LOGIN_WINDOW = 15 * 60
 SALT_BYTES = 16
 DUMMY_PASSWORD_HASH = bytes(SALT_BYTES + 32)
-
-
-def database(root):
-    db = sqlite3.connect(root / "accounts.sqlite")
-    db.executescript("""
-    PRAGMA journal_mode=WAL;
-    CREATE TABLE IF NOT EXISTS users(
-        id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL,
-        settings BLOB, enabled INTEGER NOT NULL DEFAULT 1, password_hash BLOB);
-    CREATE TABLE IF NOT EXISTS sessions(
-        digest BLOB PRIMARY KEY, user TEXT NOT NULL, expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS codes(
-        email TEXT PRIMARY KEY, digest BLOB NOT NULL, expires INTEGER NOT NULL, tries INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS sends(email TEXT, ip TEXT, created INTEGER);
-    CREATE INDEX IF NOT EXISTS sends_time ON sends(created);
-    CREATE TABLE IF NOT EXISTS login_attempts(email TEXT, ip TEXT, created INTEGER);
-    CREATE INDEX IF NOT EXISTS login_attempts_time ON login_attempts(created);
-    """)
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        if not any(
-            column[1] == "password_hash" for column in db.execute("PRAGMA table_info(users)")
-        ):
-            db.execute("ALTER TABLE users ADD COLUMN password_hash BLOB")
-    return db
 
 
 def error(message, status=400):

@@ -66,7 +66,8 @@ from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery
 from web import digests, profile, providers
 from web.accounts import ENDPOINTS, ROOT, Account
-from web.auth import database, portal
+from web.auth.database import database
+from web.auth.portal import portal
 
 STATIC = Path(__file__).parent / "dist"
 PROFILE = Path(".local/profile")

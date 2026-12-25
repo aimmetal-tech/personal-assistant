@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-13 · agent 拥有图与工具授权，cli 负责终端交互和自检，Assistant 根包仅保留异常与命令入口。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+14 · auth 包管理登录会话、账号表及旧密码列迁移。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

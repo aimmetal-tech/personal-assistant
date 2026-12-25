@@ -7,7 +7,7 @@ import httpx
 import pytest
 from starlette.applications import Starlette
 
-from web.auth import portal
+from web.auth.portal import portal
 
 ORIGIN = "https://assistant.example.org"
 PASSWORD = "local test passphrase"
