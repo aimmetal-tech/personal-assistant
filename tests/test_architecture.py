@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from assistant.conversations.timeline import Timeline
-from assistant.mcp_server import make_server
+from assistant.mcp_server.server import make_server
 from assistant.webtools import web_tools
 from web import server
 

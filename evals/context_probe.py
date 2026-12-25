@@ -12,11 +12,11 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from assistant.graph import Assistant
-from assistant.mcp_server import connect
+from assistant.mcp_server.client import local_tools
+from assistant.mcp_server.server import connect
 from assistant.memory.facts import Memory
 from assistant.models.chat import chat_model
 from assistant.models.embeddings import Embeddings
-from assistant.tools import local_tools
 from evals.manifest import write_manifest
 from evals.run import DAY, TOMORROW, prepare, snapshot
 

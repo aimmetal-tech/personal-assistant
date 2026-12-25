@@ -18,7 +18,7 @@ from assistant.conversations.timeline import Timeline, reader, version
 from assistant.dreams import Worker
 from assistant.evidence import BEIJING
 from assistant.graph import assistant
-from assistant.mcp_server import connect
+from assistant.mcp_server.server import connect
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS
 from assistant.models.settings import read_settings, service

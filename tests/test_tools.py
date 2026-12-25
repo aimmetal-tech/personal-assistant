@@ -3,7 +3,7 @@ import json
 import pytest
 from langchain_core.tools import ToolException
 
-from assistant.tools import local_tools
+from assistant.mcp_server.client import local_tools
 
 
 async def call(tools, name, **kwargs):

@@ -7,9 +7,9 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.conversations.timeline import Conflict, Timeline, exclusive
 from assistant.graph import Assistant, valid_history
-from assistant.mcp_server import connect
+from assistant.mcp_server.client import local_tools
+from assistant.mcp_server.server import connect
 from assistant.memory.facts import Fact, Memory, topic_keys
-from assistant.tools import local_tools
 from evals.timeline_probe import FixedReply, web_probe
 
 DAY = "2026-12-20"

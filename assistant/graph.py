@@ -26,13 +26,13 @@ from assistant.insights import has_candidates
 from assistant.insights import select_async as recommendations
 from assistant.inspection import traces as inspector
 from assistant.intent import classify
+from assistant.mcp_server.client import local_tools
 from assistant.memory.facts import Memory
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings
 from assistant.network.outbound import chat_http
-from assistant.tools import local_tools
 from assistant.webtools import web_tools
 
 PAGE_READERS = {

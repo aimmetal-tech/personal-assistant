@@ -6,9 +6,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.graph import Assistant
-from assistant.mcp_server import connect
+from assistant.mcp_server.client import local_tools
+from assistant.mcp_server.server import connect
 from assistant.memory.facts import Fact, Memory
-from assistant.tools import local_tools
 
 
 class ScriptedModel:

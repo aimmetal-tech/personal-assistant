@@ -2,6 +2,7 @@
 
 ## 后端模块边界
 
+- mcp_server 通过包入口保留 stdio 命令，客户端和写事务分开。
 - documents 管理文件和 Office 资源，附件访问授权由 Timeline 核实。
 - conversations 统一消息存档、页面与回查，图不再查询会话表。
 - memory.maintenance 统一补建后复查，保留 Web、生产与本机后台的门槛和锁。
@@ -75,7 +76,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 | --- | --- | --- |
 | [对话、提取、摘要与后台整理](../assistant/models/chat.py) | ChatAnthropic 调用 Messages API，默认读取 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`。`--deepseek` 单独读取 `DEEPSEEK_API_KEY`，调用官方 `deepseek-flash`。 | 按阶段发送当前消息和相关上下文。输出上限 1,024 Token，记录输入、输出、缓存读取量与耗时。 |
 | [向量化](../assistant/models/embeddings.py) | Web 使用北京千问按量端点，CLI 默认本机 Ollama `qwen3-embedding:0.6b`。远程模式同时配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`，使用兼容 OpenAI 的 HTTPS 接口。 | 远程模式会发送查询、待嵌入的事实、归纳结论或评测文本，每批最多 8 条。向量经校验和归一化后参与本地检索。 |
-| [业务工具](../assistant/tools.py) | 通过 stdio 连接本地 Python MCP 子进程，动态发现 9 个工具。 | 业务记录存入本地 SQLite。工具结果可以进入后续模型上下文。 |
+| [业务工具](../assistant/mcp_server/client.py) | 通过 stdio 连接本地 Python MCP 子进程，动态发现 9 个工具。 | 业务记录存入本地 SQLite。工具结果可以进入后续模型上下文。 |
 | [可选语义评审](../evals/judge/) | 独立命令使用 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY` 请求结构化输出。 | 只接收校准样例或已核验的冻结合成记录。日常对话流程不调用裁判。 |
 
 ## 网页持续对话的存储
@@ -150,7 +151,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 ## 本地 MCP 工具契约
 
-| 工具组 | [工具名](../assistant/mcp_server.py) | 输入和结果 |
+| 工具组 | [工具名](../assistant/mcp_server/server.py) | 输入和结果 |
 | --- | --- | --- |
 | 日程 | `calendar_list`、`calendar_create`、`calendar_update` | 按日期查询占用时段，按 ID 改日期、开始时间或时长。按北京时间处理，拒绝跨天和冲突，修改时排除原事件。 |
 | 待办 | `todo_list`、`todo_create`、`todo_complete` | 可关联已有日程，按待办 ID 标记完成。 |

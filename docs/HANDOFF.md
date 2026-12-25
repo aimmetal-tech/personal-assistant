@@ -4,7 +4,7 @@
 
 ## 当前迁移
 
-10 · documents 管理文件和 Office 资源，附件访问授权由 Timeline 核实。
+11 · mcp_server 通过包入口保留 stdio 命令，客户端和写事务分开。
 
 ## 订阅持久化 S2
 

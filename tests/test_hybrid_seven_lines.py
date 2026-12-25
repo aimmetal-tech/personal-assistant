@@ -15,13 +15,13 @@ from assistant.conversations.timeline import Conflict, Timeline
 from assistant.dreams import Worker, select_batch, validate
 from assistant.evidence import BEIJING, Evidence, build_evidence_graph, snapshot
 from assistant.insights import select_async
-from assistant.mcp_server import connect as connect_tools
-from assistant.mcp_server import make_server
+from assistant.mcp_server.client import _mcp_env
+from assistant.mcp_server.server import connect as connect_tools
+from assistant.mcp_server.server import make_server
 from assistant.memory.facts import Fact, Memory, topic_keys
 from assistant.memory.forgetting import resume_forget_tasks
 from assistant.memory.visibility import load_redactions, pending_forget_count
 from assistant.subscriptions import delivery as digests
-from assistant.tools import _mcp_env
 from evals.hybrid_probe import MockReranker, _synth_vec
 
 DAY = "2026-12-20"

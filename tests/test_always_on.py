@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage
 
 from assistant import dreams, graph
 from assistant.evidence import BEIJING
-from assistant.tools import local_tools
+from assistant.mcp_server.client import local_tools
 from evals.always_on import assess, run
 from evals.timeline_probe import FixedReply
 

@@ -14,9 +14,9 @@ from assistant.dreams import Worker, select_batch
 from assistant.evidence import BEIJING, connected, snapshot
 from assistant.graph import Assistant
 from assistant.insights import select
-from assistant.mcp_server import connect
+from assistant.mcp_server.client import local_tools
+from assistant.mcp_server.server import connect
 from assistant.memory.facts import Fact, Memory
-from assistant.tools import local_tools
 from evals.timeline_probe import FixedReply
 
 DAY = "2026-12-20"

@@ -4,7 +4,6 @@ Line 4: Transactional notes + notes_fts (2:1 title/body BM25F), ~600-char chunks
 MaxSim note_id vector aggregation, dual-channel Top-30 + RRF + optional Reranker, and lexical fallback.
 """
 
-import argparse
 import json
 import os
 import sqlite3
@@ -533,9 +532,3 @@ def make_server(path: Path, *, settings=None, embedding=None, reranker=None):
         return item(db, "notes", note_id)
 
     return server
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("database", type=Path)
-    make_server(parser.parse_args().database).run(transport="stdio")
