@@ -18,10 +18,10 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from assistant import AssistantError
+from assistant.memory.visibility import blocked_objects
 from assistant.models.embeddings import embedding_client
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import GROUPS, UserSettings
-from assistant.retrieval.backfill import blocked_objects
 from assistant.retrieval.indexing import (
     account_lexicon,
     get_meta,

@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from assistant import memory
 from assistant.context.compose import compose
 from assistant.graph import valid_history
-from assistant.memory import Fact, Memory
+from assistant.memory import facts as memory
+from assistant.memory.facts import Fact, Memory
 from assistant.retrieval.ranking import Score, candidates, eligible, rank, terms
 
 

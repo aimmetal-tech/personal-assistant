@@ -33,9 +33,11 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from assistant import AssistantError, files
-from assistant.forgetting import pending_forget_count, resume_forget_tasks
 from assistant.graph import assistant
 from assistant.inspection import traces as inspector
+from assistant.memory.backfill import backfill_account, backfill_status
+from assistant.memory.forgetting import resume_forget_tasks
+from assistant.memory.visibility import pending_forget_count
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
@@ -59,7 +61,6 @@ from assistant.models.settings import (
 from assistant.network.outbound import chat_http
 from assistant.office import preview
 from assistant.page import PageContext
-from assistant.retrieval.backfill import backfill_account, backfill_status
 from assistant.search import tavily as search
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery

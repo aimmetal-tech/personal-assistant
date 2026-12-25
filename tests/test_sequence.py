@@ -64,7 +64,7 @@ async def test_proactive_sequence(tmp_path):
 
 
 def test_forgotten_name_only_in_choices(tmp_path):
-    from assistant.memory import Memory, topic_keys
+    from assistant.memory.facts import Memory, topic_keys
 
     with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
         t.add_exchange("greeting:1", "day", "", "你好", presentation={"choices": ["星星", "小满"]})
@@ -224,7 +224,7 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
 async def test_visible_locations_stay_scoped_after_compression(tmp_path):
     from assistant import AssistantError
     from assistant.graph import Assistant
-    from assistant.memory import Memory
+    from assistant.memory.facts import Memory
     from assistant.page import PageContext
     from tests.test_timeline import CalendarModel
 
@@ -261,7 +261,7 @@ async def test_visible_locations_stay_scoped_after_compression(tmp_path):
 
 
 def test_forgotten_side_title(tmp_path):
-    from assistant.memory import Memory, topic_keys
+    from assistant.memory.facts import Memory, topic_keys
     from assistant.page import PageContext
 
     with (

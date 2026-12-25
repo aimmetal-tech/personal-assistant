@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.graph import Assistant, valid_history
-from assistant.memory import Memory
+from assistant.memory.facts import Memory
 from assistant.timeline import Timeline
 
 

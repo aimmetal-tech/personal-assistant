@@ -20,7 +20,8 @@ import numpy as np
 from langchain_core.messages import AIMessage
 
 from assistant.evidence import Evidence, build_evidence_graph
-from assistant.forgetting import ForgottenFact, load_redactions, process_forget
+from assistant.memory.forgetting import ForgottenFact, process_forget
+from assistant.memory.visibility import load_redactions
 from assistant.models.rerank import RerankResult
 from assistant.retrieval.lexical import chunk_text, exact_identifiers, index_text
 from assistant.retrieval.ranking import (

@@ -11,7 +11,9 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 
 from assistant.dreams import Worker
-from assistant.forgetting import pending_forget_count, resume_forget_tasks
+from assistant.memory.backfill import backfill_account
+from assistant.memory.forgetting import resume_forget_tasks
+from assistant.memory.visibility import pending_forget_count
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS
@@ -23,7 +25,6 @@ from assistant.models.settings import (
     web_settings,
 )
 from assistant.network.outbound import chat_http
-from assistant.retrieval.backfill import backfill_account
 from assistant.timeline import exclusive
 from web.auth import database
 

@@ -9,7 +9,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from assistant import intent
-from assistant.memory import Fact, Memory
+from assistant.memory.facts import Fact, Memory
 from assistant.models import settings
 from assistant.models.chat import chat_model
 from assistant.models.embeddings import embedding_client

@@ -18,12 +18,15 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from assistant import AssistantError
+from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
 from assistant.inspection import traces as inspector
+from assistant.memory.visibility import dependent_sources, load_redactions, pending_forget_count
 from assistant.retrieval.indexing import (
     account_lexicon,
     migrate_checkpoints_db,
     migrate_tools_db,
+    table_exists,
     text_version,
 )
 from assistant.retrieval.lexical import chunk_text, index_text
@@ -83,111 +86,6 @@ class ScanCandidate:
     text: str
     from_bm25: bool = False
     from_vector: bool = False
-
-
-def _available(db: sqlite3.Connection, table: str) -> bool:
-    return (
-        db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
-        is not None
-    )
-
-
-def load_redactions(root: Path) -> dict[str, dict[str, set[str] | dict[str, str]]]:
-    """Read current persisted redactions (both confirmed 'redacted' and 'pending')."""
-    result = {
-        "redacted_requests": set(),
-        "redacted_turns": set(),
-        "pending_turns": set(),
-        "redacted_advice": set(),
-        "pending_advice": set(),
-        "redacted_attachments": set(),
-        "pending_attachments": set(),
-        "redacted_titles": set(),
-        "pending_titles": set(),
-        "redacted_objects": {},  # object_id -> set[version]
-        "pending_objects": {},
-    }
-    cp_path = root / "checkpoints.sqlite"
-    if not cp_path.exists():
-        return result
-    with closing(sqlite3.connect(cp_path)) as db:
-        if not _available(db, "redacted_turns"):
-            return result
-        rows = db.execute(
-            "SELECT source,target_type,target_id,version,status FROM redacted_turns"
-        ).fetchall()
-        if _available(db, "forget_targets"):
-            rows.extend(
-                db.execute(
-                    "SELECT source,target_type,target_id,version,'pending' FROM forget_targets"
-                )
-            )
-        for source, ttype, tid, ver, status in rows:
-            if ttype in ("turn", "request"):
-                result[f"{status}_turns"].add(source)
-                if ttype == "request" and status == "redacted":
-                    result["redacted_requests"].add(source)
-            elif ttype == "advice":
-                result[f"{status}_advice"].add(source)
-            elif ttype == "attachment":
-                result[f"{status}_attachments"].add(tid)
-                result[f"{status}_turns"].add(source)
-            elif ttype == "title":
-                result[f"{status}_titles"].add(tid)
-            elif ttype in ("object", "evidence"):
-                result[f"{status}_objects"].setdefault(tid, set()).add(ver)
-        if _available(db, "web_objects"):
-            for source, key, rev in db.execute("SELECT source,object,version FROM web_objects"):
-                for status in ("redacted", "pending"):
-                    versions = result[f"{status}_objects"].get(key)
-                    if versions and (not rev or rev in versions):
-                        result[f"{status}_turns"].add(source)
-        if _available(db, "web_sources"):
-            for status in ("redacted", "pending"):
-                result[f"{status}_turns"] = _collect_deterministic_dependents(
-                    db, result[f"{status}_turns"] | result[f"{status}_advice"]
-                )
-                blocked = result[f"{status}_turns"]
-                if blocked:
-                    for src, raw in db.execute(
-                        "SELECT source,attachments FROM web_turns WHERE attachments<>'[]'"
-                    ):
-                        if src in blocked:
-                            result[f"{status}_attachments"].update(
-                                f["id"] for f in json.loads(raw) if "id" in f
-                            )
-                    if (root / "files.sqlite").exists():
-                        with closing(sqlite3.connect(root / "files.sqlite")) as file_db:
-                            result[f"{status}_attachments"].update(
-                                fid
-                                for fid, src in file_db.execute(
-                                    "SELECT id,source FROM files WHERE source<>''"
-                                )
-                                if src in blocked
-                            )
-    return result
-
-
-def pending_forget_count(root: Path) -> int:
-    cp_path = root / "checkpoints.sqlite"
-    if not cp_path.exists():
-        return 0
-    with closing(sqlite3.connect(cp_path)) as db:
-        if not _available(db, "forget_tasks"):
-            return 0
-        return db.execute("SELECT count(*) FROM forget_tasks WHERE status='pending'").fetchone()[0]
-
-
-def _collect_deterministic_dependents(cp_db: sqlite3.Connection, seeds: set[str]) -> set[str]:
-    affected = set(seeds)
-    stack = list(seeds)
-    while stack:
-        dep = stack.pop()
-        for (src,) in cp_db.execute("SELECT source FROM web_sources WHERE dependency=?", (dep,)):
-            if src not in affected:
-                affected.add(src)
-                stack.append(src)
-    return affected
 
 
 async def _gather_union_candidates(
@@ -430,7 +328,7 @@ async def _gather_union_candidates(
                 ("todos", lambda r: f"待办 {r['title']}"),
                 ("notes", lambda r: f"笔记 {r['title']} {r['body']}"),
             ):
-                if not _available(tdb, table):
+                if not table_exists(tdb, table):
                     continue
                 for r in tdb.execute(f"SELECT * FROM {table} ORDER BY id"):
                     ver = hashlib.sha256(
@@ -614,7 +512,7 @@ def enqueue_forget(db, root, forget_source, forgotten):
         with closing(sqlite3.connect(tools_path)) as tools:
             tools.row_factory = sqlite3.Row
             for table in ("notes", "todos", "events"):
-                if not _available(tools, table):
+                if not table_exists(tools, table):
                     continue
                 for row in tools.execute(f"SELECT * FROM {table}"):
                     oid = f"{table}:{row['id']}"
@@ -650,17 +548,16 @@ async def process_forget(
         return {"redacted": 0, "pending": 0, "task_id": None}
     now = time.time()
     cp_path = root / "checkpoints.sqlite"
-    from assistant.checkpoints.database import open_checkpoints
 
     deterministic_sources = set(revoked_sources) | {forget_source}
     with closing(open_checkpoints(root)) as cp_db:
-        affected_turns = _collect_deterministic_dependents(cp_db, deterministic_sources)
+        affected_turns = dependent_sources(cp_db, deterministic_sources)
         affected_advice = {
             src
             for (src,) in cp_db.execute("SELECT source FROM web_advice")
             if src in affected_turns
         }
-        all_det = _collect_deterministic_dependents(cp_db, affected_turns | affected_advice)
+        all_det = dependent_sources(cp_db, affected_turns | affected_advice)
         with cp_db:
             for src in all_det:
                 cp_db.execute(
@@ -699,7 +596,7 @@ async def process_forget(
     if dreams_path.exists():
         try:
             with closing(sqlite3.connect(dreams_path)) as ddb:
-                if _available(ddb, "insights"):
+                if table_exists(ddb, "insights"):
                     bad_sigs = []
                     fact_keys = {f"fact:{f.fact_id}" for f in forgotten if f.fact_id}
                     for sig, raw_refs in ddb.execute(

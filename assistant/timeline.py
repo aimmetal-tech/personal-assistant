@@ -14,9 +14,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from assistant import AssistantError, files
 from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
-from assistant.forgetting import load_redactions
 from assistant.inspection import traces as inspector
-from assistant.memory import topic_keys
+from assistant.memory.facts import topic_keys
+from assistant.memory.visibility import load_redactions
 from assistant.page import Location, describe, locate, snapshot
 from assistant.presentation import present
 from assistant.retrieval.indexing import (

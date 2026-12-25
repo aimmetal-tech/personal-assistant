@@ -14,7 +14,7 @@ from assistant.evidence import BEIJING, connected, snapshot
 from assistant.graph import Assistant
 from assistant.insights import select
 from assistant.mcp_server import connect
-from assistant.memory import Fact, Memory
+from assistant.memory.facts import Fact, Memory
 from assistant.timeline import Timeline
 from assistant.tools import local_tools
 from evals.timeline_probe import FixedReply

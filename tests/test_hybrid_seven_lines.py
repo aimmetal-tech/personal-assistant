@@ -11,16 +11,13 @@ from langchain_core.messages import AIMessage
 from assistant import dreams
 from assistant.dreams import Worker, select_batch, validate
 from assistant.evidence import BEIJING, Evidence, build_evidence_graph, snapshot
-from assistant.forgetting import (
-    load_redactions,
-    pending_forget_count,
-    resume_forget_tasks,
-)
 from assistant.history import install_history
 from assistant.insights import select_async
 from assistant.mcp_server import connect as connect_tools
 from assistant.mcp_server import make_server
-from assistant.memory import Fact, Memory, topic_keys
+from assistant.memory.facts import Fact, Memory, topic_keys
+from assistant.memory.forgetting import resume_forget_tasks
+from assistant.memory.visibility import load_redactions, pending_forget_count
 from assistant.page import Location, locate
 from assistant.subscriptions import delivery as digests
 from assistant.timeline import Conflict, Timeline
@@ -702,7 +699,7 @@ async def test_line7_digests_interests_custom_key_and_bm25_fallback(tmp_path, mo
 async def test_pending_forget_interruption_blocks_backfill_and_mcp_until_restart(tmp_path):
     import asyncio
 
-    from assistant.retrieval.backfill import backfill_account
+    from assistant.memory.backfill import backfill_account
 
     emb = SemanticEmbeddings()
     with closing(Timeline(tmp_path)) as tl:
@@ -781,7 +778,7 @@ async def test_review1_replay_fragments(tmp_path, where):
     from langchain_core.messages import ToolMessage
 
     from assistant import AssistantError
-    from assistant.forgetting import ForgottenFact, process_forget
+    from assistant.memory.forgetting import ForgottenFact, process_forget
 
     leak = "上午9:00刷题"
 
@@ -864,7 +861,7 @@ async def test_review1_replay_fragments(tmp_path, where):
 
 async def test_review1_direct_and_derived_visibility(tmp_path):
     from assistant import AssistantError, files
-    from assistant.forgetting import ForgottenFact, process_forget
+    from assistant.memory.forgetting import ForgottenFact, process_forget
 
     leak = "上午9:00刷题"
     emb = SemanticEmbeddings()

@@ -11,9 +11,9 @@ import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from assistant import AssistantError
-from assistant.forgetting import load_redactions
 from assistant.inspection import traces as inspector
-from assistant.memory import Memory
+from assistant.memory.facts import Memory
+from assistant.memory.visibility import load_redactions
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.network.outbound import chat_http

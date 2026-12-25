@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 
 from assistant import AssistantError
 from assistant.mcp_server import connect as connect_tools
+from assistant.memory.backfill import backfill_account, backfill_status
 from assistant.models import settings
 from assistant.models.embeddings import Embeddings
 from assistant.models.settings import (
@@ -22,7 +23,6 @@ from assistant.models.settings import (
     validate_qianwen_embedding_key,
     validate_qianwen_embedding_url,
 )
-from assistant.retrieval.backfill import backfill_account, backfill_status
 from assistant.retrieval.indexing import (
     account_lexicon,
     get_meta,
@@ -488,7 +488,7 @@ async def test_same_dimension_switch_keeps_history_and_notes_in_old_space_until_
 
 
 async def test_review1_cli_active_space_after_expiry(tmp_path):
-    from assistant.memory import Fact, Memory
+    from assistant.memory.facts import Fact, Memory
 
     class Model:
         def __init__(self, name):

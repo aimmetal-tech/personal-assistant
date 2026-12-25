@@ -175,7 +175,7 @@ async def test_cross_tool_graph_and_replay(tmp_path, monkeypatch):
     from langchain_core.messages import AIMessageChunk
 
     from assistant.graph import Assistant
-    from assistant.memory import Memory
+    from assistant.memory.facts import Memory
     from assistant.search import tavily as search
 
     async def lookup(secret, endpoint, **args):

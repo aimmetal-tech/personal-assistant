@@ -19,7 +19,11 @@ async def run(mode, base):
     from langchain_core.tools import StructuredTool
 
     from assistant.graph import Assistant
-    from assistant.memory import Memory
+
+    if mode != "baseline":
+        from assistant.memory.facts import Memory
+    else:
+        from assistant.memory import Memory
     from assistant.timeline import Timeline
     from evals.timeline_probe import FixedEmbedding, FixedReply
 

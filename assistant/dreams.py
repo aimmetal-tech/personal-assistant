@@ -26,7 +26,9 @@ from assistant.evidence import (
     build_evidence_graph_async,
     snapshot,
 )
-from assistant.forgetting import pending_forget_count, resume_forget_tasks
+from assistant.memory.backfill import backfill_account
+from assistant.memory.forgetting import resume_forget_tasks
+from assistant.memory.visibility import pending_forget_count
 from assistant.models.chat import Usage, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS, error_message
@@ -34,7 +36,6 @@ from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings, read_settings, web_settings
 from assistant.models.verification import embedding_ready, vision_ready
 from assistant.network.outbound import chat_http
-from assistant.retrieval.backfill import backfill_account
 from assistant.retrieval.indexing import account_lexicon
 from assistant.retrieval.lexical import index_text
 from assistant.retrieval.ranking import vec_pack, vec_unpack

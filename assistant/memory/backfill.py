@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import sqlite3
 import time
 from collections.abc import Callable
@@ -13,6 +11,8 @@ from pathlib import Path
 import numpy as np
 
 from assistant import AssistantError
+from assistant.checkpoints.database import open_checkpoints
+from assistant.memory.visibility import blocked_objects
 from assistant.retrieval.indexing import (
     account_lexicon,
     get_meta,
@@ -39,8 +39,6 @@ def _revoked_and_redacted(root: Path) -> tuple[set[str], set[str]]:
                     "SELECT 1 FROM web_migrations WHERE name='legacy_exclusions_v1'"
                 ).fetchone()
             ):
-                from assistant.checkpoints.database import open_checkpoints
-
                 open_checkpoints(root).close()
     revoked: set[str] = set()
     redacted: set[str] = set()
@@ -49,35 +47,11 @@ def _revoked_and_redacted(root: Path) -> tuple[set[str], set[str]]:
         with closing(sqlite3.connect(mem)) as db:
             if table_exists(db, "processed"):
                 revoked = {r[0] for r in db.execute("SELECT source FROM processed WHERE revoked=1")}
-    from assistant.forgetting import load_redactions
+    from assistant.memory.visibility import load_redactions
 
     red = load_redactions(root)
     redacted = red["redacted_turns"] | red["pending_turns"]
     return revoked | redacted, redacted
-
-
-def blocked_objects(
-    root: Path, db: sqlite3.Connection, table: str, *, pending_only=False
-) -> set[int]:
-    from assistant.forgetting import load_redactions
-
-    red = load_redactions(root)
-    blocked = set()
-    for bucket in ["pending_objects"] if pending_only else ["pending_objects", "redacted_objects"]:
-        for key, versions in red[bucket].items():
-            if not key.startswith(table + ":"):
-                continue
-            oid = int(key.split(":")[1])
-            row = db.execute(f"SELECT * FROM {table} WHERE id=?", (oid,)).fetchone()
-            if (
-                row
-                and hashlib.sha256(
-                    json.dumps(dict(row), sort_keys=True, ensure_ascii=False).encode()
-                ).hexdigest()
-                in versions
-            ):
-                blocked.add(oid)
-    return blocked
 
 
 def backfill_status(root: Path, model_id: str, dim: int) -> dict:

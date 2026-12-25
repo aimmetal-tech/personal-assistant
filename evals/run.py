@@ -19,7 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from assistant import AssistantError
 from assistant.graph import Assistant
 from assistant.mcp_server import connect
-from assistant.memory import Memory
+from assistant.memory.facts import Memory
 from assistant.models.chat import chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.retrieval.ranking import SIGNALS, Score, rank

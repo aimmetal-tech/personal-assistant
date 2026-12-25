@@ -7,7 +7,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.graph import Assistant
 from assistant.mcp_server import connect
-from assistant.memory import Fact, Memory
+from assistant.memory.facts import Fact, Memory
 from assistant.tools import local_tools
 
 

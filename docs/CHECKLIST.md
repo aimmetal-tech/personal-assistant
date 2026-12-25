@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-06 · checkpoints 统一初始化会话库与旧版排除记录迁移，保留触发器和事务顺序。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+07 · memory 拥有事实、遗忘可见性和跨库补建，检索原语不再依赖会话或隐私状态。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

@@ -12,8 +12,10 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from assistant import AssistantError
+from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
-from assistant.forgetting import ForgottenFact, enqueue_forget, load_redactions, process_forget
+from assistant.memory.forgetting import ForgottenFact, enqueue_forget, process_forget
+from assistant.memory.visibility import load_redactions
 from assistant.models.embeddings import Embeddings
 from assistant.retrieval.indexing import (
     account_lexicon,
@@ -403,8 +405,6 @@ class Memory:
         stage = forget and self.root and (require_verification or verifier is not None)
         task_id = None
         if stage and "privacy" not in {row[1] for row in self.db.execute("PRAGMA database_list")}:
-            from assistant.checkpoints.database import open_checkpoints
-
             open_checkpoints(self.root).close()
             self.db.execute(
                 "ATTACH DATABASE ? AS privacy", (str(self.root / "checkpoints.sqlite"),)

@@ -43,7 +43,11 @@ async def run(base, version, reports):
     else:
         from assistant.context import estimate, render
     from assistant.graph import Assistant
-    from assistant.memory import Memory
+
+    if version == "current":
+        from assistant.memory.facts import Memory
+    else:
+        from assistant.memory import Memory
 
     if version == "current":
         from assistant.models.settings import UserSettings
