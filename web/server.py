@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 import socket
-import sqlite3
 import subprocess
 import time
 import webbrowser
@@ -14,7 +13,7 @@ from contextlib import (
     suppress,
 )
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import uvicorn
 from starlette.applications import Starlette
@@ -33,7 +32,6 @@ from assistant.inspection import traces as inspector
 from assistant.memory.visibility import pending_forget_count
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.settings import (
-    GROUPS,
     read_settings,
     service,
     web_settings,
@@ -52,6 +50,7 @@ from web.memory import routes as memory
 from web.memory.scheduler import IndexTasks
 from web.onboarding import profile
 from web.onboarding import routes as onboarding
+from web.reset import reset
 from web.settings import routes as settings_routes
 from web.subscriptions import routes as subscriptions
 from web.subscriptions.scheduler import Digests, scheduler
@@ -109,42 +108,6 @@ async def chat(timeline, source, text, settings, account=None):
     if pending_cnt > 0:
         body["forget_pending"] = True
     return JSONResponse(body)
-
-
-def reset_assistant(directory, account, instance, saved):
-    # Persist the reset intent before deleting files so interrupted resets can finish on reload.
-    save = account.save if account else write_settings
-    try:
-        with exclusive(directory, "memory-worker"), exclusive(directory, "cli"):
-            model_keys = {"PROVIDERS", "BINDINGS"}.union(*GROUPS.values())
-            fresh = {key: saved[key] for key in model_keys if key in saved}
-            fresh["WEB_INSTANCE"] = instance
-            preserved_profile = {}
-            prof_view = profile.view(web_settings(saved))
-            if prof_view["tested"]:
-                preserved_profile["tested"] = saved["WEB_PROFILE"]["tested"]
-            if prof_view["embeddingTested"]:
-                preserved_profile["embedding_tested"] = saved["WEB_PROFILE"]["embedding_tested"]
-                preserved_profile["embedding_confirmed"] = True
-            if preserved_profile:
-                fresh["WEB_PROFILE"] = preserved_profile
-            save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
-            for name in (
-                "checkpoints",
-                "memory",
-                "dreams",
-                "tools",
-                "inspector",
-                "subscriptions",
-                "files",
-            ):
-                for suffix in ("-wal", "-shm", "-journal", ""):
-                    (directory / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
-            if (directory / "files").is_dir():
-                shutil.rmtree(directory / "files")
-            save(fresh)
-    except (OSError, sqlite3.Error) as error:
-        raise AssistantError("重置未完成，请关闭占用资料的程序并刷新重试") from error
 
 
 def create_app(host, *, root=None):
@@ -221,7 +184,7 @@ def create_app(host, *, root=None):
             if saved.get("RESETTING"):
                 if saved["RESETTING"] != (account.uid if account else str(directory.resolve())):
                     raise AssistantError("请先在原资料目录完成夸夸重置")
-                reset_assistant(directory, account, instance, saved)
+                reset.reset_assistant(directory, account, instance, saved)
             if (
                 not (path == "/api/profile" and request.method == "GET")
                 and request.headers.get("x-kuakua-instance", "") != instance
@@ -230,20 +193,7 @@ def create_app(host, *, root=None):
                     {"error": "夸夸已重置，请刷新页面", "reset": True}, status_code=409
                 )
             if resetting:
-                if (
-                    uid in digests.busy
-                    or accounts.active[uid] > 1
-                    or any(folder == directory for folder, _ in titles.tasks)
-                ):
-                    raise Conflict("夸夸正在处理请求，请稍后重试")
-                bf = indexes.tasks.pop(uid, None)
-                if bf and not bf.done():
-                    bf.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await bf
-                reset_assistant(directory, account, uuid4().hex, saved)
-                events.publish(directory, {"type": "reset"})
-                return JSONResponse({})
+                return await reset.perform(request, saved)
             if path == "/api/index/status":
                 return await memory.status(request)
             if "thread" in request.query_params:

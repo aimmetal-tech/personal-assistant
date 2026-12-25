@@ -2,7 +2,7 @@
 
 ## 迁移检查点
 
-22 · onboarding 管理资料、问候与引导完成，用户消息日期由 conversations 提供。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
+23 · reset 负责清除与恢复，保留重置意图、模型和授权状态。 本阶段验证范围见 tests/test_architecture.py 和相关业务测试。
 
 ## 订阅持久化 S2
 

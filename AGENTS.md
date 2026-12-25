@@ -22,6 +22,7 @@ digital-assistant/
 |   |-- inspection/  routes.py
 |   |-- memory/  routes.py, scheduler.py
 |   |-- onboarding/  profile.py, routes.py
+|   |-- reset/  reset.py
 |   |-- settings/  embedding.py, models.py, providers.py, routes.py
 |   |-- subscriptions/  routes.py, scheduler.py
 |   `-- dist/  前端构建产物
