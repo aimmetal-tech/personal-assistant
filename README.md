@@ -33,6 +33,8 @@ pnpm run build && pnpm run start
 
 前端将 `/api/` 请求转发到 `API_ORIGIN`（默认 `http://127.0.0.1:8000`）。生产模式可设置 `HOST`、`PORT` 和浏览器访问地址 `PUBLIC_ORIGIN`。部署到反向代理后方时，`TRUSTED_PROXY` 仅填写可信网关的 IP 或网段，网关需覆盖传入的 `X-Forwarded-For`。这些配置不写入浏览器资源。
 
+可选的 [Redis 短期记忆](docs/DEPLOYMENT.md#web-会话缓存可选) 默认关闭。没有 Redis 时，仍可通过 PostgreSQL 恢复完整对话。
+
 ### 首次配置模型
 
 如果站点已提供对话和嵌入两项统一模型，确认资料处理范围后点「验证并继续」，无需填写个人密钥。只需补齐站点没有提供的必需项。

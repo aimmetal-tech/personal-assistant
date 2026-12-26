@@ -62,7 +62,8 @@ digital-assistant/
 │   ├── test_database.py      账号隔离与事务
 │   └── http_contract.json    拆分前的业务 API 路径与方法
 ├── evals/                   合成用例、对照实验、独立裁判与报告
-│   └── dao.py                合成数据准备与存储测量
+│   ├── dao.py                合成数据准备与存储测量
+│   └── short_term_probe.py   Redis 冷热恢复与整轮对照
 ├── docs/                    设计、交接、验收、部署与脱敏结果
 │   └── DEVELOPMENT.md       命令行、开发验收与评测复现
 ├── Dockerfile              独立后端与迁移镜像
@@ -149,6 +150,7 @@ uv run --locked ruff format --check .
 ## 数据与评测
 
 - 禁止提交密钥、对话、原始数据、模型文件、依赖目录和构建或运行产物。真实对话、模型验证、开场与命名、后台整理、`uv run --locked python -m assistant --check` 和在线评测会调用服务，可能产生费用。测试使用隔离资料和模拟服务。
+- 跨轮缓存验收用独立 TEST_DATABASE_URL 和 TEST_REDIS_URL，执行 uv run --locked python -m evals.short_term_probe --samples 30。只统计合成账号，检查 performance_checks，未达标不默认启用。
 - LongMemEval 新向量缓存为 .local/data/embeddings-v1/，迁移工具按需只读旧 embeddings.sqlite，复核不补齐缺失向量。
 - 每次独立评测在 `.local/runs/` 使用单独目录。持续对话将每批次或每个用例的复核依据写入 assessment.json，旧批次只读原数据库。正式题和独立题不用于调参，公开题答案仅用于评分。复验和独立题合报须同版本，报告导出至新目录。Judge 仅用于评测，三裁判共用独立端点，只发送必要合成证据，同批复用回执，保留原判和分歧，旧批按原清单复算。
 - 详见 [基础评测](docs/EVALUATION.md)、[持续对话](docs/ALWAYS_ON_EVALUATION.md)、[意图对比](docs/INTENT_EVALUATION.md) 和 [裁判复核](docs/JUDGE_EVALUATION.md)。离线复核用对应的 `--recheck`，历史回放和页面对照所需标签见开发指南。

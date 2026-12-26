@@ -1,8 +1,9 @@
 """Storage measurements and synthetic fixtures for evaluation runs."""
 
 import json
+from contextlib import contextmanager
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import Engine, event, func, select, tuple_, update
 
 from assistant.checkpoints import do as checkpoints
 from assistant.database.base import values
@@ -15,6 +16,105 @@ from assistant.mcp_server.do import OperationDO
 from assistant.memory import do as memory
 from assistant.memory.do import FactDO, ProcessedDO
 from migrations.snapshot import legacy_session
+
+
+@contextmanager
+def transcript_reads():
+    """Count SQL and the raw bytes returned for transcript bodies by psycopg."""
+    stats = {"sql": 0, "pg_body_bytes": 0}
+    results = []
+
+    def record(conn, cursor, statement, parameters, context, many):
+        stats["sql"] += 1
+        if (
+            conn.dialect.driver == "psycopg"
+            and ("web_turns" in statement or "web_messages" in statement)
+            and cursor.pgresult is not None
+            and cursor.pgresult.ntuples
+        ):
+            results.append((statement, cursor.pgresult))
+
+    event.listen(Engine, "after_cursor_execute", record)
+    try:
+        yield stats
+    finally:
+        event.remove(Engine, "after_cursor_execute", record)
+
+    # Read the returned values after the timer stops.
+    for statement, result in results:
+        for col in range(result.nfields):
+            name = result.fname(col)
+            if (name in (b"request", b"reply") and "web_turns" in statement) or (
+                name == b"content" and "web_messages" in statement
+            ):
+                stats["pg_body_bytes"] += sum(
+                    len(result.get_value(i, col) or b"") for i in range(result.ntuples)
+                )
+
+
+def seed_transcript(root, count, day):
+    """Insert a summarized synthetic transcript into a fresh account."""
+    with session(root) as db:
+        db.add(
+            checkpoints.ConversationDO(
+                id="main",
+                title="主对话",
+                title_source="fixed",
+                created=0,
+                updated=count,
+                summary="此前已核对待办。",
+                through_seq=count - 30,
+            )
+        )
+        last = next_id(db, "web_turns", count)
+        mid = 0
+        for seq in range(1, last + 1):
+            source = f"turn:{seq}"
+            request = f"第{seq}轮，请核对任务清单。"
+            reply = f"第{seq}轮。" + "目前没有尚未完成的任务。" * 12
+            presentation = {}
+            records = [("human", request, {})]
+            if seq % 10 == 1:
+                source = f"digest:{seq}"
+                presentation = {"entries": [{"title": f"日报第{seq}期"}]}
+                records = []
+                request = ""
+            elif seq % 10 == 2:
+                call = {"name": "todo_list", "id": f"call-{seq}", "args": {}}
+                records.extend(
+                    [
+                        ("ai", "", {"tool_calls": [call]}),
+                        ("tool", '{"todos":[]}', {"name": "todo_list", "tool_call_id": call["id"]}),
+                    ]
+                )
+            elif seq % 10 == 3:
+                presentation = {"quote": {"seq": seq - 1, "role": "assistant"}}
+            db.add(
+                checkpoints.WebTurnDO(
+                    seq=seq,
+                    source=source,
+                    day=day,
+                    request=request,
+                    reply=reply,
+                    status="done",
+                    updated=seq,
+                    presentation=json.dumps(presentation),
+                )
+            )
+            records.append(("ai", reply, {}))
+            for pos, (role, content, meta) in enumerate(records, start=int(not request)):
+                mid += 1
+                db.add(
+                    checkpoints.WebMessageDO(
+                        id=mid,
+                        source=source,
+                        position=pos,
+                        role=role,
+                        content=content,
+                        meta=json.dumps(meta),
+                    )
+                )
+        next_id(db, "web_messages", mid)
 
 
 def worker_state(root, *, legacy=False):

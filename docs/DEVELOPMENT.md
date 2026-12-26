@@ -62,6 +62,24 @@ pnpm -C frontend e2e
 
 Playwright 启动两对前后端。普通预览用 18766/19766，站点模型预览用 18767/19767。HTTP 契约见 tests/http_contract.json，MCP、工具与事件队列测试见 tests/test_architecture.py。修改 Web DTO 后运行 `pnpm -C frontend api:generate` 更新已跟踪的 TypeScript 类型。
 
+## Redis 短期记忆对照
+
+使用上面的隔离 PostgreSQL。测试终端单独设置 Redis 测试地址，与个人或生产缓存分开。不需要真实模型、站点配置或聊天数据。正常测试用例和浏览器预览不读取本机缓存配置。仅 Redis 集成用例和对照脚本显式启用测试连接。
+
+```powershell
+$env:REDIS_PORT = "56379"
+$env:REDIS_PASSWORD = [guid]::NewGuid().ToString("N")
+$env:TEST_REDIS_URL = "redis://:$($env:REDIS_PASSWORD)@127.0.0.1:56379/0"
+docker compose -p digital-assistant-tests --profile cache up -d --wait assistant-redis
+uv run --locked python -m pytest -q tests/test_redis_client.py tests/test_short_term.py tests/test_redis_web.py
+uv run --locked python -m evals.short_term_probe --samples 30
+docker compose -p digital-assistant-tests --profile cache stop assistant-redis
+```
+
+对照脚本为每批生成临时加密密钥和资料目录，分别生成 100、500、1,000 轮合成历史，设定相同的 30 组摘要后窗口，包含工具、日报和引用。逐次比对恢复内容和消息顺序，另用固定模型交替测量完整对话。计时轮次如缓存故障、未命中或模型输入不一致会报错。输出中 pg_body_bytes 仅统计主库实际返回的 request、reply、content 字节，未计协议、其他字段和 Redis 流量。
+
+performance_passed 仅表示以下四项数值检查均达标，不会修改运行配置。热恢复 P50 在三种历史规模下都须降低至少 30%，热命中率至少 90%，主库正文字节减少至少 70%，整轮 P95 增幅不超过 5%。默认关闭，启用与回退见[部署说明](DEPLOYMENT.md#web-会话缓存可选)。
+
 ## 登录预览
 
 在已配置 PREVIEW_DATABASE_URL 的测试终端运行 `uv run --locked python -m tests.preview`。另开终端在项目根目录运行以下命令，再打开 [登录预览](http://127.0.0.1:3000/login)。
