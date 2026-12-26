@@ -42,6 +42,7 @@ def create_app(host=None, *, root=None, origin=None, transport=None):
     events = Events()
     chat = ChatRuntime()
     app.state.root = root
+    app.state.short_term = None
     app.state.chat = chat
     app.state.events = events
     app.state.titles = Titles(events.publish)

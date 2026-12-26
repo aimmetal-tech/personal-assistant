@@ -1,5 +1,22 @@
 name: digital-assistant-local
 services:
+  assistant-redis:
+    image: redis:7.4.10-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    profiles: [cache]
+    networks: [cache]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    user: redis
+    tmpfs: [/data]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$REDIS_PASSWORD" in ''|*[!a-fA-F0-9]*) echo "Set a hexadecimal REDIS_PASSWORD" >&2; exit 1;; esac
+        exec redis-server - --save "" --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru <<EOF
+        requirepass $$REDIS_PASSWORD
+        EOF
   postgres:
     image: pgvector/pgvector:pg18-bookworm@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784
     environment:
@@ -17,5 +34,7 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+networks:
+  cache:
 volumes:
   pgdata:

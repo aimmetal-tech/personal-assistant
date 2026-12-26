@@ -7,6 +7,8 @@ from sqlalchemy.engine import make_url
 
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch, tmp_path):
+    monkeypatch.setenv("REDIS_URL", "")
+    monkeypatch.setenv("REDIS_CACHE_ENCRYPTION_KEY", "")
     url = os.getenv("TEST_DATABASE_URL")
     if url:
         if not (make_url(url).database or "").endswith("_test"):

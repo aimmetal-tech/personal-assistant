@@ -116,6 +116,7 @@ async def preview_chat(timeline, source, text, settings, account):
 
 
 def serve(root):
+    os.environ.update(REDIS_URL="", REDIS_CACHE_ENCRYPTION_KEY="")
     key = (
         "PREVIEW_SITE_DATABASE_URL"
         if os.environ.get("PREVIEW_SITE") == "1"

@@ -30,6 +30,23 @@ x-service: &service
       max-file: "3"
 
 services:
+  assistant-redis:
+    image: redis:7.4.10-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    profiles: [cache]
+    networks: [cache]
+    restart: unless-stopped
+    user: redis
+    tmpfs: [/data]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$REDIS_PASSWORD" in ''|*[!a-fA-F0-9]*) echo "Set a hexadecimal REDIS_PASSWORD" >&2; exit 1;; esac
+        exec redis-server - --save "" --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru <<EOF
+        requirepass $$REDIS_PASSWORD
+        EOF
   frontend:
     init: true
     image: ${FRONTEND_IMAGE:?set FRONTEND_IMAGE}
@@ -77,10 +94,12 @@ services:
         condition: service_healthy
   backend:
     <<: *service
-    networks: [default, feeds, documents]
+    networks: [default, feeds, documents, cache]
     mem_limit: 4g
     environment:
       <<: *site-models
+      REDIS_URL: ${REDIS_URL:-}
+      REDIS_CACHE_ENCRYPTION_KEY: ${REDIS_CACHE_ENCRYPTION_KEY:-}
       DATABASE_URL: postgresql+psycopg://da_app:${APP_DB_PASSWORD:?}@postgres:5432/assistant
       OFFICE_RENDER_URL: ${OFFICE_RENDER_URL:-}
       RSSHUB_URL: ${RSSHUB_URL:-}
@@ -136,6 +155,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
 networks:
+  cache:
+    internal: true
   documents:
     internal: true
   feeds:

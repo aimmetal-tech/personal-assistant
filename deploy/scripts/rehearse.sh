@@ -33,10 +33,14 @@ import os
 
 env = {k: v.replace("$", "$$") for k, v in os.environ.items() if k.startswith("SITE_")}
 services = {n: {"environment": env} for n in ("backend", "worker")}
+if os.path.exists("cache-enabled"):
+    services["assistant-redis"] = {"image": "redis:test", "environment": {"REDIS_PASSWORD": "abcdef"}}
 if os.path.exists("legacy"):
     services["worker"]["environment"] = {}
 print(json.dumps({"services": services}))
 ' ;;
+  " image inspect redis:test ") exit 1 ;;
+  " pull redis:test ") touch cache-pull; exit 1 ;;
   " stop -t 120 backend ") mv running paused ;;
   " start backend ") mv paused running ;;
   *" stop "*)
@@ -113,6 +117,12 @@ if grep -q canary log; then exit 1; fi
 cmp revision current/schema
 if bin/backup.sh --deployment; then exit 1; fi
 cp running initial
+test ! -e cache-pull
+touch cache-enabled
+if release 2; then exit 1; fi
+test -e cache-pull
+cmp initial running
+rm cache-enabled
 touch restarting
 bin/backup.sh && exit 1 || test "$?" = 67
 test ! -e unsafe-dump

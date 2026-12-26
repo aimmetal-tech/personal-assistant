@@ -9,6 +9,7 @@ from functools import partial
 from assistant.conversations.timeline import Timeline
 from assistant.database import StorageError
 from assistant.database.engine import pooled_connections
+from assistant.database.redis import redis_client
 from assistant.database.session import exclusive
 from assistant.models.settings import (
     read_settings,
@@ -32,7 +33,8 @@ def owners(root):
 async def lifespan(app):
     state = app.state
     load_users = partial(owners, state.root)
-    async with pooled_connections(), storage(state):
+    async with pooled_connections(), storage(state), redis_client() as cache:
+        state.short_term = cache
         worker = asyncio.create_task(scheduler(load_users, state.digests.run))
         indexer = asyncio.create_task(state.indexes.index_loop(load_users))
         try:
@@ -42,6 +44,7 @@ async def lifespan(app):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            state.short_term = None
 
 
 @asynccontextmanager

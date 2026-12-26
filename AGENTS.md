@@ -37,7 +37,7 @@ digital-assistant/
 │   ├── checkpoints/  do.py, dao.py, saver.py
 │   ├── cli/  check.py, main.py
 │   ├── context/  compose.py, messages.py
-│   ├── database/  base.py, engine.py, session.py, do.py, dao.py
+│   ├── database/  base.py, engine.py, session.py, do.py, dao.py, redis.py
 │   ├── conversations/  dao.py, dto.py, history.py, page.py, presentation.py, timeline.py
 │   ├── documents/  do.py, dao.py, files.py, office/, skills/
 │   ├── insights/  do.py, dao.py, dto.py, evidence.py, intent.py, selection.py, worker.py
@@ -57,6 +57,7 @@ digital-assistant/
 │   ├── accounts.py           清理独立测试库的合成账号
 │   ├── test_checkpoints.py   CLI 检查点与待执行写入
 │   ├── test_import.py        旧库只读导入、附件与重试
+│   ├── test_redis_client.py  可选缓存连接与配置隔离
 │   ├── test_database.py      账号隔离与事务
 │   └── http_contract.json    拆分前的业务 API 路径与方法
 ├── evals/                   合成用例、对照实验、独立裁判与报告
@@ -75,6 +76,8 @@ digital-assistant/
 ```
 
 ## 生产部署
+
+- 可选 cache 配置使用独立的 assistant-redis，默认关闭，不与 RSSHub 共享。仅后端使用 REDIS_URL 和独立 REDIS_CACHE_ENCRYPTION_KEY，不放入 ENV_FILE。详见部署说明。
 
 - `deploy/scripts/remote.sh` 仅从 production 部署步骤读取仓库 Secret `ENV_FILE`，经 SSH 标准输入交给受限 `deploy.sh`。非空时整组覆盖 12 个站点变量，服务器 `.env` 保持原样，`active.site` 仅供失败恢复。首次安装与手动回滚见部署说明。
 - 发布以同一版本的前端和后端摘要成对切换。旧站首次切换需先停写、校验 SQLite 离线导入，再按部署说明批准该镜像对。开写后只允许回退到相同 Alembic revision 的 PostgreSQL 版本，或向前修复。

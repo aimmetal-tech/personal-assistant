@@ -170,6 +170,18 @@ docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /s
 ```
 
 
+## Web 会话缓存（可选）
+
+默认关闭。Redis 仅保存可重建的缓存，PostgreSQL 仍是业务数据来源。backend 不等待缓存就绪。自建服务 assistant-redis 使用独立网络，不复用 RSSHub 的 Redis，不写 RDB 或 AOF，按 256 MiB、allkeys-lru 淘汰。不纳入备份，恢复数据库时先停写并重建缓存容器，外部缓存换用新密钥。
+
+用 `openssl rand -hex 32` 生成 REDIS_PASSWORD，另用 `openssl rand -base64 32 | tr '+/' '-_'` 生成独立 Fernet 密钥 REDIS_CACHE_ENCRYPTION_KEY。不要复用 APP_ENCRYPTION_KEY。以下地址中的 PASSWORD 换成生成的十六进制密码。
+
+- 本机在项目 .env 设置 REDIS_PASSWORD、REDIS_URL=`redis://:PASSWORD@127.0.0.1:6379/0` 和 REDIS_CACHE_ENCRYPTION_KEY，用 `docker compose up -d assistant-redis` 单独启动。仅绑定 127.0.0.1，可用 REDIS_PORT 修改默认 6379，地址端口同步修改。Web 也可通过进程环境同时提供地址与加密密钥。
+- 生产先通过 bootstrap.sh 同步模板和发布脚本。仅在服务器 .env 设置 COMPOSE_PROFILES=cache（同时渲染 Office 用 office,cache）、REDIS_PASSWORD、REDIS_URL=`redis://:PASSWORD@assistant-redis:6379/0` 和 REDIS_CACHE_ENCRYPTION_KEY。不要写入 GitHub ENV_FILE。只有 backend 获取连接地址与加密密钥，Redis 不发布端口。发布脚本在停写前检查候选模板启用的缓存密码格式和镜像，缺少镜像时按固定摘要拉取，拉取失败保留原服务。回滚至不含缓存的模板时跳过检查。
+- 使用独立托管 Redis 或兼容的 Tair 实例时只配置 REDIS_URL 与 REDIS_CACHE_ENCRYPTION_KEY，不启用 cache，按服务要求填写连接地址。轮换缓存密钥会使旧缓存失效。
+
+停用时清空两个应用变量，从 COMPOSE_PROFILES 移除 cache，按原流程重新发布。若之前启用过自建缓存，在应用切换后通过对应模板执行 `docker compose --profile cache stop assistant-redis`（生产指定原项目、模板与镜像变量）。
+
 ## RSSHub
 
 在已运行 Mihomo（127.0.0.1:7890）的 Ubuntu 主机执行 `sudo bash deploy/rsshub/install.sh`。需要 Docker Compose、systemd、Python 3、openssl 和空闲的 172.30.87.0/24。三份镜像按摘要固定，镜像仓库不可直连时先经代理预拉。凭据位于 /opt/rsshub/.env，不提交。转发仅绑定 br-kuakua-rss 的 17890 端口。使用 `cd /opt/rsshub && docker compose ps` 查看状态。升级保留 .env 和原 Compose 文件，回滚使用旧文件与对应摘要重新 up。只停止独立订阅服务可在该目录执行 `docker compose down`。

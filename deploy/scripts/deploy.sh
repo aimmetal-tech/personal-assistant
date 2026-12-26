@@ -133,12 +133,18 @@ start() {
     curl -fsS --max-time 10 -H 'Host: kuakua.liuliurq.com' http://127.0.0.1:8080/readyz &&
     curl -fsS --max-time 15 https://kuakua.liuliurq.com/readyz
 }
-if [[ -n $size ]]; then
-  compose "$candidate" "$stage/site" config --format json | python3 -c '
+cache_image=$(compose "$candidate" "$stage/site" config --format json | python3 -c '
 import json
+import re
 import sys
 
 services = json.load(sys.stdin)["services"]
+if cache := services.get("assistant-redis"):
+    if not re.fullmatch("[0-9a-fA-F]+", cache["environment"]["REDIS_PASSWORD"]):
+        sys.exit("Set a hexadecimal REDIS_PASSWORD for assistant-redis")
+    print(cache["image"])
+if not sys.argv[2]:
+    sys.exit(0)
 with open(sys.argv[1]) as source:
     for line in source:
         key, value = line.rstrip("\n").split("=", 1)
@@ -146,9 +152,9 @@ with open(sys.argv[1]) as source:
             # Compose config escapes dollar signs for re-interpolation.
             if services[name]["environment"].get(key) not in (value, value.replace("$", "$$")):
                 sys.exit("Compose template incompatible with ENV_FILE")
-' "$stage/site"
-else
-  compose "$candidate" "$stage/site" config -q
+' "$stage/site" "$size")
+if [[ -n $cache_image ]] && ! docker image inspect "$cache_image" >/dev/null 2>&1; then
+  docker pull "$cache_image"
 fi
 if [[ $action == rollback ]] && ! compatible "$candidate" "$stage/site"; then
   echo 'Rollback requires an identical database revision' >&2
