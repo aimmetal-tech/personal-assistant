@@ -153,19 +153,38 @@ def append_batch(root, cid, source, records):
         return True
 
 
-def finish(root, cid, turn: CompletedTurnDTO):
+def finish(root, cid, turn: CompletedTurnDTO, *, capture=False):
     with session(root) as db:
-        presentation = db.scalar(
+        query = (
             update(Turn)
             .where(Turn.conversation == cid, Turn.source == turn.source, Turn.status == "running")
             .values(reply=turn.reply, status="done", updated=time.time())
-            .returning(Turn.presentation)
         )
-        if presentation is None:
-            return False
+        record = None
+        if capture:
+            revoked = (
+                select(ProcessedDO.source)
+                .where(ProcessedDO.source == turn.source, ProcessedDO.revoked == 1)
+                .exists()
+            )
+            result = db.execute(
+                query.returning(Turn, revision_query("privacy").scalar_subquery(), revoked)
+            ).one_or_none()
+            if result is None:
+                return False, None
+            row, privacy, forgotten = result
+            presentation = row.presentation
+            if not forgotten:
+                record = values(row)
+        else:
+            presentation = db.scalar(query.returning(Turn.presentation))
+            if presentation is None:
+                return False, None
         pos = db.scalar(select(func.max(Message.position)).where(Message.source == turn.source))
         add_messages(db, turn.source, 0 if pos is None else pos + 1, [("ai", turn.reply, "{}")])
-        indexes.index_turn(db, turn.source, presentation, indexes.lexicon(db))
+        messages = indexes.index_turn(
+            db, turn.source, presentation, indexes.lexicon(db), capture=record is not None
+        )
         db.execute(
             update(Conversation)
             .where(Conversation.id == cid)
@@ -198,7 +217,7 @@ def finish(root, cid, turn: CompletedTurnDTO):
             [ObjectLink(source=turn.source, object=k, version=v) for k, v in turn.objects.items()]
         )
         touch(db, "checkpoints")
-        return True
+        return True, (privacy, record, messages) if record is not None else None
 
 
 def sequence(db, sources):
@@ -222,8 +241,64 @@ def messages(root, cid, source):
         return sequence(db, [source])[source]
 
 
-def restore(db, cid):
-    state = db.scalars(select(Conversation).where(Conversation.id == cid)).one()
+def window_manifest(root, cid, limit):
+    """Read one statement snapshot. The running turn is never part of the window."""
+    with session(root) as db:
+        return db.execute(
+            select(
+                Turn.seq,
+                Turn.source,
+                Turn.updated,
+                Conversation.through_seq,
+                revision_query("checkpoints").scalar_subquery().label("checkpoints"),
+                revision_query("privacy").scalar_subquery().label("privacy"),
+            )
+            .join(
+                Conversation,
+                (Conversation.account_id == Turn.account_id)
+                & (Conversation.id == Turn.conversation),
+            )
+            .where(
+                Turn.conversation == cid, Turn.status == "done", Turn.seq > Conversation.through_seq
+            )
+            .order_by(Turn.seq)
+            .limit(limit)
+        ).all()
+
+
+def cache_groups(root, cid, sources):
+    """Read misses in batches. Never populate a new privacy epoch with hidden records."""
+    with session(root) as db:
+        privacy = revision_query("privacy").scalar_subquery().label("privacy")
+        rows = db.execute(
+            select(Turn, privacy)
+            .where(Turn.conversation == cid, Turn.status == "done", Turn.source.in_(sources))
+            .order_by(Turn.seq)
+        ).all()
+        red = visibility(db)
+        hidden = memory.revoked_sources(db) | red["pending_turns"] | red["redacted_turns"]
+        allowed = [values(row) for row, _ in rows if row.source not in hidden]
+        groups = sequence(db, [r["source"] for r in allowed])
+        return rows[0].privacy if rows else None, allowed, groups
+
+
+def restore(db, cid, window=None, *, invalid=()):
+    query = select(Conversation).where(Conversation.id == cid)
+    if window is not None and window.omitted.issubset(invalid):
+        state, checkpoints, privacy = db.execute(
+            query.add_columns(
+                revision_query("checkpoints").scalar_subquery(),
+                revision_query("privacy").scalar_subquery(),
+            )
+        ).one()
+        if (state.through_seq, checkpoints, privacy) == (
+            window.through,
+            window.checkpoints,
+            window.privacy,
+        ):
+            return values(state), window.rows, window.groups
+    else:
+        state = db.scalars(query).one()
     rows = [
         values(r)
         for r in db.scalars(

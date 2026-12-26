@@ -569,10 +569,11 @@ class Assistant:
                         self.trace["replayed"] = True
                         return previous
                     with self.timeline.turn_reads():
-                        request.update(self.timeline.begin(request["source"], text, day))
+                        self.timeline.start_turn(request["source"], text, day)
                         try:
+                            request.update(await self.timeline.restore_async(text, day))
                             result = await self.graph.ainvoke(request, config)
-                            self.timeline.finish(result)
+                            await self.timeline.finish_async(result)
                             if not await self.timeline.index_completed_turn(request["source"], day):
                                 self.trace.setdefault("index_degraded", "turn_vector_deferred")
                         finally:

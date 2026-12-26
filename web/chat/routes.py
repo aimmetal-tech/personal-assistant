@@ -112,7 +112,15 @@ async def send(request: Request, data: ChatRequestDTO):
             settings = account.runtime() if account else web_settings(read_settings())
             with (
                 runtime_chat.writer(directory) if account else nullcontext(),
-                closing(Timeline(directory, cid)) as timeline,
+                closing(
+                    Timeline(
+                        directory,
+                        cid,
+                        short_term=request.state.short_term(cid)
+                        if request.state.short_term
+                        else None,
+                    )
+                ) as timeline,
                 inspector.capture(directory, cid, source, account is not None),
             ):
                 timeline.sent_at = sent_at
@@ -164,6 +172,8 @@ async def send(request: Request, data: ChatRequestDTO):
                             else:
                                 write_settings(current)
                         seq = timeline.add_exchange(source, today(), text.strip(), reply)
+                        if timeline.short_term is not None:
+                            await timeline.short_term.publish(source)
                         return {
                             "reply": reply,
                             "seq": seq,

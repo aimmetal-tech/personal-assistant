@@ -68,6 +68,8 @@ jobs:
 
   integration:
     env:
+      REDIS_PASSWORD: "aabbccddeeff00112233445566778899"
+      TEST_REDIS_URL: redis://:aabbccddeeff00112233445566778899@127.0.0.1:6379/0
       PREVIEW_DATABASE_URL: postgresql+psycopg://da_app:isolated_app@127.0.0.1:5432/preview_test
       PREVIEW_SITE_DATABASE_URL: postgresql+psycopg://da_app:isolated_app@127.0.0.1:5432/site_test
     needs: [frontend, checks]
@@ -89,7 +91,7 @@ jobs:
         env:
           MIGRATION_DATABASE_URL: postgresql+psycopg://da_owner:isolated_owner@127.0.0.1:5432/assistant_test
         run: |
-          docker compose up -d --wait postgres
+          docker compose --profile cache up -d --wait postgres assistant-redis
           docker compose exec -T postgres createdb -U da_owner assistant_test
           docker compose exec -T postgres psql -U da_owner -d assistant_test -c 'CREATE EXTENSION vector'
           uv run --locked alembic upgrade head
@@ -105,7 +107,7 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - run: uv run --locked python -m pytest -q tests/test_web.py tests/test_auth.py
+      - run: uv run --locked python -m pytest -q tests/test_web.py tests/test_auth.py tests/test_redis_web.py
       - run: pnpm -C frontend api:check
       - run: pnpm -C frontend exec playwright install --with-deps --only-shell chromium
       - run: pnpm -C frontend e2e

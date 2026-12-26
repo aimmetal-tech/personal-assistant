@@ -14,7 +14,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from assistant import AssistantError
 from assistant.context.messages import dump
 from assistant.database import StorageError
-from assistant.database.session import async_session, lock
+from assistant.database.session import async_session, lock, touch
 from assistant.inspection import dao as inspection
 from assistant.memory import dao
 from assistant.memory.dto import ForgottenFact, LeakBatch, ScanCandidate
@@ -357,6 +357,7 @@ def _enqueue_forget(db, forget_source, forgotten, now):
 def begin_forget(db, forget_source, forgotten, revoked_sources, *, stage):
     """Commit deterministic exclusions and any quarantine with the fact removal."""
     now = time.time()
+    touch(db, "privacy")
     direct = set(revoked_sources) | {forget_source}
     all_det = dependent_sources(db, direct)
     for src in all_det:
@@ -378,6 +379,7 @@ def begin_forget(db, forget_source, forgotten, revoked_sources, *, stage):
 
 
 def _persist_matches(db, confirmed, source, now, *, invalidate=False):
+    touch(db, "privacy")
     for c in confirmed:
         dao.redact(db, c.source, c.target_type, c.target_id, c.version, source, now)
     if invalidate:
@@ -415,6 +417,7 @@ def _narrow_targets(db, tid, candidates):
     lock(db, "memory")
     if not dao.update_pending(db, tid, time.time()):
         return False
+    touch(db, "privacy")
     dao.insert_targets(
         db, tid, [(c.source, c.target_type, c.target_id, c.version) for c in candidates]
     )

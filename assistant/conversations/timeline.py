@@ -21,7 +21,7 @@ from assistant.conversations.dto import CompletedTurnDTO
 from assistant.conversations.page import Location, describe, locate, snapshot
 from assistant.conversations.presentation import present
 from assistant.database import StorageError
-from assistant.database.session import session
+from assistant.database.session import account_id, session
 from assistant.documents import dao as documents
 from assistant.documents import files
 from assistant.inspection import traces as inspector
@@ -85,7 +85,13 @@ class _LinkedVersion:
 
 
 class Timeline:
-    def __init__(self, root, conversation="main"):
+    def __init__(self, root, conversation="main", *, short_term=None):
+        if short_term is not None and (short_term.owner, short_term.cid) != (
+            account_id(root),
+            conversation,
+        ):
+            raise ValueError("短期记忆与当前账号或对话不匹配")
+        self.short_term = short_term
         self.cid = conversation
         self.source = ""
         self.page_context = None
@@ -337,6 +343,10 @@ class Timeline:
         return row["reply"]
 
     def begin(self, source, text, day):
+        self.start_turn(source, text, day)
+        return self.restore(text, day)
+
+    def start_turn(self, source, text, day):
         self.source = source
         if self.page_context:
             self.page_title = dao.title(self.root, self.cid)
@@ -359,7 +369,6 @@ class Timeline:
         )
         if first and self.on_first:
             self.on_first(text)
-        return self.restore(text, day)
 
     def last_advice(self):
         return dao.advice(self.root, self.cid)
@@ -459,11 +468,20 @@ class Timeline:
         pending = dependent_sources(db, self.pending_turns | red["pending_advice"])
         return dao.invalidate(db, confirmed, pending)
 
+    async def restore_async(self, text, day):
+        if self.short_term is None:
+            return self.restore(text, day)
+        window = await self.short_term.read()
+        return self._restore(text, day, window)
+
     def restore(self, text, day):
+        return self._restore(text, day, None)
+
+    def _restore(self, text, day, window):
         with session(self.root) as db:
             invalid = self._refresh(db, day)
             outputs = documents.outputs(db, self.cid)
-            state, rows, groups = dao.restore(db, self.cid)
+            state, rows, groups = dao.restore(db, self.cid, window, invalid=invalid)
         self.day = day
         self.viewed = []
         self.preview_pages = []
@@ -586,6 +604,11 @@ class Timeline:
             )
         return result
 
+    async def finish_async(self, result):
+        group = self.finish(result)
+        if group is not None:
+            await self.short_term.write_completed(*group)
+
     def finish(self, result):
         source = result["source"]
         through = result["through"]
@@ -603,8 +626,15 @@ class Timeline:
             query=self.advice_query if self.advice else None,
             objects=self.objects,
         )
-        if not dao.finish(self.root, self.cid, data):
+        saved, group = dao.finish(
+            self.root,
+            self.cid,
+            data,
+            capture=self.short_term is not None and not self.short_term.failed,
+        )
+        if not saved:
             raise Conflict("找不到当前对话的运行中请求")
+        return group
 
     def recover_all(self):
         for cid in dao.running_ids(self.root):

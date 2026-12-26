@@ -27,6 +27,14 @@ async def test_requires_dedicated_pair(monkeypatch, url, key):
         assert cache is None
 
 
+async def test_account_key_cannot_encrypt_cache(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", URL)
+    monkeypatch.setenv("REDIS_CACHE_ENCRYPTION_KEY", KEY)
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", KEY)
+    async with redis_client() as cache:
+        assert cache is None
+
+
 @pytest.mark.parametrize(
     "url,key",
     [

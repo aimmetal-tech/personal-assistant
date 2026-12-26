@@ -38,7 +38,7 @@ digital-assistant/
 │   ├── cli/  check.py, main.py
 │   ├── context/  compose.py, messages.py
 │   ├── database/  base.py, engine.py, session.py, do.py, dao.py, redis.py
-│   ├── conversations/  dao.py, dto.py, history.py, page.py, presentation.py, timeline.py
+│   ├── conversations/  dao.py, dto.py, history.py, page.py, presentation.py, short_term.py, timeline.py
 │   ├── documents/  do.py, dao.py, files.py, office/, skills/
 │   ├── insights/  do.py, dao.py, dto.py, evidence.py, intent.py, selection.py, worker.py
 │   ├── inspection/  do.py, dao.py, traces.py
@@ -57,6 +57,7 @@ digital-assistant/
 │   ├── accounts.py           清理独立测试库的合成账号
 │   ├── test_checkpoints.py   CLI 检查点与待执行写入
 │   ├── test_import.py        旧库只读导入、附件与重试
+│   ├── test_short_term.py, test_redis_web.py   加密消息、故障和 Web 生命周期
 │   ├── test_redis_client.py  可选缓存连接与配置隔离
 │   ├── test_database.py      账号隔离与事务
 │   └── http_contract.json    拆分前的业务 API 路径与方法
@@ -135,6 +136,7 @@ uv run --locked ruff format --check .
 
 - 网页回复通过 Timeline.reply_status 一次读取消息序号、该来源的撤销标志和账号待核验状态。建议路由同时查询前一轮签名和有效候选，追问仍按原签名复核。
 - 时间线每次刷新独立读取撤销、过期与被覆盖来源。生成向量前后分别读取消息和有序工具摘录，写入时保留锁和可见性复核。
+- 跨轮短期记忆归 conversations/short_term.py。仅缓存已完成的加密消息组，保留 30 分钟。版本、遗忘和授权由 PostgreSQL 复核，故障时走原路径。测试使用独立 TEST_REDIS_URL，禁止共用真实实例。
 - 历史刷新按业务类型批量读取关联对象，保留列表顺序、日期过滤、账号隔离与逐版本遗忘判定。
 - Web 对话的 turn_reads 仅在单轮内复用关联对象摘要和长期记忆的词法、向量候选分数。工具保存由 MCP DAO 在写入事务内更新 tools 版本。复用前核对版本和当前可见事实，过期、遗忘、权限和重排结果不缓存。结束、异常或取消时清空。
 - 时间线组装同阶段的短事务，文档与会话 DAO 使用调用方的 Session。历史分页取数后再处理引用，禁止在模型或工具等待期间持有事务。

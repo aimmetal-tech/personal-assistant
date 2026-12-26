@@ -72,4 +72,6 @@ async def perform(request: Request, body: ConfirmResetDTO):
             await bf
     reset_assistant(directory, account, uuid4().hex, saved)
     events.publish(directory, {"type": "reset"})
+    if request.state.short_term:
+        await request.state.short_term("main").purge(account=True)
     return {}

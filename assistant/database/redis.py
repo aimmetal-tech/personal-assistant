@@ -12,6 +12,24 @@ from redis.backoff import NoBackoff
 from assistant.database import engine
 
 
+async def set_expiring(client, entries, ttl):
+    async with client.pipeline(transaction=False) as pipe:
+        for key, token in entries.items():
+            pipe.set(key, token, ex=ttl)
+        if entries:
+            await pipe.execute()
+
+
+async def delete_matching(client, pattern):
+    async with client.pipeline(transaction=False) as pipe:
+        async for key in client.scan_iter(match=pattern, count=128):
+            pipe.delete(key)
+            if len(pipe) >= 128:
+                await pipe.execute()
+        if len(pipe):
+            await pipe.execute()
+
+
 @asynccontextmanager
 async def redis_client():
     config = os.environ
@@ -24,6 +42,8 @@ async def redis_client():
         return
 
     try:
+        if key == os.environ.get("APP_ENCRYPTION_KEY") or key == config.get("APP_ENCRYPTION_KEY"):
+            raise ValueError
         endpoint = urlsplit(url)
         # redis-py lets URL query parameters override client options.
         if (

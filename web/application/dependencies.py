@@ -1,6 +1,9 @@
+from functools import partial
+
 from fastapi import HTTPException, Request
 
 from assistant import AssistantError
+from assistant.conversations.short_term import ShortTerm
 from assistant.models.settings import read_settings
 from web.accounts import account as account_config
 from web.accounts.account import Account
@@ -32,6 +35,11 @@ async def prepare_request(request: Request):
                 raise AssistantError("请确认重置夸夸")
         saved = account.load() if account else read_settings()
         instance = saved.get("WEB_INSTANCE", "")
+        request.state.short_term = (
+            partial(ShortTerm, *state.short_term, directory, instance=instance)
+            if state.short_term
+            else None
+        )
         if saved.get("RESETTING"):
             if saved["RESETTING"] != (account.uid if account else str(directory.resolve())):
                 raise AssistantError("请先在原资料目录完成夸夸重置")

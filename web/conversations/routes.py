@@ -61,6 +61,8 @@ async def remove(request: Request, cid: str):
         files.remove(directory, cid)
         inspector.clear(directory, cid)
         t.delete_side()
+        if request.state.short_term:
+            await request.state.short_term(cid).purge()
         request.app.state.events.publish(directory, {"type": "sync"})
         return {}
 

@@ -279,7 +279,7 @@ def delete_fact_indexes(db, ids):
         )
 
 
-def index_turn(db, source, presentation="{}", lexicon=None):
+def index_turn(db, source, presentation="{}", lexicon=None, *, capture=False):
     extra = ""
     if presentation and presentation != "{}":
         try:
@@ -289,16 +289,21 @@ def index_turn(db, source, presentation="{}", lexicon=None):
         extra = " ".join(
             f"{r.get('title', '')} {r.get('summary', '')}" for r in entries if isinstance(r, dict)
         )
+    query = select(WebMessageDO.id, WebMessageDO.content)
+    if capture:
+        query = query.add_columns(
+            WebMessageDO.source, WebMessageDO.position, WebMessageDO.role, WebMessageDO.meta
+        )
     rows = db.execute(
-        select(WebMessageDO.id, WebMessageDO.content)
-        .where(WebMessageDO.source == source)
-        .order_by(WebMessageDO.position)
+        query.where(WebMessageDO.source == source).order_by(WebMessageDO.position)
     ).all()
     _index_documents(
         db,
         "web_messages_fts",
-        {mid: (index_text(f"{content or ''} {extra}", lexicon=lexicon),) for mid, content in rows},
+        {row.id: (index_text(f"{row.content or ''} {extra}", lexicon=lexicon),) for row in rows},
     )
+    if capture:
+        return [dict(row._mapping) for row in rows]
 
 
 def delete_turn_indexes(db, sources):
