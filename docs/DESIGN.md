@@ -1,5 +1,9 @@
 # Always-on 私人助理技术设计
 
+## 独立网页与 API
+
+Fastify 从 frontend/dist 提供页面、静态资源和同源代理。FastAPI 只负责业务和认证接口、健康检查及 SSE。请求由一个 lifespan 管理，账号校验使用请求依赖，释放并发计数后再开始 SSE 传输。本机无需认证，生产使用 HTTPS Cookie。
+
 ## 后端模块边界
 
 Assistant 与 Web 各自按业务能力组织。目录见 [AGENTS](../AGENTS.md)。Web 组装应用并调用 Assistant，Assistant 不导入 Web。新增能力先确定数据所有者和事务边界，再确定公开操作。入口模块不向其他功能提供业务实现。

@@ -2,7 +2,8 @@ from contextlib import (
     closing,
 )
 
-from starlette.responses import JSONResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Conflict, Timeline, today
@@ -10,8 +11,15 @@ from assistant.documents import files
 from assistant.inspection import traces as inspector
 from assistant.memory.visibility import pending_forget_count
 
+router = APIRouter(tags=["conversations"])
 
-async def manage(request):
+
+@router.head("/api/conversations", include_in_schema=False)
+@router.get("/api/conversations")
+@router.post("/api/conversations")
+@router.patch("/api/conversations/{cid}")
+@router.delete("/api/conversations/{cid}")
+async def manage(request: Request):
     uid = request.state.uid
     directory = request.state.directory
     runtime_chat = request.app.state.chat
@@ -44,7 +52,9 @@ async def manage(request):
         return JSONResponse({})
 
 
-async def read_history(request):
+@router.head("/api/history", include_in_schema=False)
+@router.get("/api/history")
+async def read_history(request: Request):
     if request.method != "GET":
         raise AssistantError("请求格式无效")
     directory = request.state.directory

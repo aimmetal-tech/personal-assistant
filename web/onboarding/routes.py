@@ -2,7 +2,8 @@ from contextlib import (
     closing,
 )
 
-from starlette.responses import JSONResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Timeline, today
@@ -15,8 +16,11 @@ from assistant.models.settings import (
 from assistant.subscriptions import catalog as feeds
 from web.onboarding import profile
 
+router = APIRouter(tags=["onboarding"])
 
-async def greeting(request):
+
+@router.post("/api/onboarding/greeting")
+async def greeting(request: Request):
     directory = request.state.directory
     account = request.state.account
     config_lock = request.state.config_lock
@@ -53,7 +57,11 @@ async def greeting(request):
         return JSONResponse(profile.view(runtime))
 
 
-async def profile_settings(request):
+@router.head("/api/profile", include_in_schema=False)
+@router.get("/api/profile")
+@router.put("/api/profile")
+@router.post("/api/onboarding/complete")
+async def profile_settings(request: Request):
     account = request.state.account
     path = request.url.path
     config_lock = request.state.config_lock

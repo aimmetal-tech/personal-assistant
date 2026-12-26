@@ -5,16 +5,15 @@ from contextlib import asynccontextmanager, closing
 
 import httpx
 import pytest
-from starlette.applications import Starlette
 
-from web.auth.portal import portal
+from web.application.app import create_app
 
 ORIGIN = "https://assistant.example.org"
 PASSWORD = "local test passphrase"
 
 
 @asynccontextmanager
-async def session(tmp_path, monkeypatch, application=None):
+async def session(tmp_path, monkeypatch):
     for name in ("TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "RESEND_FROM", "RESEND_API_KEY"):
         monkeypatch.setenv(name, "test")
     monkeypatch.setenv("APP_ENCRYPTION_KEY", "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=")
@@ -37,9 +36,7 @@ async def session(tmp_path, monkeypatch, application=None):
         sent[msg["to"][0]] = re.search("[0-9]{6}", msg["text"])[0]
         return httpx.Response(200)
 
-    app = portal(
-        tmp_path, ORIGIN, application or Starlette(), transport=httpx.MockTransport(handle)
-    )
+    app = create_app(root=tmp_path, origin=ORIGIN, transport=httpx.MockTransport(handle))
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -67,7 +64,9 @@ async def test_registration_and_password_login(tmp_path, monkeypatch):
     async with session(tmp_path, monkeypatch) as (client, sent, db):
         assert (await client.get("/api/history")).status_code == 401
         assert (await client.get("/readyz")).status_code == 200
-        assert (await client.get("/")).headers["location"] == "/login"
+        for page in ("/", "/login", "/settings", "/docs", "/openapi.json"):
+            assert (await client.get(page)).status_code == 404
+        assert (await client.get("/api/auth/me")).status_code == 401
         assert (
             await client.post("/api/auth/send-code", headers={"origin": "https://bad.test"})
         ).status_code == 403
@@ -201,11 +200,10 @@ async def test_account_isolation(tmp_path, monkeypatch):
     from assistant.conversations.timeline import Timeline
     from web.accounts.account import ENDPOINTS, Account
     from web.accounts.worker import sweep
-    from web.application import app as server
 
     monkeypatch.setenv("LLM_API_KEY", "sitekey")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sitekey")
-    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+    async with session(tmp_path, monkeypatch) as (
         client,
         sent,
         db,
@@ -255,15 +253,13 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
-    from starlette.responses import JSONResponse
-
-    from web.application import app as server
+    from fastapi.responses import JSONResponse
 
     monkeypatch.setattr("web.onboarding.profile.test_embedding", AsyncMock())
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
-    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+    async with session(tmp_path, monkeypatch) as (
         client,
         sent,
         _db,
@@ -307,7 +303,6 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
     from langchain_core.messages import AIMessage
 
     from web.accounts.account import ENDPOINTS
-    from web.application import app as server
 
     started, release = asyncio.Event(), asyncio.Event()
 
@@ -358,7 +353,7 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
-    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+    async with session(tmp_path, monkeypatch) as (
         client,
         sent,
         _db,
@@ -395,9 +390,8 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
 
 async def test_reset_isolated_per_account(tmp_path, monkeypatch):
     from web.accounts.account import Account
-    from web.application import app as server
 
-    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+    async with session(tmp_path, monkeypatch) as (
         client,
         sent,
         db,
@@ -445,7 +439,6 @@ async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch)
     from unittest.mock import AsyncMock
 
     from web.accounts.account import ENDPOINTS, Account
-    from web.application import app as server
     from web.onboarding import profile
 
     monkeypatch.setenv("LLM_API_KEY", "cli-only")
@@ -460,12 +453,12 @@ async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch)
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
-    async with session(tmp_path, monkeypatch, server.create_app(None, root=tmp_path)) as (
+    async with session(tmp_path, monkeypatch) as (
         client,
         sent,
         db,
     ):
-        assert (await client.get("/settings")).headers["location"] == "/login?next=settings"
+        assert (await client.get("/api/auth/me")).status_code == 401
         await register(client, sent, "site@example.org")
         uid = (await client.get("/api/auth/me")).json()["uid"]
         client.headers["X-Account"] = uid
@@ -477,7 +470,7 @@ async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch)
             "BINDINGS": {"INTENT": "old"},
         }
         account.save(old)
-        assert (await client.get("/settings")).is_success
+        assert (await client.get("/settings")).status_code == 404
         assert set((await client.get("/api/settings")).json()) == {"LLM", "EMBEDDING", "RERANK"}
         assert (await client.get("/api/providers")).json() == {"bindings": {}, "providers": []}
         for body in ({"reset": True}, {"provider": "old", "model": "user"}):

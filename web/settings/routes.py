@@ -1,4 +1,5 @@
-from starlette.responses import JSONResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Conflict
@@ -15,8 +16,13 @@ from web.onboarding import profile
 from web.settings import embedding, providers
 from web.settings.models import change_settings, public_settings
 
+router = APIRouter(tags=["settings"])
 
-async def tavily(request):
+
+@router.head("/api/tavily", include_in_schema=False)
+@router.get("/api/tavily")
+@router.put("/api/tavily")
+async def tavily(request: Request):
     account = request.state.account
     config_lock = request.state.config_lock
     async with config_lock:
@@ -41,7 +47,13 @@ async def tavily(request):
         return JSONResponse({"enabled": bool(search.key(saved))})
 
 
-async def providers_endpoint(request):
+@router.head("/api/providers", include_in_schema=False)
+@router.get("/api/providers")
+@router.post("/api/providers")
+@router.post("/api/providers/detect")
+@router.put("/api/providers/{identifier}")
+@router.delete("/api/providers/{identifier}")
+async def providers_endpoint(request: Request):
     account = request.state.account
     config_lock = request.state.config_lock
     async with config_lock:
@@ -75,7 +87,10 @@ async def providers_endpoint(request):
         return JSONResponse(providers.listing(saved))
 
 
-async def test_model(request):
+@router.post("/api/settings/LLM/test")
+@router.post("/api/settings/EMBEDDING/test")
+@router.post("/api/settings/RERANK/test")
+async def test_model(request: Request):
     path = request.url.path
     account = request.state.account
     directory = request.state.directory
@@ -163,7 +178,10 @@ async def test_model(request):
         return JSONResponse(profile.view(web_settings(saved)))
 
 
-async def settings(request):
+@router.head("/api/settings", include_in_schema=False)
+@router.get("/api/settings")
+@router.post("/api/settings/{group}")
+async def settings(request: Request):
     account = request.state.account
     directory = request.state.directory
     uid = request.state.uid

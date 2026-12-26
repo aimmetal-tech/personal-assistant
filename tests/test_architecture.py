@@ -1,10 +1,13 @@
 """Public contracts captured on 83d5d9e, independent of package locations."""
 
 import ast
+import asyncio
 import hashlib
 import json
 from contextlib import closing
 from pathlib import Path
+
+import httpx
 
 from assistant.agent.webtools import web_tools
 from assistant.conversations.timeline import Timeline
@@ -20,15 +23,27 @@ def fingerprint(value):
 
 async def test_routes_and_tool_schemas(tmp_path):
     app = server.create_app("localhost")
-    routes = {r.path: sorted(r.methods) for r in app.routes if hasattr(r, "methods")}
+    expected = json.loads((ROOT / "tests/http_contract.json").read_text(encoding="utf8"))
+    schema = app.openapi()["paths"]
+    operations = {
+        path: sorted(method.upper() for method in methods)
+        for path, methods in schema.items()
+        if path.startswith("/api/") and path != "/api/auth/me"
+    }
+    assert operations == {
+        path.replace(":int", ""): [m for m in methods if m != "HEAD"]
+        for path, methods in expected.items()
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+    ) as client:
+        for path, methods in expected.items():
+            if "HEAD" in methods:
+                url = path.replace("{trace_id:int}", "1").replace("{fid}", "file")
+                assert (await client.head(url)).status_code == 403, path
     tools = await make_server(tmp_path / "tools.sqlite", settings={}).list_tools()
     with closing(Timeline(tmp_path)) as t:
         specs = {k: v.args for k, v in web_tools(t, {"TAVILY_DISABLED": True}).items()}
-    assert (
-        len(routes) == 31
-        and fingerprint(routes)
-        == "90c3273331d80c3d1ba7a0f087ad99a0cc0969d30ccbfc537caa2e910fa43028"
-    )
     assert (
         len(tools) == 9
         and fingerprint({t.name: t.inputSchema for t in tools})
@@ -53,31 +68,37 @@ def test_storage_scope():
 
 
 async def test_event_queue_is_per_instance_and_resyncs_after_overflow(tmp_path, monkeypatch):
-    from starlette.requests import Request
-
     from web.accounts import account
 
     monkeypatch.setattr(account, "PROFILE", tmp_path)
     app = server.create_app("localhost")
     other = server.create_app("localhost")
-    req = Request(
-        {
-            "app": app,
-            "type": "http",
-            "path": "/api/events",
-            "method": "GET",
-            "headers": [(b"x-assistant", b"web")],
-            "query_string": b"",
-        }
-    )
-    endpoint = next(r.endpoint for r in app.routes if r.path == "/api/events")
-    stream = (await endpoint(req)).body_iterator
+    frames = asyncio.Queue()
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "path": "/api/events",
+        "method": "GET",
+        "headers": [(b"host", b"localhost"), (b"x-assistant", b"web")],
+        "query_string": b"",
+    }
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(msg):
+        if msg["type"] == "http.response.start":
+            assert msg["status"] == 200
+            assert dict(msg["headers"])[b"content-type"].startswith(b"text/event-stream")
+        elif msg["type"] == "http.response.body" and msg.get("body"):
+            frames.put_nowait(msg["body"])
 
     async def event():
-        frame = await anext(stream)
+        frame = (await asyncio.wait_for(frames.get(), 3)).decode()
         assert frame.startswith("data: ") and frame.endswith("\n\n")
         return json.loads(frame[6:])
 
+    stream = asyncio.create_task(app(scope, receive, send))
     initial = await event()
     assert initial == {
         "type": "sync",
@@ -95,7 +116,8 @@ async def test_event_queue_is_per_instance_and_resyncs_after_overflow(tmp_path, 
     assert await event() == {"type": "index", "i": 64}
     app.state.events.publish(tmp_path, {"type": "reset"})
     assert await event() == {"type": "reset"}
-    assert await anext(stream, None) is None
+    await asyncio.wait_for(stream, 3)
+    assert frames.empty()
     assert not app.state.events.listeners
 
 
@@ -131,7 +153,7 @@ def test_feature_dependencies():
                             "subscriptions",
                             "_storage",
                         ], (path, target)
-                    if not rest or target in {"assistant.AssistantError", "web.STATIC"}:
+                    if not rest or target in {"assistant.AssistantError"}:
                         continue
                     dep = rest.split(".")[0]
                     assert (ROOT / top / dep / "__init__.py").exists(), (path, target)

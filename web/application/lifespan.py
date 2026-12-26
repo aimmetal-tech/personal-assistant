@@ -26,7 +26,7 @@ def owners(root):
 async def lifespan(app):
     state = app.state
     load_users = partial(owners, state.root)
-    async with storage(state.root):
+    async with storage(state):
         worker = asyncio.create_task(scheduler(load_users, state.digests.run))
         indexer = asyncio.create_task(state.indexes.index_loop(load_users))
         try:
@@ -39,9 +39,11 @@ async def lifespan(app):
 
 
 @asynccontextmanager
-async def storage(root):
+async def storage(state):
+    root = state.root
     if root is not None:
-        with exclusive(root, "web"):
+        with exclusive(root, "web"), closing(database(root)) as db:
+            state.db = db
             yield
         return
     with exclusive(account_config.PROFILE, "web"):

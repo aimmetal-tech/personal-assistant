@@ -14,16 +14,16 @@ from unittest.mock import patch
 import httpx
 import uvicorn
 from cryptography.fernet import Fernet
+from fastapi.responses import JSONResponse
 from langchain_core.messages import AIMessage
-from starlette.responses import JSONResponse
 
 from assistant.conversations.timeline import Timeline
 from web.application.app import create_app
 from web.auth.database import database
-from web.auth.portal import portal
 
 PORT = int(os.environ.get("PREVIEW_PORT", "8766"))
-LOCAL = f"http://127.0.0.1:{PORT}"
+FRONTEND_PORT = int(os.getenv("PREVIEW_FRONTEND_PORT", "3000"))
+LOCAL = f"http://127.0.0.1:{FRONTEND_PORT}"
 code = ContextVar("preview", default=None)
 
 
@@ -32,7 +32,7 @@ def mock(req):
         return httpx.Response(200, json={"success": True, "hostname": "preview.test"})
     assert req.url.host == "api.resend.com"
     message = json.loads(req.content)
-    code.set(re.search(r"[0-9]{6}", message["text"])[0])
+    code.get()["preview"] = re.search(r"[0-9]{6}", message["text"])[0]
     return httpx.Response(200)
 
 
@@ -119,10 +119,9 @@ def serve(root):
         RESEND_FROM="preview@example.com",
         RESEND_API_KEY="preview",
     )
-    app = portal(
-        root,
-        "https://preview.test",
-        create_app(None, root=root),
+    app = create_app(
+        root=root,
+        origin="https://preview.test",
         transport=httpx.MockTransport(mock),
     )
 
@@ -131,7 +130,7 @@ def serve(root):
             return await app(scope, receive, send)
         headers = dict(scope["headers"])
         if (
-            headers[b"host"] != LOCAL[7:].encode()
+            headers[b"host"] not in (LOCAL[7:].encode(), f"127.0.0.1:{PORT}".encode())
             or headers.get(b"origin", LOCAL.encode()) != LOCAL.encode()
         ):
             return await JSONResponse({}, 403)(scope, receive, send)
@@ -139,26 +138,24 @@ def serve(root):
         if b"origin" in headers:
             headers[b"origin"] = b"https://preview.test"
         scope["headers"] = list(headers.items())
-        await app(scope, receive, send)
+        if scope["path"] != "/api/auth/send-code":
+            return await app(scope, receive, send)
+        # Keep the preview code local to this synthetic email transaction.
+        delivered = {}
+        token = code.set(delivered)
 
-    # Only the mock delivery route includes the locally generated code.
-    for route in app.routes:
-        if getattr(route, "path", "") == "/api/auth/{action}":
-            original = route.app
+        async def output(msg):
+            if delivered and msg["type"] == "http.response.start":
+                msg["headers"] = [(k, v) for k, v in msg["headers"] if k != b"content-length"]
+            elif delivered and msg["type"] == "http.response.body" and msg.get("body"):
+                msg["body"] = json.dumps({"sent": True, **delivered}).encode()
+            await send(msg)
 
-            async def capture(scope, receive, send, original=original):
-                async def output(msg):
-                    if code.get() and msg["type"] == "http.response.start":
-                        msg["headers"] = [
-                            (k, v) for k, v in msg["headers"] if k != b"content-length"
-                        ]
-                    elif code.get() and msg["type"] == "http.response.body":
-                        msg["body"] = json.dumps({"sent": True, "preview": code.get()}).encode()
-                    await send(msg)
+        try:
+            await app(scope, receive, output)
+        finally:
+            code.reset(token)
 
-                await original(scope, receive, output)
-
-            route.app = capture
     # Loopback preview may resolve providers through a local Fake-IP proxy.
     with (
         patch("assistant.network.outbound.public_ip", lambda address: True),

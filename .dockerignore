@@ -8,13 +8,3 @@ assistant/**
 !web/
 web/**
 !web/**/*.py
-!frontend/
-frontend/**
-!frontend/package.json
-!frontend/pnpm-lock.yaml
-!frontend/vite.config.ts
-!frontend/tsconfig.json
-!frontend/index.html
-!frontend/src/
-!frontend/src/**
-frontend/src/**/*.test.ts

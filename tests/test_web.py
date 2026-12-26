@@ -6,8 +6,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi.responses import JSONResponse
 from langchain_core.messages import AIMessage
-from starlette.responses import JSONResponse
 
 from assistant.conversations.timeline import Timeline, exclusive, today
 from assistant.insights import intent
@@ -205,16 +205,19 @@ async def test_web_onboarding(browser, monkeypatch):
 
 
 async def test_local_only(browser):
-    import re
-
-    html = (await browser.get("/")).text
-    assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
-    assert any(a.endswith(".js") for a in assets)
-    for path in ("/", *assets):
-        response = await browser.get(path)
-        assert response.status_code == 200
-        assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
-    for path in ("/config.json", "/server.py", "/.local/profile/tools.sqlite"):
+    response = await browser.get("/api/auth/me")
+    assert response.status_code == 200 and response.json() is None
+    assert (await browser.get("/readyz")).json() == {"ok": True}
+    assert (await browser.get("/openapi.json")).status_code == 200
+    for path in (
+        "/",
+        "/settings",
+        "/login",
+        "/assets/index.js",
+        "/config.json",
+        "/server.py",
+        "/.local/profile/tools.sqlite",
+    ):
         assert (await browser.get(path)).status_code == 404
     for headers in (
         {"Origin": "https://other.invalid"},

@@ -18,7 +18,7 @@ digital-assistant/
 ├── web/
 │   ├── __init__.py
 │   ├── accounts/  __main__.py, account.py, worker.py
-│   ├── application/  app.py, lifespan.py, startup.py
+│   ├── application/  app.py, dependencies.py, exceptions.py, lifespan.py, startup.py
 │   ├── auth/  database.py, portal.py
 │   ├── chat/  events.py, routes.py, runtime.py
 │   ├── conversations/  routes.py, titles.py
@@ -28,8 +28,7 @@ digital-assistant/
 │   ├── onboarding/  profile.py, routes.py
 │   ├── reset/  reset.py
 │   ├── settings/  embedding.py, models.py, providers.py, routes.py
-│   ├── subscriptions/  routes.py, scheduler.py
-│   └── dist/  前端构建产物
+│   └── subscriptions/  routes.py, scheduler.py
 ├── assistant/
 │   ├── __init__.py, __main__.py
 │   ├── agent/  execution.py, graph.py, webtools.py
@@ -82,8 +81,8 @@ uv run --locked ruff format --check .
 ```
 
 - 完整 Office 验收先将 `OFFICE_RENDER_URL` 指向独立 Gotenberg，再跑后端和浏览器测试。未配置时实际转换场景跳过。
-- `uv run --locked python -m tests.preview` 在 8766 启动隔离预览，模拟连接、问候和命名回复。设置 `PREVIEW_FIXTURES=1` 注入合成历史。浏览器测试使用 18766 无默认和 18767 统一模型两套预览。
-- `uv run web` 打开本机网页，`uv run --locked python -m assistant` 启动终端，两者共用 `.local/profile/`。另开终端运行 `uv run memory-worker` 启动后台整理。
+- `uv run --locked python -m tests.preview` 启动隔离 API 预览，模拟连接、问候和命名回复。设置 `PREVIEW_FIXTURES=1` 注入合成历史。浏览器测试使用 18766/19766 无默认和 18767/19767 统一模型两套前后端预览。
+- `uv run web` 只启动本机 FastAPI（8000），`uv run --locked python -m assistant` 启动终端，两者共用 `.local/profile/`。另开终端运行 `uv run memory-worker` 启动后台整理。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`，stdout 仅用于 MCP 协议。
 - 每轮功能闭环执行相关测试、Lint、格式检查和 Codex 子智能体代码审核，修复后复验。提交前检查 `git status --short`、`git diff`、`git diff --cached`，只提交本轮文件，采用 Conventional Commits。必要检查受阻时记录阻碍和未验证项。
 

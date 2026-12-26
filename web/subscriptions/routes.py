@@ -2,7 +2,8 @@ from contextlib import (
     closing,
 )
 
-from starlette.responses import JSONResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Timeline
@@ -13,8 +14,16 @@ from assistant.models.settings import (
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import delivery
 
+router = APIRouter(tags=["subscriptions"])
 
-async def manage(request):
+
+@router.head("/api/subscriptions", include_in_schema=False)
+@router.get("/api/subscriptions")
+@router.post("/api/subscriptions")
+@router.put("/api/subscriptions")
+@router.patch("/api/subscriptions")
+@router.post("/api/subscriptions/digest")
+async def manage(request: Request):
     path = request.url.path
     uid = request.state.uid
     account = request.state.account

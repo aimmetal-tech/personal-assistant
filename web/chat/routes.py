@@ -5,7 +5,8 @@ from contextlib import (
 )
 from uuid import UUID
 
-from starlette.responses import JSONResponse, StreamingResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from assistant import AssistantError
 from assistant.agent.graph import assistant
@@ -23,6 +24,8 @@ from assistant.models.settings import (
 )
 from web.accounts import account as account_config
 from web.onboarding import profile
+
+router = APIRouter(tags=["chat"])
 
 
 async def chat(timeline, source, text, settings, account=None):
@@ -77,7 +80,8 @@ async def chat(timeline, source, text, settings, account=None):
     return JSONResponse(body)
 
 
-async def send(request):
+@router.post("/api/chat")
+async def send(request: Request):
     directory = request.state.directory
     account = request.state.account
     uid = request.state.uid
@@ -190,7 +194,9 @@ async def send(request):
         events.publish(directory, {"type": "sync", "history": cid})
 
 
-async def stream(request):
+@router.head("/api/events", include_in_schema=False)
+@router.get("/api/events")
+async def stream(request: Request):
     uid = request.state.uid
     directory = request.state.directory
     events = request.app.state.events

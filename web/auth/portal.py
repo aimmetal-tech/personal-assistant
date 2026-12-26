@@ -7,18 +7,12 @@ import os
 import re
 import secrets
 import time
-from contextlib import asynccontextmanager, closing
 from uuid import uuid4
 
 import httpx
 from cryptography.fernet import Fernet
-from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import FileResponse, JSONResponse, RedirectResponse
-from starlette.routing import Mount, Route
-
-from web import STATIC
-from web.auth.database import database
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import JSONResponse
 
 COOKIE = "__Host-assistant"
 
@@ -42,7 +36,8 @@ def password_hash(password, salt):
     )
 
 
-def portal(root, origin, application, *, transport=None):
+def install(app: FastAPI, origin, *, transport=None):
+    router = APIRouter(prefix="/api/auth", tags=["auth"])
     host = httpx.URL(origin).host
     if not host or origin != f"https://{host}":
         raise ValueError("PUBLIC_ORIGIN 必须是 HTTPS 站点根地址，不带末尾斜杠")
@@ -55,14 +50,6 @@ def portal(root, origin, application, *, transport=None):
     if not all((secret, site, turnstile, sender, resend)):
         raise ValueError("登录服务配置不完整")
     password_workers = asyncio.Semaphore(2)
-
-    @asynccontextmanager
-    async def lifespan(app):
-        root.mkdir(parents=True, exist_ok=True)
-        with closing(database(root)) as db:
-            app.state.db = db
-            async with application.router.lifespan_context(application):
-                yield
 
     def code_digest(email, code):
         return hmac.digest(secret, f"otp:{email}:{code}".encode(), "sha256")
@@ -124,9 +111,13 @@ def portal(root, origin, application, *, transport=None):
         )
         return response
 
-    async def auth(request):
+    @router.post("/send-code")
+    @router.post("/login")
+    @router.post("/register")
+    @router.post("/logout")
+    async def auth(request: Request):
         db = app.state.db
-        action = request.path_params["action"]
+        action = request.url.path.rsplit("/", 1)[1]
         if action == "logout":
             if request.headers.get("x-account") != request.state.uid:
                 return error("登录账号已变更，请刷新", 401)
@@ -150,8 +141,6 @@ def portal(root, origin, application, *, transport=None):
                 return await send(db, email, data.get("token"), ip)
             except (httpx.HTTPError, ValueError):
                 return error("验证服务暂时不可用，请稍后重试", 503)
-        if action not in {"login", "register"}:
-            return error("接口不存在", 404)
         invalid_password = "邮箱或密码错误" if action == "login" else "密码须为 15 至 128 个字符"
         password = data.get("password")
         if not isinstance(password, str) or not 15 <= len(password) <= 128:
@@ -210,10 +199,9 @@ def portal(root, origin, application, *, transport=None):
                 )
             return start_session(db, request, uid, email)
 
-    async def login(request):
-        return FileResponse(STATIC / "index.html")
-
-    async def me(request):
+    @router.head("/me", include_in_schema=False)
+    @router.get("/me")
+    async def me(request: Request):
         return JSONResponse(
             {
                 "email": request.state.email,
@@ -222,28 +210,13 @@ def portal(root, origin, application, *, transport=None):
             }
         )
 
-    async def config(request):
+    @router.head("/config", include_in_schema=False)
+    @router.get("/config")
+    async def config():
         return JSONResponse({"siteKey": site})
 
-    async def health(request):
-        if request.url.path == "/readyz":
-            app.state.db.execute("SELECT id FROM users LIMIT 1")
-        return JSONResponse({"ok": True})
-
-    app = Starlette(
-        lifespan=lifespan,
-        routes=[
-            Route("/healthz", health),
-            Route("/readyz", health),
-            Route("/login", login),
-            Route("/api/auth/config", config),
-            Route("/api/auth/me", me),
-            Route("/api/auth/{action}", auth, methods=["POST"]),
-            Mount("/", app=application),
-        ],
-    )
+    app.include_router(router)
     public = {
-        "/login",
         "/healthz",
         "/readyz",
         "/api/auth/config",
@@ -252,6 +225,7 @@ def portal(root, origin, application, *, transport=None):
         "/api/auth/login",
     }
 
+    @app.middleware("http")
     async def secure(request, call_next):
         path = request.url.path
         if request.headers.get("host") != host or request.headers.get("origin", origin) != origin:
@@ -261,31 +235,17 @@ def portal(root, origin, application, *, transport=None):
         ):
             return error("请从本站访问", 403)
         request.state.session = digest(request.cookies.get(COOKIE, ""))
-        if path not in public and not path.startswith("/assets/"):
+        if path.startswith("/api/") and path not in public:
             row = app.state.db.execute(
                 """SELECT id,email,enabled FROM users JOIN sessions ON users.id=sessions.user
                 WHERE digest=? AND expires>?""",
                 (request.state.session, int(time.time())),
             ).fetchone()
             if not row:
-                return (
-                    RedirectResponse(
-                        "/login?next=settings" if path == "/settings" else "/login",
-                        headers={"Cache-Control": "no-store"},
-                    )
-                    if path in ("/", "/settings")
-                    else error("请重新登录", 401)
-                )
+                return error("请重新登录", 401)
             request.state.uid, request.state.email, request.state.enabled = row
             request.state.accounts = app.state.db
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; "
-            "style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"
-        )
         return response
-
-    app.add_middleware(BaseHTTPMiddleware, dispatch=secure)
-    return app

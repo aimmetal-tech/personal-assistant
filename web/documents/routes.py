@@ -3,15 +3,27 @@ from contextlib import (
     closing,
 )
 
-from starlette.responses import FileResponse, JSONResponse, Response
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Timeline
 from assistant.documents import files
 from assistant.documents.office import preview
 
+router = APIRouter(tags=["documents"])
 
-async def files_endpoint(request):
+
+@router.post("/api/files")
+@router.head("/api/files/{fid}", include_in_schema=False)
+@router.get("/api/files/{fid}")
+@router.head("/api/files/{fid}/download", include_in_schema=False)
+@router.get("/api/files/{fid}/download")
+@router.head("/api/files/{fid}/preview", include_in_schema=False)
+@router.get("/api/files/{fid}/preview")
+@router.head("/api/files/{fid}/versions", include_in_schema=False)
+@router.get("/api/files/{fid}/versions")
+async def files_endpoint(request: Request):
     path = request.url.path
     directory = request.state.directory
     cid = request.query_params.get("conversation_id", "main")
