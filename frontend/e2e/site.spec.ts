@@ -536,6 +536,9 @@ test("independent side conversations and retry", async ({ page }) => {
   await click("发送");
   await expect.poll(() => ids.length).toBe(2);
   expect(ids[0]).toBe(ids[1]);
+  // Wait for the failed retry to restore the draft and focus before opening the menu.
+  await expect(input).toHaveValue("待办");
+  await expect(input).toBeFocused();
   await click("管理模拟主题");
   await click("重命名");
   await page.getByLabel("旁聊标题").fill("旅行");
@@ -882,6 +885,7 @@ test("reset clears the account assistant and repeats onboarding once", async ({
   await expect(page.getByLabel("你的称呼")).toHaveValue("小明");
   await click("重置夸夸");
   await click("确认重置");
+  await expect(page).toHaveURL("/");
   await expect(page.getByLabel("你的称呼")).toHaveValue("");
   await guide(page, true);
   await expect(
@@ -916,8 +920,12 @@ test("agent badge cycles at rest and opens a personal introduction", async ({
   await page.clock.fastForward(21000);
   await expect(badge).toContainText("发会儿呆");
   await page.getByRole("textbox", { name: "消息" }).fill("一起聊聊");
+  const thinking = page.waitForFunction(
+    (button) => button.textContent?.includes("思考中"),
+    await badge.elementHandle(),
+  );
   await page.getByLabel("发送", { exact: true }).click();
-  await expect(badge).toContainText("思考中");
+  await thinking;
   await expect(page.getByRole("log")).toContainText("收到：一起聊聊");
   await expect(badge).toContainText("发会儿呆");
 });

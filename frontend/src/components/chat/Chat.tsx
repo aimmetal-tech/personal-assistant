@@ -172,7 +172,8 @@ export function Chat(props: Props) {
     () =>
       subscribe<ChatEvent>((event) => {
         if (event.type === "reset") {
-          location.reload();
+          // The reset event can arrive before the settings request completes.
+          location.replace("/");
           return;
         }
         if (event.type === "index") {

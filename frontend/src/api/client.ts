@@ -48,7 +48,11 @@ export function subscribe<T>(
         headers: { ...headers(), Accept: "text/event-stream" },
         signal: controller.signal,
       });
-      if (response.status === 401 || response.status === 409) {
+      if (response.status === 409) {
+        location.replace("/");
+        return;
+      }
+      if (response.status === 401) {
         location.reload();
         return;
       }
@@ -113,7 +117,7 @@ export async function api<T>(
   if (!response.headers.get("content-type")?.includes("application/json"))
     throw new ApiError("服务暂时不可用");
   const json = await response.json();
-  if (response.status === 409 && json.reset) location.reload();
+  if (response.status === 409 && json.reset) location.replace("/");
   if (!response.ok) throw new ApiError(json.error || "请求失败", json.pending);
   return json;
 }
