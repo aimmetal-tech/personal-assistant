@@ -63,7 +63,10 @@ digital-assistant/
 │   └── dao.py                合成数据准备与存储测量
 ├── docs/                    设计、交接、验收、部署与脱敏结果
 │   └── DEVELOPMENT.md       命令行、开发验收与评测复现
-├── deploy/, Dockerfile      容器、网关、订阅服务、发布与备份
+├── Dockerfile              独立后端与迁移镜像
+├── deploy/                 网关、订阅服务和 Office 渲染
+│   ├── compose.yaml         前端、API、Worker、迁移任务及 PostgreSQL
+│   ├── scripts/             安装、发布、备份与独立演练
 │   └── postgres/init.sh      创建 da_app 非管理角色与向量扩展
 ├── .github/workflows/       CI、发布与回滚
 ├── pyproject.toml, uv.lock  Python 3.12 与依赖锁
@@ -74,7 +77,8 @@ digital-assistant/
 ## 生产部署
 
 - `deploy/scripts/remote.sh` 仅从 production 部署步骤读取仓库 Secret `ENV_FILE`，经 SSH 标准输入交给受限 `deploy.sh`。非空时整组覆盖 12 个站点变量，服务器 `.env` 保持原样，`active.site` 仅供失败恢复。首次安装与手动回滚见部署说明。
-- 在隔离 Linux 环境执行 `bash deploy/scripts/rehearse.sh`，模拟 SSH、Docker 和 HTTP，验证配置传输、恢复、版本保留和 SQLite 备份。
+- 发布以同一版本的前端和后端摘要成对切换。旧站首次切换需先停写、校验 SQLite 离线导入，再按部署说明批准该镜像对。开写后只允许回退到相同 Alembic revision 的 PostgreSQL 版本，或向前修复。
+- 在隔离 Linux 环境执行 `bash deploy/scripts/rehearse.sh` 验证停写、配置传输、回退及版本保留。用 `bash deploy/scripts/smoke.sh backend:check frontend:check` 验证临时 Compose、备份和冷恢复。定时备份与部署共用锁，写入进程停止后成对归档数据库和附件。
 
 ## 安装、验证与启动
 

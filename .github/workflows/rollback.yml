@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 已成功发布并保留的版本，如 v1.0.0
+        description: 已成功发布并保留的版本，如 v1.0.0 (PostgreSQL)
         required: true
         type: string
 permissions:

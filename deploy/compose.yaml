@@ -13,7 +13,8 @@ x-site-models: &site-models
   SITE_DASHSCOPE_INTENT_MODEL: ${SITE_DASHSCOPE_INTENT_MODEL:-}
 
 x-service: &service
-  image: ${APP_IMAGE:?set APP_IMAGE}
+  init: true
+  image: ${BACKEND_IMAGE:?set BACKEND_IMAGE}
   restart: unless-stopped
   user: "10001:10001"
   read_only: true
@@ -29,12 +30,58 @@ x-service: &service
       max-file: "3"
 
 services:
-  web:
+  frontend:
+    init: true
+    image: ${FRONTEND_IMAGE:?set FRONTEND_IMAGE}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
+      API_ORIGIN: http://backend:8080
+      TRUSTED_PROXY: ${TRUSTED_PROXY:?set Docker bridge gateway IP}
+    ports: ["127.0.0.1:8080:3000"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/readyz',{headers:{host:new URL(process.env.PUBLIC_ORIGIN).host}},r=>process.exit(r.statusCode===200?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  postgres:
+    image: pgvector/pgvector:pg18-bookworm@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: assistant
+      POSTGRES_USER: da_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-assistant.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U da_owner -d assistant"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  migrate:
+    image: ${BACKEND_IMAGE:?}
+    profiles: [ops]
+    command: [alembic, upgrade, head]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql+psycopg://da_owner:${POSTGRES_PASSWORD:?}@postgres:5432/assistant
+    depends_on:
+      postgres:
+        condition: service_healthy
+  backend:
     <<: *service
     networks: [default, feeds, documents]
     mem_limit: 4g
     environment:
       <<: *site-models
+      DATABASE_URL: postgresql+psycopg://da_app:${APP_DB_PASSWORD:?}@postgres:5432/assistant
       OFFICE_RENDER_URL: ${OFFICE_RENDER_URL:-}
       RSSHUB_URL: ${RSSHUB_URL:-}
       RSSHUB_KEY: ${RSSHUB_KEY:-}
@@ -46,7 +93,9 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:?}
       RESEND_FROM: ${RESEND_FROM:?}
       OPENBLAS_NUM_THREADS: "1"
-    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -65,10 +114,11 @@ services:
     command: [python, -m, web.accounts]
     environment:
       <<: *site-models
+      DATABASE_URL: postgresql+psycopg://da_app:${APP_DB_PASSWORD:?}@postgres:5432/assistant
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?}
       OPENBLAS_NUM_THREADS: "1"
     depends_on:
-      web:
+      backend:
         condition: service_healthy
     healthcheck:
       test: ["CMD","python","-c","import time,os,sys;sys.exit(time.time()-os.stat('/tmp/worker.heartbeat').st_mtime>600)"]
@@ -91,3 +141,6 @@ networks:
   feeds:
     name: ${FEED_NETWORK:-${COMPOSE_PROJECT_NAME}-feeds}
     external: ${FEED_EXTERNAL:-false}
+
+volumes:
+  pgdata:

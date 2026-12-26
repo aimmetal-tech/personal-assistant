@@ -29,10 +29,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Build Linux image with locked Vite frontend
-        run: docker build --platform linux/amd64 --provenance=false -t kuakua:check .
-      - run: bash deploy/scripts/smoke.sh kuakua:check
-      - run: docker save kuakua:check | gzip -1 > "${RUNNER_TEMP}/image.tar.gz"
+      - name: Build Linux images
+        run: |
+          docker build --platform linux/amd64 --provenance=false -t backend:check .
+          docker build --platform linux/amd64 --provenance=false -t frontend:check frontend
+      - run: bash deploy/scripts/smoke.sh backend:check frontend:check
+      - run: docker save backend:check frontend:check | gzip -1 > "${RUNNER_TEMP}/image.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-amd64
@@ -40,6 +42,9 @@ jobs:
           retention-days: 1
   publish:
     needs: build
+    outputs:
+      backend: ${{ steps.push.outputs.backend }}
+      frontend: ${{ steps.push.outputs.frontend }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: production
@@ -49,7 +54,6 @@ jobs:
     env:
       REGISTRY: swr.cn-north-4.myhuaweicloud.com
       VERSION: ${{ github.ref_name }}
-      ACTION: release
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -58,7 +62,8 @@ jobs:
         with:
           name: linux-amd64
           path: ${{ runner.temp }}
-      - name: Push tested image and capture digest
+      - name: Push tested images and capture digests
+        id: push
         env:
           SWR_USERNAME: ${{ secrets.SWR_USERNAME }}
           SWR_PASSWORD: ${{ secrets.SWR_PASSWORD }}
@@ -70,15 +75,34 @@ jobs:
           trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
           docker load -i "$RUNNER_TEMP/image.tar.gz"
           printf '%s' "$SWR_PASSWORD" | docker login "$REGISTRY" -u "$SWR_USERNAME" --password-stdin
-          repo="$REGISTRY/kuakua/digital-assistant"
-          docker tag kuakua:check "$repo:sha-$GITHUB_SHA"
-          docker tag kuakua:check "$repo:$VERSION"
-          docker push "$repo:sha-$GITHUB_SHA"
-          docker push "$repo:$VERSION" | tee "$RUNNER_TEMP/push.log"
-          digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/push.log" | tail -1)
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          echo "DIGEST=$digest" >> "$GITHUB_ENV"
-          echo "$VERSION $digest" >> "$GITHUB_STEP_SUMMARY"
+          for service in backend frontend; do
+            repo="$REGISTRY/kuakua/digital-assistant-$service"
+            docker tag "$service:check" "$repo:sha-$GITHUB_SHA"
+            docker tag "$service:check" "$repo:$VERSION"
+            docker push "$repo:sha-$GITHUB_SHA"
+            docker push "$repo:$VERSION" | tee "$RUNNER_TEMP/push.log"
+            digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/push.log" | tail -1)
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            echo "$service=$digest" >> "$GITHUB_OUTPUT"
+            echo "$VERSION $service $digest" >> "$GITHUB_STEP_SUMMARY"
+          done
+  deploy:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    env:
+      ACTION: release
+      VERSION: ${{ github.ref_name }}
+      BACKEND_DIGEST: ${{ needs.publish.outputs.backend }}
+      FRONTEND_DIGEST: ${{ needs.publish.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Run restricted deployment
         env:
           ENV_FILE: ${{ secrets.ENV_FILE }}

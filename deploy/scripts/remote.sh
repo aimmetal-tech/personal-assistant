@@ -17,7 +17,7 @@ if [[ -n $payload ]]; then
   ACTION="site:${#payload}:$ACTION"
 fi
 {
-  printf '%s %s %s %s\n' "$ACTION" "$VERSION" "${DIGEST:-}" "$template"
+  printf '%s %s %s %s %s\n' "$ACTION" "$VERSION" "${BACKEND_DIGEST:-}" "${FRONTEND_DIGEST:-}" "$template"
   printf '%s' "$payload"
 } |
   ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
