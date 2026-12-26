@@ -1,0 +1,116 @@
+{
+  "/api/assistant/reset": [
+    "POST"
+  ],
+  "/api/chat": [
+    "POST"
+  ],
+  "/api/context/traces": [
+    "DELETE",
+    "GET",
+    "HEAD"
+  ],
+  "/api/context/traces/{trace_id:int}": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/conversations": [
+    "GET",
+    "HEAD",
+    "POST"
+  ],
+  "/api/conversations/{cid}": [
+    "DELETE",
+    "PATCH"
+  ],
+  "/api/events": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/files": [
+    "POST"
+  ],
+  "/api/files/{fid}": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/files/{fid}/download": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/files/{fid}/preview": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/files/{fid}/versions": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/history": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/index/status": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/onboarding/complete": [
+    "POST"
+  ],
+  "/api/onboarding/greeting": [
+    "POST"
+  ],
+  "/api/profile": [
+    "GET",
+    "HEAD",
+    "PUT"
+  ],
+  "/api/providers": [
+    "GET",
+    "HEAD",
+    "POST"
+  ],
+  "/api/providers/detect": [
+    "POST"
+  ],
+  "/api/providers/{identifier}": [
+    "DELETE",
+    "PUT"
+  ],
+  "/api/settings": [
+    "GET",
+    "HEAD"
+  ],
+  "/api/settings/EMBEDDING/test": [
+    "POST"
+  ],
+  "/api/settings/LLM/test": [
+    "POST"
+  ],
+  "/api/settings/RERANK/test": [
+    "POST"
+  ],
+  "/api/settings/inspector": [
+    "GET",
+    "HEAD",
+    "PUT"
+  ],
+  "/api/settings/{group}": [
+    "POST"
+  ],
+  "/api/subscriptions": [
+    "GET",
+    "HEAD",
+    "PATCH",
+    "POST",
+    "PUT"
+  ],
+  "/api/subscriptions/digest": [
+    "POST"
+  ],
+  "/api/tavily": [
+    "GET",
+    "HEAD",
+    "PUT"
+  ]
+}

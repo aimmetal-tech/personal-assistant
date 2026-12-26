@@ -8,51 +8,52 @@
 
 ```text
 digital-assistant/
-|-- frontend/
-|   |-- src/                 React 入口、路由、主题、API 与 SSE
-|   |   `-- components/      登录、引导、聊天、文件预览与设置
-|   `-- e2e/                 Playwright 浏览器回归
-|-- web/
-|   |-- __init__.py
-|   |-- accounts/  __main__.py, account.py, worker.py
-|   |-- application/  app.py, lifespan.py, startup.py
-|   |-- auth/  database.py, portal.py
-|   |-- chat/  events.py, routes.py, runtime.py
-|   |-- conversations/  routes.py, titles.py
-|   |-- documents/  routes.py
-|   |-- inspection/  routes.py
-|   |-- memory/  routes.py, scheduler.py
-|   |-- onboarding/  profile.py, routes.py
-|   |-- reset/  reset.py
-|   |-- settings/  embedding.py, models.py, providers.py, routes.py
-|   |-- subscriptions/  routes.py, scheduler.py
-|   `-- dist/  前端构建产物
-|-- assistant/
-|   |-- __init__.py, __main__.py
-|   |-- agent/  execution.py, graph.py, webtools.py
-|   |-- checkpoints/  database.py, migrations.py
-|   |-- cli/  check.py, main.py
-|   |-- context/  compose.py, messages.py
-|   |-- conversations/  history.py, page.py, presentation.py, timeline.py
-|   |-- documents/  files.py, office/, skills/
-|   |-- insights/  evidence.py, intent.py, selection.py, worker.py
-|   |-- inspection/  traces.py
-|   |-- mcp_server/  __main__.py, client.py, server.py
-|   |-- memory/  backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
-|   |-- models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py
-|   |-- network/  outbound.py
-|   |-- retrieval/  indexing.py, lexical.py, ranking.py
-|   |-- search/  tavily.py
-|   `-- subscriptions/  _storage.py, catalog.py, delivery.py
-|-- tests/                   test_architecture.py 架构与契约、离线回归及 preview.py
-|-- evals/                   合成用例、对照实验、独立裁判与报告
-|-- docs/                    设计、交接、验收、部署与脱敏结果
-|   `-- DEVELOPMENT.md       命令行、开发验收与评测复现
-|-- deploy/, Dockerfile      容器、网关、订阅服务、发布与备份
-|-- .github/workflows/       CI、发布与回滚
-|-- pyproject.toml, uv.lock  Python 3.12 与依赖锁
-|-- .env.example             站点模型、意图分类与评测配置模板
-`-- .local/                  本机资料和评测运行数据，禁止提交
+├── frontend/
+│   ├── src/                 React 入口、路由、主题、API 与 SSE
+│   │   └── components/      登录、引导、聊天、文件预览与设置
+│   └── e2e/                 Playwright 浏览器回归
+├── web/
+│   ├── __init__.py
+│   ├── accounts/  __main__.py, account.py, worker.py
+│   ├── application/  app.py, lifespan.py, startup.py
+│   ├── auth/  database.py, portal.py
+│   ├── chat/  events.py, routes.py, runtime.py
+│   ├── conversations/  routes.py, titles.py
+│   ├── documents/  routes.py
+│   ├── inspection/  routes.py
+│   ├── memory/  routes.py, scheduler.py
+│   ├── onboarding/  profile.py, routes.py
+│   ├── reset/  reset.py
+│   ├── settings/  embedding.py, models.py, providers.py, routes.py
+│   ├── subscriptions/  routes.py, scheduler.py
+│   └── dist/  前端构建产物
+├── assistant/
+│   ├── __init__.py, __main__.py
+│   ├── agent/  execution.py, graph.py, webtools.py
+│   ├── checkpoints/  database.py, migrations.py
+│   ├── cli/  check.py, main.py
+│   ├── context/  compose.py, messages.py
+│   ├── conversations/  history.py, page.py, presentation.py, timeline.py
+│   ├── documents/  files.py, office/, skills/
+│   ├── insights/  evidence.py, intent.py, selection.py, worker.py
+│   ├── inspection/  traces.py
+│   ├── mcp_server/  __main__.py, client.py, server.py
+│   ├── memory/  backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
+│   ├── models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py
+│   ├── network/  outbound.py
+│   ├── retrieval/  indexing.py, lexical.py, ranking.py
+│   ├── search/  tavily.py
+│   └── subscriptions/  _storage.py, catalog.py, delivery.py
+├── tests/                   架构、离线回归与隔离预览
+│   └── http_contract.json    拆分前的业务 API 路径与方法
+├── evals/                   合成用例、对照实验、独立裁判与报告
+├── docs/                    设计、交接、验收、部署与脱敏结果
+│   └── DEVELOPMENT.md       命令行、开发验收与评测复现
+├── deploy/, Dockerfile      容器、网关、订阅服务、发布与备份
+├── .github/workflows/       CI、发布与回滚
+├── pyproject.toml, uv.lock  Python 3.12 与依赖锁
+├── .env.example             站点模型、意图分类与评测配置模板
+└── .local/                  本机资料和评测运行数据，禁止提交
 ```
 
 ## 生产部署
