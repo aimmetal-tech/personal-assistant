@@ -18,7 +18,7 @@ from assistant.checkpoints.do import WebStaleDO as Stale
 from assistant.checkpoints.do import WebTurnDO as Turn
 from assistant.conversations.dto import CompletedTurnDTO
 from assistant.database.base import values
-from assistant.database.session import next_id, session, touch
+from assistant.database.session import next_id, revision_query, session, touch
 from assistant.memory import dao as memory
 from assistant.memory.do import (
     ExclusionDO,
@@ -468,9 +468,12 @@ def invalid_sources(db, now):
 
 def current_objects(db):
     return db.execute(
-        select(ObjectLink.source, ObjectLink.object, ObjectLink.version).where(
-            ObjectLink.source.not_in(select(Stale.source))
-        )
+        select(
+            ObjectLink.source,
+            ObjectLink.object,
+            ObjectLink.version,
+            revision_query("tools").scalar_subquery().label("tools_revision"),
+        ).where(ObjectLink.source.not_in(select(Stale.source)))
     ).all()
 
 

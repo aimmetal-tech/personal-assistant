@@ -68,7 +68,6 @@ async def write(root, operation_id, request, mutate):
             return json.loads(prior["result"]), False
         result = mutate(db)
         db.add(OperationDO(operation_id=operation_id, request=payload, result=json.dumps(result)))
-        touch(db, "tools")
         return result, True
 
     async with async_session(root) as db:
@@ -86,6 +85,7 @@ def save(db, table, identifier=None, **fields):
         for key, value in fields.items():
             setattr(obj, key, value)
     db.flush()
+    touch(db, "tools")
     return values(obj)
 
 

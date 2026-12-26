@@ -59,7 +59,6 @@ def populate(root):
         save(db, "events", title="算法复习", day=DAY, start="10:00", minutes=60)
         save(db, "todos", title="动态规划复盘", event_id=1)
         save(db, "notes", title="动态规划错题", body="背包的状态转移")
-        touch(db, "tools")
 
 
 def test_sources_and_expiration(tmp_path):
@@ -252,7 +251,6 @@ async def test_worker_no_changes_and_failure_recovery(tmp_path, model):
         assert len(model.inputs) == 2
         with session(tmp_path) as db:
             save(db, "todos", 1, done=1)
-            touch(db, "tools")
         assert await worker.tick() == "idle"
         assert not read(tmp_path, select_rows(InsightDO))
 
@@ -264,7 +262,6 @@ async def test_mutation_in_flight_never_publishes(tmp_path, model):
     def change():
         with session(tmp_path) as db:
             save(db, "todos", 1, done=1)
-            touch(db, "tools")
 
     model.before_return = change
     with closing(Worker(tmp_path, lambda: NOW)) as worker:
@@ -371,7 +368,6 @@ async def test_live_supports_and_explanation(tmp_path, model, embeddings, router
         assert len(tl.last_advice()) == 1
         with session(tmp_path) as db:
             save(db, "todos", 1, done=1)
-            touch(db, "tools")
         assert "已变化" in await app.turn("为什么这样建议？", "web:main", DAY, source="r3")
         router.return_value = "chat"
         embeddings.embed.return_value = np.array([[1, 0]], dtype=np.float32)
@@ -549,7 +545,6 @@ async def test_advice_cannot_become_a_write_after_tool_loop(tmp_path, model, emb
                 assert "动态规划复盘" in messages[0].text
                 with session(tmp_path) as db:
                     save(db, "todos", 1, done=1)
-                    touch(db, "tools")
                 name, args = "todo_list", {}
             else:
                 assert "参考材料" not in messages[0].text
@@ -648,7 +643,6 @@ async def test_paired_suggestion(
         if completed:
             with session(root) as db:
                 save(db, "todos", 1, done=1)
-                touch(db, "tools")
         with (
             closing(Timeline(root)) as tl,
             closing(Memory(root, embeddings)) as mem,
@@ -717,7 +711,6 @@ async def test_named_project_keeps_its_own_advice(tmp_path, embeddings, monkeypa
             assert len(selected) == 1 and selected[0].conclusion.startswith("晨雾摄影")
         with session(tmp_path) as db:
             save(db, "todos", 1, done=1)
-            touch(db, "tools")
         assert not select(
             tl, "晨雾摄影布置完成了吗？请确认展架颜色。", vector, embeddings.identity, {}, now=NOW
         )

@@ -116,13 +116,16 @@ class Memory:
             return dao.revoked_sources(db)
 
     @staticmethod
-    def _active(db):
-        rows = dao.active_facts(db, time.time())
+    def _visible(db, rows):
         if not rows:
             return {}
         red = visibility(db)
         blocked = red["pending_turns"] | red["redacted_turns"]
         return {fid: row for fid, row in rows.items() if row["source"] not in blocked}
+
+    @staticmethod
+    def _active(db):
+        return Memory._visible(db, dao.active_facts(db, time.time()))
 
     def active(self):
         with session(self.root) as db:
@@ -240,13 +243,37 @@ class Memory:
         scores = candidates(corpus, query, vector, list(rows), vectors, labels)
         return rows, scores
 
-    def _recall_snapshot(self, db, query, vector, bm25_limit, vec_limit):
-        rows = self._active(db)
-        result = (
-            self._dual_channels(db, query, vector, rows, bm25_limit=bm25_limit, vec_limit=vec_limit)
-            if rows
-            else None
+    def _recall_snapshot(self, db, query, vector, bm25_limit, vec_limit, reuse=None):
+        if reuse is None:
+            rows = self._active(db)
+        else:
+            facts, revisions = dao.recall_facts(db, time.time())
+            rows = self._visible(db, facts)
+        if not rows:
+            if reuse is not None:
+                reuse.clear()
+            return {}, None
+        if reuse is not None:
+            # Reuse only channel scores. Visibility, time bounds and reranking stay live.
+            key = (
+                db.info["account_id"],
+                revisions,
+                tuple(rows),
+                query,
+                bm25_limit,
+                vec_limit,
+                self.client.identity if self.client is not None else None,
+                self.allow_migration,
+                (vector.shape, vector.dtype, vector.tobytes()) if vector is not None else None,
+            )
+            if key in reuse:
+                return rows, reuse[key]
+            reuse.clear()
+        result = self._dual_channels(
+            db, query, vector, rows, bm25_limit=bm25_limit, vec_limit=vec_limit
         )
+        if reuse is not None:
+            reuse[key] = result
         return rows, result
 
     async def hybrid_recall(
@@ -261,11 +288,12 @@ class Memory:
         final_limit: int = 5,
         semantic_threshold: float = 0.45,
         rerank_threshold: float = 0.25,
+        reuse=None,
     ) -> tuple[dict[int, dict], HybridResult]:
         """Line 1 recall: BM25 Top-50 ∪ Vector Top-50 -> RRF Top-20 -> optional Reranker -> Top-5."""
         async with async_session(self.root) as db:
             rows, channels = await db.run_sync(
-                self._recall_snapshot, query, vector, bm25_limit, vec_limit
+                self._recall_snapshot, query, vector, bm25_limit, vec_limit, reuse
             )
         if not rows:
             return {}, HybridResult([], [], "standard")

@@ -105,8 +105,12 @@ def touch(db, domain):
     next_id(db, "revision:" + domain)
 
 
+def revision_query(domain):
+    return select(CounterDO.value).where(CounterDO.name == "revision:" + domain)
+
+
 def revision(db, domain):
-    return db.scalar(select(CounterDO.value).where(CounterDO.name == "revision:" + domain)) or 0
+    return db.scalar(revision_query(domain)) or 0
 
 
 def lock_key(scope, role):

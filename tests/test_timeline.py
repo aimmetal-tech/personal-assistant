@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import closing
+from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -47,6 +48,100 @@ class CalendarModel(FixedReply):
 
 
 CREATE = ("calendar_create", {"title": "算法复习", "day": DAY, "start": "09:00", "minutes": 60})
+
+
+async def test_tool_loop_reuses_only_this_turns_reads(tmp_path, embeddings, monkeypatch):
+    from langchain_core.tools import StructuredTool
+
+    async def todo_list():
+        """列出待办。"""
+        return '{"todos":[]}'
+
+    with closing(Timeline(tmp_path)) as timeline, closing(Memory(tmp_path, embeddings)) as memory:
+        fact = Fact(action="add", key="饮品", scope="通用", value="茶", evidence="茶", labels=[])
+        await memory.apply("pref", "茶", [fact])
+        with session(tmp_path) as db:
+            db.add(WebObjectDO(source="prior", object="todos:*", version=version([])))
+        rank = Mock(wraps=memory._dual_channels)
+        read = Mock(wraps=dao.linked_items)
+        monkeypatch.setattr(memory, "_dual_channels", rank)
+        monkeypatch.setattr(dao, "linked_items", read)
+        model = CalendarModel([("todo_list", {}), "done"] * 2)
+        tool = StructuredTool.from_function(
+            coroutine=todo_list, args_schema={"type": "object", "properties": {}}
+        )
+        app = Assistant(model, memory, {"todo_list": tool}, None, timeline=timeline)
+        for source in ("first", "next"):
+            rank.reset_mock()
+            read.reset_mock()
+            await app.turn("列出待办", "web:main", DAY, source=source)
+            assert [call.kwargs["bm25_limit"] for call in rank.call_args_list] == [30, 50]
+            assert read.call_count == 1
+            assert timeline.recall_inputs is None
+
+
+async def test_turn_scores_do_not_cross_accounts_or_expiry(tmp_path, embeddings):
+    from assistant.memory.do import ExpiryDO
+
+    with (
+        closing(Timeline(tmp_path)) as timeline,
+        closing(Memory(tmp_path, embeddings)) as first,
+        closing(Memory(tmp_path / "other", embeddings)) as second,
+        timeline.turn_reads(),
+    ):
+        fact = Fact(action="add", key="饮品", scope="通用", value="茶", evidence="茶", labels=[])
+        for store in (first, second):
+            await store.apply("pref", "茶", [fact])
+        vector = (await embeddings.embed(["饮品"]))[0]
+        rows, _ = await first.hybrid_recall("饮品", vector, reuse=timeline.recall_inputs)
+        assert list(rows) == [1]
+        second._dual_channels = Mock(wraps=second._dual_channels)
+        await second.hybrid_recall("饮品", vector, reuse=timeline.recall_inputs)
+        second._dual_channels.assert_called_once()
+        with session(second.root) as db:
+            db.add(ExpiryDO(fact_id=1, until=0))
+        rows, result = await second.hybrid_recall("饮品", vector, reuse=timeline.recall_inputs)
+        assert not rows and not result.selected
+
+
+async def test_turn_reads_recheck_changes_visibility_and_cancellation(
+    tmp_path, embeddings, monkeypatch
+):
+    from assistant.memory.dao import insert_targets
+
+    with closing(Timeline(tmp_path)) as timeline, closing(Memory(tmp_path, embeddings)) as memory:
+        fact = Fact(action="add", key="饮品", scope="通用", value="茶", evidence="茶", labels=[])
+        await memory.apply("pref", "茶", [fact])
+        with session(tmp_path) as db:
+            row = dao.save(db, "todos", title="review")
+            db.add(WebObjectDO(source="prior", object="todos:1", version=version(row)))
+        rank = Mock(wraps=memory._dual_channels)
+        monkeypatch.setattr(memory, "_dual_channels", rank)
+        vector = (await embeddings.embed(["饮品"]))[0]
+
+        async def recall():
+            rows, _ = await memory.hybrid_recall("饮品", vector, reuse=timeline.recall_inputs)
+            return [row["value"] for row in rows.values()]
+
+        with pytest.raises(asyncio.CancelledError), timeline.turn_reads():
+            timeline.refresh(DAY)
+            assert not timeline.changed
+            assert await recall() == ["茶"]
+            assert await recall() == ["茶"]
+            assert rank.call_count == 1
+            with session(tmp_path) as db:
+                dao.save(db, "todos", 1, done=1)
+            timeline.refresh(DAY)
+            assert timeline.changed == {"prior"}
+            assert await recall() == ["茶"]
+            assert rank.call_count == 2
+            with session(tmp_path) as db:
+                add_task(db, "t", "forget", "[]", 0)
+                insert_targets(db, "t", [("pref", "turn", "pref", "")])
+            assert await recall() == []
+            raise asyncio.CancelledError
+        assert timeline.recall_inputs is None
+        assert timeline._linked is None
 
 
 async def test_interruption_and_two_callers(tmp_path, embeddings):
@@ -122,6 +217,7 @@ async def test_web_turn_replay_and_interrupted_write(tmp_path, embeddings):
                 app = Assistant(model, memory, tools, None, timeline=tl)
                 with pytest.raises(TimeoutError):
                     await app.turn("查询日程", "web:main", DAY, source="a")
+                assert tl.recall_inputs is None and tl._linked is None
                 assert tl.history()["turns"][0]["reply"].count("calendar_create #1") == 1
                 with pytest.raises(Conflict):
                     await app.turn("查询日程", "web:main", DAY, source="a")
@@ -454,6 +550,7 @@ async def test_recall_after_side_update_during_compression(tmp_path, embeddings)
         closing(Timeline(tmp_path)) as main,
         closing(Timeline(tmp_path, main.create_side())) as side,
         closing(Memory(tmp_path, embeddings)) as memory,
+        main.turn_reads(),
     ):
         fact = Fact(
             action="add",

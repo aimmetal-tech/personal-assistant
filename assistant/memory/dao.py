@@ -16,7 +16,7 @@ from assistant.checkpoints.do import (
 )
 from assistant.database.base import values
 from assistant.database.do import CounterDO
-from assistant.database.session import next_id, touch
+from assistant.database.session import next_id, revision_query, touch
 from assistant.documents.do import FileDO
 from assistant.insights.do import InsightDO
 from assistant.mcp_server.do import EventDO, NoteDO, TodoDO
@@ -58,15 +58,30 @@ def mark_processed(db, source, digest, revoked, task_only, until):
     touch(db, "memory")
 
 
-def active_facts(db, now):
+def _active_query(now):
     expired = select(ExpiryDO.fact_id).where(ExpiryDO.until <= now)
     latest = (
         select(func.max(FactDO.id))
         .where(FactDO.id.not_in(expired))
         .group_by(FactDO.key, FactDO.scope)
     )
-    rows = db.scalars(select(FactDO).where(FactDO.id.in_(latest)).order_by(FactDO.id.desc()))
+    return select(FactDO).where(FactDO.id.in_(latest)).order_by(FactDO.id.desc())
+
+
+def active_facts(db, now):
+    rows = db.scalars(_active_query(now))
     return {row.id: values(row) for row in rows}
+
+
+def recall_facts(db, now):
+    # Bind the ranking inputs and their revisions to the same PostgreSQL statement.
+    rows = db.execute(
+        _active_query(now).add_columns(
+            revision_query("memory").scalar_subquery(),
+            revision_query("tools").scalar_subquery(),
+        )
+    ).all()
+    return {fact.id: values(fact) for fact, _, _ in rows}, rows[0][1:] if rows else None
 
 
 def last_fact(db, key, scope):

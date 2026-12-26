@@ -4,7 +4,8 @@ import hashlib
 import json
 import time
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -75,6 +76,14 @@ class Conflict(AssistantError):
     """The client must reconcile this request with the timeline."""
 
 
+@dataclass(frozen=True, slots=True)
+class _LinkedVersion:
+    tools_revision: int | None
+    fingerprint: str | None
+    listing: bool
+    event_day: str | None
+
+
 class Timeline:
     def __init__(self, root, conversation="main"):
         self.cid = conversation
@@ -92,8 +101,22 @@ class Timeline:
         self.embedding_client = None
         self.reranker = None
         self.root = root
+        self._linked = None
+        self.recall_inputs = None
         if not dao.ensure(root, conversation):
             raise Conflict("对话不存在，请刷新列表")
+
+    @contextmanager
+    def turn_reads(self):
+        """Keep derived data only for the duration of one serialized Web turn."""
+        self._linked = {}
+        self.recall_inputs = {}
+        try:
+            yield
+        finally:
+            self.recall_inputs.clear()
+            self._linked = None
+            self.recall_inputs = None
 
     def allows_advice_from_page(self):
         page = self.page_context
@@ -375,17 +398,31 @@ class Timeline:
             table = {"calendar": "events", "todo": "todos", "note": "notes"}[name.split("_")[0]]
             self.objects[f"{table}:{value['id']}"] = version(value) if name != "note_save" else ""
 
-    def _object_blocked(self, key: str, current, revision=None) -> bool:
-        if current is None:
+    def _object_blocked(self, key, revision):
+        if revision is None:
             return True
-        if isinstance(current, list):
-            return False
-        cur_ver = revision or version(current)
         for mapping in (self.redacted_objects, self.pending_objects):
             vers = mapping.get(key)
-            if vers and ("" in vers or cur_ver in vers):
+            if vers and ("" in vers or revision in vers):
                 return True
         return False
+
+    def _linked_versions(self, db, links):
+        if not links:
+            return {}
+        stamp = links[0].tools_revision
+        known = self._linked if self._linked is not None else {}
+        keys = {row.object for row in links}
+        missing = [key for key in keys if key not in known or known[key].tools_revision != stamp]
+        for key, row in business_objects(db, missing).items():
+            listing = isinstance(row, list)
+            date = None
+            if key.startswith("events:"):
+                date = key.split(":", 1)[1] if listing else row and row["day"]
+            known[key] = _LinkedVersion(
+                stamp, version(row) if row is not None else None, listing, date
+            )
+        return known
 
     def refresh(self, day):
         """Compute assistant-side blocked turns via persisted tombstones & provenance (zero online topic_keys scans)."""
@@ -405,23 +442,17 @@ class Timeline:
         self.pending_objects = dict(red["pending_objects"])
         self.changed = set()
         links = dao.current_objects(db)
-        values = business_objects(db, (key for _, key, _ in links))
-        revisions = {key: version(row) for key, row in values.items() if row is not None}
-        for source, key, fingerprint in links:
-            current = values[key]
-            revision = revisions.get(key)
-            expired = key.startswith("events:") and (
-                key.split(":")[1] < day
-                if isinstance(current, list)
-                else current and current["day"] < day
-            )
-            if self._object_blocked(key, current, revision):
-                if revision in self.pending_objects.get(key, set()):
-                    self.pending_turns.add(source)
+        revisions = self._linked_versions(db, links)
+        for link in links:
+            current = revisions[link.object]
+            expired = current.event_day is not None and current.event_day < day
+            if not current.listing and self._object_blocked(link.object, current.fingerprint):
+                if current.fingerprint in self.pending_objects.get(link.object, set()):
+                    self.pending_turns.add(link.source)
                 else:
-                    outdated.add(source)
-            elif expired or (fingerprint and revision != fingerprint):
-                self.changed.add(source)
+                    outdated.add(link.source)
+            elif expired or (link.version and current.fingerprint != link.version):
+                self.changed.add(link.source)
         if self.changed:
             outdated.update(memory.advice_sources(db, self.changed))
         confirmed = dependent_sources(db, outdated | self.redacted_turns | red["redacted_advice"])
@@ -503,7 +534,7 @@ class Timeline:
                 obj = tools.find(db, table, int(stored[kind]["id"]))
                 if (
                     obj
-                    and not self._object_blocked(key, obj)
+                    and not self._object_blocked(key, version(obj))
                     and (kind != "calendar" or obj["day"] >= day)
                 ):
                     active[kind] = {k: v for k, v in obj.items() if k != "body"}

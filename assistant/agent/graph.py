@@ -244,6 +244,7 @@ class Assistant:
                 state["request"],
                 self.vector,
                 reranker=self.reranker,
+                reuse=self.timeline.recall_inputs if self.timeline else None,
             )
             self.trace["candidates"] = [
                 {
@@ -567,14 +568,15 @@ class Assistant:
                     if previous is not None:
                         self.trace["replayed"] = True
                         return previous
-                    request.update(self.timeline.begin(request["source"], text, day))
-                    try:
-                        result = await self.graph.ainvoke(request, config)
-                        self.timeline.finish(result)
-                        if not await self.timeline.index_completed_turn(request["source"], day):
-                            self.trace.setdefault("index_degraded", "turn_vector_deferred")
-                    finally:
-                        self.timeline.recover()
+                    with self.timeline.turn_reads():
+                        request.update(self.timeline.begin(request["source"], text, day))
+                        try:
+                            result = await self.graph.ainvoke(request, config)
+                            self.timeline.finish(result)
+                            if not await self.timeline.index_completed_turn(request["source"], day):
+                                self.trace.setdefault("index_degraded", "turn_vector_deferred")
+                        finally:
+                            self.timeline.recover()
                 else:
                     if source and self.variant == "C" and self.memory.processed(source, text):
                         return await self.replay_reply(config, source)
