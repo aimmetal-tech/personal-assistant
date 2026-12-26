@@ -201,7 +201,7 @@ uv run --locked python -m evals.report --recheck ".local/runs/paired-复验编�
 
 无需凭据或运行日志即可执行 `uv run --locked python -m pytest -q tests/test_evidence.py`，从仓库的脱敏表复算各组通过数、用量、公开题名次和跨版本差异。完整复核业务快照则需要原始日志。
 
-若本机保留了清洗版公开数据和该次运行使用的 `.local/data/embeddings.sqlite`，可在汇总命令中追加 `--audit-ranks`。程序以只读方式复算 20 道题的三种排序，校验前五名的会话 ID 和顺序后输出 `rankings.csv`。任一缓存缺失或排序不一致就停止，不会调用模型补算。每题用向量排名标识会话，列出至少在一种排序里进入前五的会话。各列使用该策略在此会话中得分最高的片段。同一会话在不同策略下可能选中不同片段。
+若本机保留了清洗版公开数据和该次运行使用的向量缓存（`.local/data/embeddings-v1/` 或只读旧文件 `.local/data/embeddings.sqlite`），可在汇总命令中追加 `--audit-ranks`。程序以只读方式复算 20 道题的三种排序，校验前五名的会话 ID 和顺序后输出 `rankings.csv`。任一缓存缺失或排序不一致就停止，不会调用模型补算。每题用向量排名标识会话，列出至少在一种排序里进入前五的会话。各列使用该策略在此会话中得分最高的片段。同一会话在不同策略下可能选中不同片段。
 
 ### LLM-as-a-Judge 三模型盲评
 

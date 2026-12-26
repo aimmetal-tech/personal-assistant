@@ -1,6 +1,5 @@
 import hashlib
 import json
-import sqlite3
 from contextlib import closing
 from dataclasses import replace
 
@@ -39,20 +38,27 @@ async def test_ollama_default(monkeypatch):
         np.testing.assert_allclose(await client.embed(["测试"]), [[0.6, 0.8]])
 
 
-async def test_legacy_cache_keeps_ollama_dimensions_on_upgrade():
+async def test_legacy_cache_keeps_ollama_dimensions_on_upgrade(tmp_path):
     transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"embeddings": [[1, 0, 0]]}))
-    with closing(sqlite3.connect(":memory:")) as cache:
-        cache.execute("CREATE TABLE cache(id BLOB PRIMARY KEY,vector BLOB)")
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from migrations.embedding_cache import Vector
+
+    cache = tmp_path / "cache"
+    engine = create_engine("sqlite:///" + str(tmp_path / "embeddings.sqlite"))
+    Vector.__table__.create(engine)
+    with Session(engine) as db:
         key = hashlib.sha256("qwen3-embedding:0.6b\n甲".encode()).digest()
-        cache.execute(
-            "INSERT INTO cache VALUES (?, ?)", (key, np.array([1, 0], np.float32).tobytes())
-        )
-        async with httpx.AsyncClient(transport=transport) as http:
-            client = Embeddings(http)
-            assert (await cached_vectors(client, cache, ["甲"])).shape == (1, 2)
-            with pytest.raises(ValueError, match="维度"):
-                await cached_vectors(client, cache, ["乙"])
-            assert cache.execute("SELECT count(*) FROM cache").fetchone()[0] == 1
+        db.add(Vector(id=key, vector=np.array([1, 0], np.float32).tobytes()))
+        db.commit()
+    engine.dispose()
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = Embeddings(http)
+        assert (await cached_vectors(client, cache, ["甲"])).shape == (1, 2)
+        with pytest.raises(ValueError, match="维度"):
+            await cached_vectors(client, cache, ["乙"])
+        assert not cache.exists()
 
 
 async def test_remote_orders_each_batch_and_normalizes(remote):
@@ -121,12 +127,11 @@ async def test_public_failure_accounts_for_completed_batches(remote, tmp_path):
         "haystack_session_ids": list(range(8)),
         "haystack_sessions": [[{"role": "user", "content": str(i)}] for i in range(8)],
     }
-    with closing(sqlite3.connect(":memory:")) as cache:
-        cache.execute("CREATE TABLE cache(id BLOB PRIMARY KEY,vector BLOB)")
-        async with embedding_client(transport=httpx.MockTransport(service)) as client:
-            with pytest.raises(ValueError, match="503"):
-                await measure(client, cache, case, tmp_path)
-        assert cache.execute("SELECT COUNT(*) FROM cache").fetchone()[0] == 8
+    cache = tmp_path / "cache"
+    async with embedding_client(transport=httpx.MockTransport(service)) as client:
+        with pytest.raises(ValueError, match="503"):
+            await measure(client, cache, case, tmp_path)
+    assert len(list(cache.rglob("*.npy"))) == 8
     failure = json.loads((tmp_path / "failure.json").read_text())
     assert [e["status"] for e in failure["embeddings"]] == [200, 503, 503, 503]
     assert failure["embeddings"][0]["input"] == 112
@@ -172,30 +177,29 @@ async def test_service_change_isolates_memory_and_cache(remote, monkeypatch, tmp
 
     transport = httpx.MockTransport(service)
     path = tmp_path / "memory.sqlite"
-    with closing(sqlite3.connect(":memory:")) as cache:
-        cache.execute("CREATE TABLE cache(id BLOB PRIMARY KEY,vector BLOB)")
-        async with embedding_client(transport=transport) as client:
-            original = client.identity
-            with closing(Memory(path, client)) as store:
-                fact = Fact(
-                    action="add", key="时间", scope="通用", value="早上", evidence="早上", labels=[]
-                )
-                await store.apply("a", "早上", [fact])
-            await cached_vectors(client, cache, ["早上"])
+    cache = tmp_path / "cache"
+    async with embedding_client(transport=transport) as client:
+        original = client.identity
+        with closing(Memory(path, client)) as store:
+            fact = Fact(
+                action="add", key="时间", scope="通用", value="早上", evidence="早上", labels=[]
+            )
+            await store.apply("a", "早上", [fact])
+        await cached_vectors(client, cache, ["早上"])
 
-        monkeypatch.setenv("EMBEDDING_API_KEY", "rotated")
-        monkeypatch.setenv("EMBEDDING_BASE_URL", "https://example.org/v1/embeddings")
-        async with embedding_client(transport=transport) as client:
-            assert original == client.identity
-            with closing(Memory(path, client)) as store:
-                assert len(store.active()) == 1
+    monkeypatch.setenv("EMBEDDING_API_KEY", "rotated")
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "https://example.org/v1/embeddings")
+    async with embedding_client(transport=transport) as client:
+        assert original == client.identity
+        with closing(Memory(path, client)) as store:
+            assert len(store.active()) == 1
 
-        monkeypatch.setenv("EMBEDDING_BASE_URL", "https://new.example.org/v1")
-        async with embedding_client(transport=transport) as client:
-            with pytest.raises(ValueError, match="已变更"):
-                Memory(path, client)
-            await cached_vectors(client, cache, ["早上"])
-            assert cache.execute("SELECT count(*) FROM cache").fetchone()[0] == 2
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "https://new.example.org/v1")
+    async with embedding_client(transport=transport) as client:
+        with pytest.raises(ValueError, match="已变更"):
+            Memory(path, client)
+        await cached_vectors(client, cache, ["早上"])
+        assert len(list(cache.rglob("*.npy"))) == 2
 
 
 async def test_dimension_change_rolls_back_memory_and_cache(remote, tmp_path):
@@ -206,22 +210,21 @@ async def test_dimension_change_rolls_back_memory_and_cache(remote, tmp_path):
 
     path = tmp_path / "memory.sqlite"
     fact = Fact(action="add", key="时间", scope="通用", value="早上", evidence="早上", labels=[])
-    with closing(sqlite3.connect(":memory:")) as cache:
-        cache.execute("CREATE TABLE cache(id BLOB PRIMARY KEY,vector BLOB)")
-        async with embedding_client(transport=httpx.MockTransport(service)) as client:
-            with closing(Memory(path, client)) as store:
-                await store.apply("a", "早上", [fact])
-            await cached_vectors(client, cache, ["早上"])
-        width = 3
-        async with embedding_client(transport=httpx.MockTransport(service)) as client:
-            with closing(Memory(path, client)) as store:
-                update = fact.model_copy(update={"value": "晚上", "evidence": "晚上"})
-                with pytest.raises(ValueError, match="维度"):
-                    await store.apply("b", "晚上", [update])
-                assert [r["source"] for r in store.active().values()] == ["a"]
-                with pytest.raises(ValueError, match="维度"):
-                    await cached_vectors(client, cache, ["晚上"])
-                assert cache.execute("SELECT count(*) FROM cache").fetchone()[0] == 1
-                width = 2
-                assert await store.apply("b", "晚上", [update])
-                assert (await cached_vectors(client, cache, ["早上", "晚上"])).shape == (2, 2)
+    cache = tmp_path / "cache"
+    async with embedding_client(transport=httpx.MockTransport(service)) as client:
+        with closing(Memory(path, client)) as store:
+            await store.apply("a", "早上", [fact])
+        await cached_vectors(client, cache, ["早上"])
+    width = 3
+    async with embedding_client(transport=httpx.MockTransport(service)) as client:
+        with closing(Memory(path, client)) as store:
+            update = fact.model_copy(update={"value": "晚上", "evidence": "晚上"})
+            with pytest.raises(ValueError, match="维度"):
+                await store.apply("b", "晚上", [update])
+            assert [r["source"] for r in store.active().values()] == ["a"]
+            with pytest.raises(ValueError, match="维度"):
+                await cached_vectors(client, cache, ["晚上"])
+            assert len(list(cache.rglob("*.npy"))) == 1
+            width = 2
+            assert await store.apply("b", "晚上", [update])
+            assert (await cached_vectors(client, cache, ["早上", "晚上"])).shape == (2, 2)

@@ -12,12 +12,12 @@ from pathlib import Path
 
 import numpy as np
 
-from assistant.models.embeddings import OLLAMA_MODEL, embedding_client
+from assistant.models.embeddings import embedding_client
 from assistant.retrieval.ranking import SIGNALS, candidates, entities, rank, terms
 from evals.manifest import write_manifest
 
 SOURCE = Path(".local/data/longmemeval_s_cleaned.json")
-CACHE = SOURCE.with_name("embeddings.sqlite")
+CACHE = SOURCE.with_name("embeddings-v1")
 SHA256 = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
 TYPES = ("single-session-preference", "multi-session", "temporal-reasoning", "knowledge-update")
 SEED = 20261219
@@ -53,61 +53,52 @@ def chunks(case):
 
 
 def lookup(cache, space, texts):
-    """Read vectors in one embedding space. Missing keys are never fetched here."""
     keys = [hashlib.sha256((space + "\n" + s).encode()).digest() for s in texts]
-    has_dimensions = cache.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dimensions'"
-    ).fetchone()
-    if has_dimensions:
-        stored = cache.execute("SELECT size FROM dimensions WHERE space=?", (space,)).fetchone()
-    elif space == OLLAMA_MODEL:
-        # Pre-migration caches only contain Ollama. Audit without creating any tables.
-        stored = cache.execute(
-            "SELECT length(vector) / ? FROM cache LIMIT 1", (np.dtype(np.float32).itemsize,)
-        ).fetchone()
-    else:
-        stored = None
+    folder = cache / hashlib.sha256(space.encode()).hexdigest()
+    width = folder / "dimension"
+    size = int(width.read_text()) if width.exists() else None
     rows = {}
-    missing = {}
-    for key, text in zip(keys, texts, strict=True):
-        row = cache.execute("SELECT vector FROM cache WHERE id=?", (key,)).fetchone()
-        if row:
-            rows[key] = np.frombuffer(row[0], dtype=np.float32)
-            if not stored or not stored[0] or rows[key].size != stored[0]:
-                raise ValueError("嵌入缓存维度不一致")
-        else:
-            missing[key] = text
-    return keys, stored, rows, missing
+    missing = dict(zip(keys, texts, strict=True))
+    for key in list(missing):
+        path = folder / (key.hex() + ".npy")
+        if path.exists():
+            rows[key] = np.load(path, allow_pickle=False)
+            del missing[key]
+    legacy = cache.with_name("embeddings.sqlite")
+    if legacy.is_file() and (missing or not size):
+        from migrations.embedding_cache import read_cache
+
+        old_size, old_rows = read_cache(legacy, space, list(missing))
+        if old_size and size and old_size != size:
+            raise ValueError("嵌入缓存维度不一致")
+        size = size or old_size
+        rows.update(old_rows)
+        for key in old_rows:
+            del missing[key]
+    if any(
+        v.shape != (size,) or v.dtype != np.float32 or not np.isfinite(v).all()
+        for v in rows.values()
+    ):
+        raise ValueError("嵌入缓存维度不一致或数据无效")
+    return keys, size, rows, missing
 
 
 async def cached_vectors(client, cache, texts):
     space = client.identity
-    cache.execute("CREATE TABLE IF NOT EXISTS dimensions(space TEXT PRIMARY KEY, size INTEGER)")
-    # Before remote support this cache contained only Ollama float32 vectors.
-    if not cache.execute("SELECT 1 FROM dimensions LIMIT 1").fetchone():
-        with cache:
-            cache.execute(
-                "INSERT OR IGNORE INTO dimensions SELECT ?, length(vector) / ? FROM cache LIMIT 1",
-                (OLLAMA_MODEL, np.dtype(np.float32).itemsize),
-            )
-    keys, stored, rows, missing = lookup(cache, space, texts)
+    keys, size, rows, missing = lookup(cache, space, texts)
+    folder = cache / hashlib.sha256(space.encode()).hexdigest()
     unique = list(missing)
     for start in range(0, len(unique), 8):
         batch = unique[start : start + 8]
         vectors = await client.embed([missing[k] for k in batch])
-        with cache:
-            if not stored:
-                cache.execute(
-                    "INSERT OR IGNORE INTO dimensions VALUES(?,?)", (space, vectors.shape[1])
-                )
-                stored = cache.execute(
-                    "SELECT size FROM dimensions WHERE space=?", (space,)
-                ).fetchone()
-            if vectors.shape[1] != stored[0]:
-                raise ValueError("新向量与嵌入缓存维度不一致")
-            for key, vec in zip(batch, vectors, strict=True):
-                cache.execute("INSERT INTO cache VALUES(?,?)", (key, vec.tobytes()))
-                rows[key] = vec
+        size = size or vectors.shape[1]
+        if vectors.shape[1] != size:
+            raise ValueError("新向量与嵌入缓存维度不一致")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "dimension").write_text(str(size))
+        for key, vec in zip(batch, vectors, strict=True):
+            np.save(folder / (key.hex() + ".npy"), vec, allow_pickle=False)
+            rows[key] = vec
     return np.stack([rows[k] for k in keys])
 
 
@@ -202,10 +193,9 @@ async def main(n):
         records = []
         print(out, flush=True)
         with (
-            closing(sqlite3.connect(CACHE)) as cache,
             (out / "runs.jsonl").open("w", encoding="utf-8") as f,
         ):
-            cache.execute("CREATE TABLE IF NOT EXISTS cache(id BLOB PRIMARY KEY,vector BLOB)")
+            cache = CACHE
             for case in sample:
                 record = await measure(client, cache, case, out)
                 records.append(record)

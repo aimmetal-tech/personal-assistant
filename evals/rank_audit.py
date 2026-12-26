@@ -1,8 +1,5 @@
 """Reproduce public rankings from a read-only local cache without contacting a model."""
 
-import sqlite3
-from contextlib import closing
-
 import numpy as np
 
 from evals.longmemeval import CACHE, chunks, load_sample, lookup, rank_sessions
@@ -43,18 +40,18 @@ def explain(record, rankings):
 def audit(info, raw):
     space = info.get("embedding_id", info["model"])
     rows = []
-    if not CACHE.is_file():
+    if not CACHE.is_dir() and not CACHE.with_name("embeddings.sqlite").is_file():
         raise ValueError("离线复核需要原运行的嵌入缓存")
-    with closing(sqlite3.connect(CACHE.resolve().as_uri() + "?mode=ro", uri=True)) as cache:
-        for case, record in zip(load_sample(20), raw, strict=True):
-            if case["question_id"] != record["id"]:
-                raise ValueError("缓存复核的公开题 ID 不符")
-            source, texts = zip(*chunks(case), strict=True)
-            query = case["question"]
-            keys, _, vectors, missing = lookup(cache, space, [query, *texts])
-            if missing:
-                raise ValueError(f"离线复核缺少嵌入向量 {record['id']}")
-            matrix = np.stack([vectors[k] for k in keys])
-            rankings = rank_sessions(query, source, texts, matrix)
-            rows.extend(explain(record, rankings))
+    cache = CACHE
+    for case, record in zip(load_sample(20), raw, strict=True):
+        if case["question_id"] != record["id"]:
+            raise ValueError("缓存复核的公开题 ID 不符")
+        source, texts = zip(*chunks(case), strict=True)
+        query = case["question"]
+        keys, _, vectors, missing = lookup(cache, space, [query, *texts])
+        if missing:
+            raise ValueError(f"离线复核缺少嵌入向量 {record['id']}")
+        matrix = np.stack([vectors[k] for k in keys])
+        rankings = rank_sessions(query, source, texts, matrix)
+        rows.extend(explain(record, rankings))
     return rows

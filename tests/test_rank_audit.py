@@ -1,6 +1,4 @@
 import json
-import sqlite3
-from contextlib import closing
 
 import pytest
 
@@ -39,7 +37,7 @@ def test_explanation_keeps_the_winning_chunk_of_each_session_per_mode():
 async def test_cache_replay_is_read_only_and_never_fills_misses(
     tmp_path, monkeypatch, embeddings, legacy
 ):
-    cache_path = tmp_path / "test cache.sqlite"
+    cache_path = tmp_path / "test cache"
     case = {
         "question_id": "sample",
         "question": "音乐课",
@@ -50,17 +48,32 @@ async def test_cache_replay_is_read_only_and_never_fills_misses(
     monkeypatch.setattr(rank_audit, "load_sample", lambda n: [case])
     if legacy:
         embeddings.identity = embeddings.model = OLLAMA_MODEL
-    with closing(sqlite3.connect(cache_path)) as cache:
-        cache.execute("CREATE TABLE cache(id BLOB PRIMARY KEY, vector BLOB)")
-        predicted = await retrieve(embeddings, cache, case)
-        if legacy:
-            cache.execute("DROP TABLE dimensions")
+    predicted = await retrieve(embeddings, cache_path, case)
+    if legacy:
+        import numpy as np
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        from migrations.embedding_cache import Vector
+
+        engine = create_engine("sqlite:///" + str(tmp_path / "embeddings.sqlite"))
+        Vector.__table__.create(engine)
+        with Session(engine) as db:
+            for f in cache_path.rglob("*.npy"):
+                db.add(Vector(id=bytes.fromhex(f.stem), vector=np.load(f).tobytes()))
+            db.commit()
+        engine.dispose()
+        monkeypatch.setattr(rank_audit, "CACHE", tmp_path / "empty")
+
+    def snapshot():
+        return {f: f.read_bytes() for f in tmp_path.rglob("*") if f.is_file()}
+
     info = {"model": embeddings.model, "embedding_id": embeddings.identity}
     record = {"id": "sample", "retrieved": predicted, "expected": ["secret-0"]}
-    before = cache_path.read_bytes()
+    before = snapshot()
     rows = rank_audit.audit(info, [record])
     assert len(rows) == 5 and sum(r["evidence"] for r in rows) == 1
     assert "secret" not in json.dumps(rows)
     with pytest.raises(ValueError, match="缺少嵌入向量"):
         rank_audit.audit(info | {"embedding_id": "other-service"}, [record])
-    assert cache_path.read_bytes() == before
+    assert snapshot() == before

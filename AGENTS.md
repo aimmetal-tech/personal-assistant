@@ -51,7 +51,7 @@ digital-assistant/
 │   └── subscriptions/  do.py, dao.py, catalog.py, delivery.py
 ├── compose.yaml, alembic.ini  本机 PostgreSQL 和架构迁移
 ├── migrations/               Alembic 环境、模板和离线导入
-│   ├── import_sqlite.py, legacy.py, snapshot.py
+│   ├── import_sqlite.py, legacy.py, snapshot.py, embedding_cache.py
 │   └── versions/             初始表结构与租户隔离策略
 ├── tests/                   架构、离线回归与隔离预览
 │   ├── accounts.py           清理独立测试库的合成账号
@@ -132,5 +132,6 @@ uv run --locked ruff format --check .
 ## 数据与评测
 
 - 禁止提交密钥、对话、原始数据、模型文件、依赖目录和构建或运行产物。真实对话、模型验证、开场与命名、后台整理、`uv run --locked python -m assistant --check` 和在线评测会调用服务，可能产生费用。测试使用隔离资料和模拟服务。
+- LongMemEval 新向量缓存为 .local/data/embeddings-v1/，迁移工具按需只读旧 embeddings.sqlite，复核不补齐缺失向量。
 - 每次独立评测在 `.local/runs/` 使用单独目录。正式题和独立题不用于调参，公开题答案仅用于评分。复验和独立题合报须同版本，报告导出至新目录。Judge 仅用于评测，三裁判共用独立端点，只发送必要合成证据，同批复用回执，保留原判和分歧，旧批按原清单复算。
 - 详见 [基础评测](docs/EVALUATION.md)、[持续对话](docs/ALWAYS_ON_EVALUATION.md)、[意图对比](docs/INTENT_EVALUATION.md) 和 [裁判复核](docs/JUDGE_EVALUATION.md)。离线复核用对应的 `--recheck`，历史回放和页面对照所需标签见开发指南。
