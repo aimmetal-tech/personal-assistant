@@ -4,6 +4,8 @@
 
 ## 前后端分离与 PostgreSQL
 
+**P4 数据库基础** Compose 提供 PostgreSQL 18 与 pgvector。迁移角色和应用角色分离，映射迁移使用 Alembic。Windows MCP 需要 Proactor 事件循环，异步会话使用 asyncpg，同步事务及 Alembic 使用 Psycopg 3。
+
 **P3 接口契约** 按业务提供 Pydantic DTO，前端 client 使用离线生成的 API 类型，构建和启动不需要 Python。
 
 **P2 FastAPI** 后端仅提供 API、SSE 与健康检查。开发端口 8000，生产 8080。预览后端 19766/19767 配对前端 18766/18767。

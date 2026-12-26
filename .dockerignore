@@ -8,3 +8,8 @@ assistant/**
 !web/
 web/**
 !web/**/*.py
+!alembic.ini
+!migrations/
+migrations/**
+!migrations/**/*.py
+!migrations/script.py.mako

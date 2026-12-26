@@ -58,7 +58,10 @@ async def test_routes_and_tool_schemas(tmp_path):
 def test_storage_scope():
     for package in ("assistant", "web"):
         for path in (ROOT / package).rglob("*.py"):
-            if path == ROOT / "assistant/subscriptions/_storage.py":
+            if (
+                path.name in {"do.py", "dao.py", "_storage.py"}
+                or path.parent == ROOT / "assistant/database"
+            ):
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
                 if isinstance(node, ast.ImportFrom):
@@ -159,6 +162,14 @@ def test_feature_dependencies():
                     assert (ROOT / top / dep / "__init__.py").exists(), (path, target)
                     dest = f"{top}.{dep}"
                     assert "__main__" not in target.split("."), (path, target)
+                    if (
+                        len(target.split(".")) > 2
+                        and target.split(".")[2] == "do"
+                        and dest != feature
+                    ):
+                        assert path.name == "dao.py", (path, target)
+                        graph.add(feature, dest + ".do")
+                        continue
                     if dest == feature:
                         continue
                     if feature not in roots:

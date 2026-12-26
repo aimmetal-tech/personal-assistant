@@ -21,7 +21,7 @@ digital-assistant/
 │   ├── __init__.py
 │   ├── accounts/  __main__.py, account.py, worker.py
 │   ├── application/  app.py, dependencies.py, exceptions.py, lifespan.py, openapi.py, startup.py
-│   ├── auth/  dto.py, database.py, portal.py
+│   ├── auth/  do.py, dto.py, database.py, portal.py
 │   ├── chat/  dto.py, events.py, routes.py, runtime.py
 │   ├── conversations/  dto.py, routes.py, titles.py
 │   ├── documents/  dto.py, routes.py
@@ -34,26 +34,32 @@ digital-assistant/
 ├── assistant/
 │   ├── __init__.py, __main__.py
 │   ├── agent/  execution.py, graph.py, webtools.py
-│   ├── checkpoints/  database.py, migrations.py
+│   ├── checkpoints/  do.py, database.py, migrations.py
 │   ├── cli/  check.py, main.py
 │   ├── context/  compose.py, messages.py
+│   ├── database/  base.py, engine.py, session.py, do.py, dao.py
 │   ├── conversations/  history.py, page.py, presentation.py, timeline.py
-│   ├── documents/  files.py, office/, skills/
-│   ├── insights/  evidence.py, intent.py, selection.py, worker.py
-│   ├── inspection/  traces.py
-│   ├── mcp_server/  __main__.py, client.py, server.py
-│   ├── memory/  backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
+│   ├── documents/  do.py, files.py, office/, skills/
+│   ├── insights/  do.py, evidence.py, intent.py, selection.py, worker.py
+│   ├── inspection/  do.py, traces.py
+│   ├── mcp_server/  do.py, __main__.py, client.py, server.py
+│   ├── memory/  do.py, backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
 │   ├── models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py
 │   ├── network/  outbound.py
-│   ├── retrieval/  indexing.py, lexical.py, ranking.py
+│   ├── retrieval/  do.py, indexing.py, lexical.py, ranking.py
 │   ├── search/  tavily.py
-│   └── subscriptions/  _storage.py, catalog.py, delivery.py
+│   └── subscriptions/  do.py, _storage.py, catalog.py, delivery.py
+├── compose.yaml, alembic.ini  本机 PostgreSQL 和架构迁移
+├── migrations/               迁移环境、模板和版本
+│   └── versions/             初始表结构与租户隔离策略
 ├── tests/                   架构、离线回归与隔离预览
+│   ├── test_database.py      账号隔离与事务
 │   └── http_contract.json    拆分前的业务 API 路径与方法
 ├── evals/                   合成用例、对照实验、独立裁判与报告
 ├── docs/                    设计、交接、验收、部署与脱敏结果
 │   └── DEVELOPMENT.md       命令行、开发验收与评测复现
 ├── deploy/, Dockerfile      容器、网关、订阅服务、发布与备份
+│   └── postgres/init.sh      创建 da_app 非管理角色与向量扩展
 ├── .github/workflows/       CI、发布与回滚
 ├── pyproject.toml, uv.lock  Python 3.12 与依赖锁
 ├── .env.example             站点模型、意图分类与评测配置模板
@@ -71,6 +77,8 @@ digital-assistant/
 
 ```sh
 uv sync --locked
+docker compose up -d --wait postgres
+uv run alembic upgrade head
 pnpm -C frontend install --frozen-lockfile
 pnpm -C frontend build
 pnpm -C frontend api:check
@@ -100,6 +108,8 @@ uv run --locked ruff format --check .
 - 「设置 → 个人资料 → 重置夸夸」须二次确认，仅在隔离资料上测试。清除当前用户的助理资料、订阅、文件与业务库（含记忆和归纳），保留登录账号、模型和服务商配置、模型密钥、有效验证与后台整理开关，随后重新引导。
 
 ## 后端模块边界
+
+- PostgreSQL 使用 DTO、DAO 和 DO，只有 DAO 执行业务 ORM 操作，跨业务数据依赖仅在 DAO 到声明型 DO。测试设置 TEST_DATABASE_URL 到独立已迁移的 *_test 库，不能使用生产资料。
 
 - 请求和响应模型放在对应 Web 模块的 dto.py。契约更改后运行 `pnpm -C frontend api:generate`，提交生成类型，并用 `pnpm -C frontend api:check` 核对。
 

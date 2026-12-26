@@ -10,10 +10,12 @@
 
 ### 在自己的电脑上运行
 
-前端和 API 分开启动。后端需要 Python 3.12 和 uv，在项目根目录执行以下命令。
+前端和 API 分开启动。后端需要 Python 3.12、uv 和 Docker Compose。首次启动前在根目录 .env 内设置 POSTGRES_PASSWORD 与 APP_DB_PASSWORD 两个不同的随机密码（已有文件仅补这两项），在项目根目录执行以下命令。
 
 ```sh
 uv sync --locked
+docker compose up -d --wait postgres
+uv run alembic upgrade head
 uv run web
 ```
 

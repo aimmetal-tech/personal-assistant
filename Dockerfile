@@ -12,6 +12,8 @@ RUN mkdir evals && touch evals/__init__.py && uv sync --locked --no-dev --no-edi
 
 FROM base
 COPY --from=build /app/.venv .venv
+COPY alembic.ini ./
+COPY migrations migrations
 RUN mkdir /data && chown 10001:10001 /data
 USER 10001:10001
 CMD ["web-production"]
