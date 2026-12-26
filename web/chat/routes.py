@@ -13,7 +13,6 @@ from assistant.agent.graph import assistant
 from assistant.conversations.timeline import Conflict, Timeline, today
 from assistant.documents import files
 from assistant.inspection import traces as inspector
-from assistant.memory.visibility import pending_forget_count
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.settings import (
     read_settings,
@@ -58,22 +57,21 @@ async def chat(timeline, source, text, settings, account=None):
                 if done:
                     message += "。已确认写入 " + "、".join(done) + "，请只补未完成的步骤。"
                 return JSONResponse({"error": message}, status_code=400)
-    seq = timeline.sequence_for(source)
-    pending_cnt = pending_forget_count(timeline.root)
-    if source in timeline.revoked():
+    seq, forgotten, pending = timeline.reply_status(source)
+    if forgotten:
         msg = (
             "已撤销相关记忆，但部分可疑历史记录待核验，服务恢复后将自动继续，期间助理不会引用。"
-            if pending_cnt > 0
+            if pending
             else "已处理遗忘请求。"
         )
         return {
             "reply": msg,
             "seq": seq,
             "forgotten": True,
-            "forget_pending": pending_cnt > 0,
+            "forget_pending": pending,
         }
     body = {"reply": reply, "seq": seq}
-    if pending_cnt > 0:
+    if pending:
         body["forget_pending"] = True
     return body
 

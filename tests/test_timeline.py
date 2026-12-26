@@ -13,6 +13,7 @@ from assistant.database.session import exclusive, session
 from assistant.mcp_server import dao
 from assistant.mcp_server.client import local_tools
 from assistant.mcp_server.do import EventDO, OperationDO
+from assistant.memory.dao import add_task
 from assistant.memory.do import ExclusionDO, ProcessedDO
 from assistant.memory.facts import Fact, Memory, topic_keys
 from evals.timeline_probe import FixedReply, web_probe
@@ -174,6 +175,48 @@ def test_simple_restore_history_and_replay_each_use_one_transaction(tmp_path):
             assert len(transactions) == 3
         finally:
             event.remove(engine, "begin", record)
+
+
+def test_reply_status_scopes_revocation_and_account_wide_pending_tasks(tmp_path):
+    with closing(Timeline(tmp_path)) as timeline:
+        seq = timeline.add_exchange("s", DAY, "question", "answer")
+        other = timeline.add_exchange("other", DAY, "next", "response")
+        with session(tmp_path / "another") as db:
+            db.add(ProcessedDO(source="s", digest="d", revoked=1))
+            add_task(db, "task", "s", "[]", 0)
+        assert timeline.reply_status("s") == (seq, False, False)
+        with session(tmp_path) as db:
+            db.add(ProcessedDO(source="s", digest="d", revoked=1))
+            add_task(db, "task", "s", "[]", 0)
+        assert timeline.reply_status("s") == (seq, True, True)
+        assert timeline.reply_status("other") == (other, False, True)
+
+
+def test_refresh_vector_payload_and_reply_status_round_trips(tmp_path):
+    from assistant.conversations import dao as turns
+
+    with closing(Timeline(tmp_path)) as timeline:
+        seq = timeline.add_exchange("s", DAY, "question", "answer")
+        with session(tmp_path) as db:
+            engine = db.get_bind()
+        statements = []
+
+        def record(conn, cursor, statement, *args):
+            if "set_config(" not in statement:
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            assert timeline.refresh(DAY) == set()
+            refresh_count = len(statements)
+            statements.clear()
+            assert turns.payload(tmp_path, "s") == "question\nanswer"
+            assert (refresh_count, len(statements)) == (4, 1)
+            statements.clear()
+            assert timeline.reply_status("s") == (seq, False, False)
+            assert len(statements) == 1
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
 
 
 def test_refresh_does_not_query_each_linked_object(tmp_path):

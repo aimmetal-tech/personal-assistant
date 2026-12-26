@@ -144,9 +144,8 @@ class Timeline:
     def rename(self, title):
         dao.rename(self.root, self.cid, title)
 
-    def sequence_for(self, source):
-        with session(self.root) as db:
-            return dao.by_source(db, source)["seq"]
+    def reply_status(self, source):
+        return dao.reply_status(self.root, self.cid, source)
 
     def create_side(self):
         cid = uuid4().hex
@@ -161,10 +160,6 @@ class Timeline:
     def close(self):
         self.on_activity = None
         self.on_first = None
-
-    def revoked(self):
-        with session(self.root) as db:
-            return memory.revoked_sources(db)
 
     def affected(self, revoked):
         with session(self.root) as db:
@@ -398,7 +393,7 @@ class Timeline:
             return self._refresh(db, day)
 
     def _refresh(self, db, day):
-        revoked = memory.revoked_sources(db)
+        self.boundary, outdated = dao.invalid_sources(db, time.time())
         red = visibility(db)
         self.redacted_turns = set(red["redacted_turns"])
         self.pending_turns = set(red["pending_turns"])
@@ -408,7 +403,6 @@ class Timeline:
         self.pending_titles = set(red["pending_titles"])
         self.redacted_objects = dict(red["redacted_objects"])
         self.pending_objects = dict(red["pending_objects"])
-        self.boundary, outdated = dao.outdated(db, time.time())
         self.changed = set()
         links = dao.current_objects(db)
         values = business_objects(db, (key for _, key, _ in links))
@@ -430,9 +424,7 @@ class Timeline:
                 self.changed.add(source)
         if self.changed:
             outdated.update(memory.advice_sources(db, self.changed))
-        confirmed = dependent_sources(
-            db, revoked | outdated | self.redacted_turns | red["redacted_advice"]
-        )
+        confirmed = dependent_sources(db, outdated | self.redacted_turns | red["redacted_advice"])
         pending = dependent_sources(db, self.pending_turns | red["pending_advice"])
         return dao.invalidate(db, confirmed, pending)
 

@@ -6,8 +6,24 @@ from langchain_core.messages import AIMessage, ToolMessage
 from sqlalchemy import update
 
 from assistant.checkpoints.do import ConversationDO, WebStaleDO
+from assistant.conversations import dao as turns
 from assistant.conversations.timeline import Conflict, Timeline
 from assistant.database.session import session
+
+
+def test_index_input_keeps_tool_order_and_excerpt_boundary(tmp_path):
+    with closing(Timeline(tmp_path)) as timeline:
+        state = timeline.begin("q", "question", "today")
+        for i, text in enumerate(["甲" * 800 + "tail", "乙"]):
+            tool_id = str(i)
+            call = AIMessage("", tool_calls=[{"name": "rss_read", "args": {}, "id": tool_id}])
+            timeline.record_batch(
+                "q", call, [ToolMessage(text, name="rss_read", tool_call_id=tool_id)]
+            )
+        timeline.finish(
+            {**state, "source": "q", "messages": [AIMessage("reply")], "dependencies": {}}
+        )
+        assert turns.payload(tmp_path, "q") == "question\nreply\n" + "甲" * 800 + "\n乙"
 
 
 def test_sequence(tmp_path):

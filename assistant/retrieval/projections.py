@@ -9,6 +9,8 @@ from assistant.database.session import session
 from assistant.retrieval import dao
 from assistant.retrieval.lexical import chunk_text, index_text
 
+TOOL_EXCERPT = 800
+
 
 def text_version(*parts: str) -> str:
     h = hashlib.sha256()
@@ -25,14 +27,9 @@ def account_lexicon(root) -> set[str]:
         return dao.lexicon(db)
 
 
-def turn_index_payload(db, source: str, request: str, reply: str, presentation: str) -> str:
-    """Project ordered tool messages and digest entries alongside the user/assistant pair."""
-    return turn_payload(request, reply, presentation, dao.tool_contents(db, source))
-
-
 def turn_payload(request, reply, presentation, tools):
     parts = [request, reply]
-    parts.extend(content[:800] for content in tools if content)
+    parts.extend(content[:TOOL_EXCERPT] for content in tools if content)
     if presentation and presentation != "{}":
         try:
             entries = json.loads(presentation).get("entries") or []

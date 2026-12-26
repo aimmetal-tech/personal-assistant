@@ -430,6 +430,27 @@ async def test_no_classifier_does_not_use_keyword_fallback(tmp_path, model, embe
         assert app.trace["intent_error"] == "unconfigured" and not app.trace["support"]
 
 
+def test_routing_outage_preserves_previous_advice_only_in_its_conversation(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from sqlalchemy.exc import OperationalError
+
+    from assistant.checkpoints.do import WebAdviceDO
+    from assistant.insights.selection import routing_context
+
+    with closing(Timeline(tmp_path)) as timeline:
+        timeline.add_exchange("previous", DAY, "question", "answer")
+        with session(tmp_path) as db:
+            db.add(WebAdviceDO(source="previous", signature="prior", topics="[]", boundary=0))
+        assert routing_context(timeline, "model", {}) == {"prior"}
+        monkeypatch.setattr(
+            dreams.dao, "routing_context", Mock(side_effect=OperationalError(None, None, OSError()))
+        )
+        assert routing_context(timeline, "model", {}) == {"prior"}
+        with closing(Timeline(tmp_path, timeline.create_side())) as side:
+            assert routing_context(side, "model", {}) is None
+
+
 async def test_unavailable_optional_store_does_not_block_chat(
     tmp_path, embeddings, router, monkeypatch
 ):
@@ -438,7 +459,7 @@ async def test_unavailable_optional_store_does_not_block_chat(
     from sqlalchemy.exc import OperationalError
 
     monkeypatch.setattr(
-        dreams.dao, "available", Mock(side_effect=OperationalError(None, None, OSError()))
+        dreams.dao, "routing_context", Mock(side_effect=OperationalError(None, None, OSError()))
     )
     with (
         closing(Timeline(tmp_path)) as tl,

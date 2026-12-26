@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 
 import numpy as np
-from sqlalchemy import BigInteger, any_, bindparam, delete, func, insert, select, true
+from sqlalchemy import BigInteger, any_, bindparam, delete, func, insert, null, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as upsert
 
@@ -39,14 +39,16 @@ def _ids(ids):
 
 def lexicon(db):
     words = set()
-    for key, scope, raw in db.execute(select(FactDO.key, FactDO.scope, FactDO.labels)):
+    facts = select(FactDO.key, FactDO.scope, FactDO.labels)
+    titles = [select(table.title, null(), null()) for table in (NoteDO, EventDO, TodoDO)]
+    for key, scope, raw in db.execute(facts.union_all(*titles)):
+        if raw is None:
+            if key and 2 <= len(key.strip()) <= 32:
+                words.add(key.strip().lower())
+            continue
         for label in (key, scope, *json.loads(raw)):
             if isinstance(label, str) and len(label.strip()) >= 2:
                 words.add(label.strip().lower())
-    titles = select(NoteDO.title).union_all(select(EventDO.title), select(TodoDO.title))
-    for title in db.scalars(titles):
-        if title and 2 <= len(title.strip()) <= 32:
-            words.add(title.strip().lower())
     return words
 
 
@@ -297,14 +299,6 @@ def index_turn(db, source, presentation="{}", lexicon=None):
         "web_messages_fts",
         {mid: (index_text(f"{content or ''} {extra}", lexicon=lexicon),) for mid, content in rows},
     )
-
-
-def tool_contents(db, source):
-    return db.scalars(
-        select(WebMessageDO.content)
-        .where(WebMessageDO.source == source, WebMessageDO.role == "tool")
-        .order_by(WebMessageDO.position)
-    ).all()
 
 
 def delete_turn_indexes(db, sources):

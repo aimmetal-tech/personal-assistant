@@ -3,8 +3,9 @@
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from assistant.checkpoints.do import WebObjectDO, WebStaleDO
+from assistant.checkpoints.do import WebAdviceDO, WebObjectDO, WebStaleDO
 from assistant.checkpoints.do import WebTurnDO as Turn
+from assistant.conversations.dao import last_completed_source
 from assistant.database.base import values
 from assistant.database.session import next_id, revision, session
 from assistant.insights.do import InsightDO as Insight
@@ -66,9 +67,14 @@ def live(model, now):
     )
 
 
-def available(root, model, now):
+def routing_context(root, cid, model, now):
     with session(root) as db:
-        return db.scalar(live(model, now).limit(1)) is not None
+        signatures, available = db.execute(
+            select(func.array_agg(WebAdviceDO.signature), live(model, now).exists()).where(
+                WebAdviceDO.source == last_completed_source(cid)
+            )
+        ).one()
+        return set(signatures or ()), available
 
 
 def candidates(root, model, now):

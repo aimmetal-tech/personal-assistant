@@ -24,7 +24,7 @@ from assistant.context.messages import dump, estimate, turns
 from assistant.conversations.presentation import file_ref
 from assistant.documents import files
 from assistant.insights.intent import classify
-from assistant.insights.selection import has_candidates
+from assistant.insights.selection import routing_context
 from assistant.insights.selection import select_async as recommendations
 from assistant.inspection import traces as inspector
 from assistant.mcp_server.client import local_tools
@@ -221,10 +221,8 @@ class Assistant:
     async def route_advice(self, text):
         if not self.timeline.allows_advice_from_page():
             return
-        previous = self.timeline.last_advice()
-        if not previous and not has_candidates(
-            self.timeline, self.memory.client.identity, self.trace
-        ):
+        previous = routing_context(self.timeline, self.memory.client.identity, self.trace)
+        if previous is None:
             return
         intent = await classify(text, bool(previous), self.trace, self.usage.calls, self.settings)
         self.trace["intent"] = intent

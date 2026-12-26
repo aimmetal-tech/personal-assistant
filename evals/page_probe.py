@@ -139,7 +139,7 @@ async def run(base, version, reports):
             latency.append(t.restore_ms + app.build_ms)
             inputs += sum(c["estimated"] for c in app.trace["contexts"])
             seq = (
-                t.sequence_for("turn-" + str(i))
+                t.reply_status("turn-" + str(i))[0]
                 if version == "current"
                 else t.history()["turns"][-1]["seq"]
             )

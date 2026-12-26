@@ -35,15 +35,21 @@ class Support:
         }
 
 
-def has_candidates(timeline, model, trace):
+def routing_context(timeline, model, trace):
+    """None skips intent classification. An empty set allows new recommendations."""
     try:
-        if dao.available(timeline.root, model, time.time()):
-            return True
+        previous, available = dao.routing_context(timeline.root, timeline.cid, model, time.time())
     except StorageError:
+        # A failed availability check must not suppress a follow-up on prior advice.
+        previous = timeline.last_advice()
+        if previous:
+            return previous
         trace["dreams"] = "unavailable"
-        return False
+        return None
+    if previous or available:
+        return previous
     trace["dreams"] = "empty"
-    return False
+    return None
 
 
 def _first_contrast_token(rem: str, lex: set[str]) -> str:

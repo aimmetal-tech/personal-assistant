@@ -20,10 +20,18 @@ from assistant.conversations.dto import CompletedTurnDTO
 from assistant.database.base import values
 from assistant.database.session import next_id, session, touch
 from assistant.memory import dao as memory
-from assistant.memory.do import ExclusionDO, ExpiryDO, FactDO, RedactedTurnDO, RepetitionDO
+from assistant.memory.do import (
+    ExclusionDO,
+    ExpiryDO,
+    FactDO,
+    ForgetTaskDO,
+    ProcessedDO,
+    RedactedTurnDO,
+    RepetitionDO,
+)
 from assistant.memory.visibility import visibility
 from assistant.retrieval import dao as indexes
-from assistant.retrieval.projections import text_version, turn_index_payload
+from assistant.retrieval.projections import TOOL_EXCERPT, text_version, turn_payload
 
 
 def ensure(root, cid):
@@ -147,13 +155,17 @@ def append_batch(root, cid, source, records):
 
 def finish(root, cid, turn: CompletedTurnDTO):
     with session(root) as db:
-        row = running(db, cid, turn.source)
-        if not row:
+        presentation = db.scalar(
+            update(Turn)
+            .where(Turn.conversation == cid, Turn.source == turn.source, Turn.status == "running")
+            .values(reply=turn.reply, status="done", updated=time.time())
+            .returning(Turn.presentation)
+        )
+        if presentation is None:
             return False
-        row.reply, row.status, row.updated = turn.reply, "done", time.time()
         pos = db.scalar(select(func.max(Message.position)).where(Message.source == turn.source))
         add_messages(db, turn.source, 0 if pos is None else pos + 1, [("ai", turn.reply, "{}")])
-        indexes.index_turn(db, turn.source, row.presentation, indexes.lexicon(db))
+        indexes.index_turn(db, turn.source, presentation, indexes.lexicon(db))
         db.execute(
             update(Conversation)
             .where(Conversation.id == cid)
@@ -226,6 +238,22 @@ def restore(db, cid):
 def by_source(db, source):
     turn = db.scalar(select(Turn).where(Turn.source == source))
     return values(turn) if turn else None
+
+
+def reply_status(root, cid, source):
+    revoked = (
+        select(ProcessedDO.source)
+        .where(ProcessedDO.source == source, ProcessedDO.revoked == 1)
+        .exists()
+    )
+    pending = select(ForgetTaskDO.id).where(ForgetTaskDO.status == "pending").exists()
+    with session(root) as db:
+        seq, forgotten, verifying = db.execute(
+            select(Turn.seq, revoked, pending).where(
+                Turn.conversation == cid, Turn.source == source
+            )
+        ).one()
+        return seq, forgotten, verifying
 
 
 def by_seq(root, cid, seq):
@@ -336,24 +364,38 @@ def delete_side(root, cid):
         touch(db, "checkpoints")
 
 
+def _index_input(db, source, *, lock=False):
+    tools = (
+        select(
+            func.array_agg(func.left(Message.content, TOOL_EXCERPT)).aggregate_order_by(
+                Message.position
+            )
+        )
+        .where(Message.source == source, Message.role == "tool")
+        .scalar_subquery()
+    )
+    query = select(
+        Turn.seq, Turn.request, Turn.reply, Turn.presentation, tools.label("tools")
+    ).where(Turn.source == source, Turn.status == "done")
+    return db.execute(query.with_for_update() if lock else query).one_or_none()
+
+
 def payload(root, source):
     with session(root) as db:
-        row = db.scalar(select(Turn).where(Turn.source == source, Turn.status == "done"))
+        row = _index_input(db, source)
         if row:
-            return turn_index_payload(db, source, row.request, row.reply, row.presentation)
+            return turn_payload(row.request, row.reply, row.presentation, row.tools or ())
 
 
 def store_vector(root, source, model, vector):
     with session(root) as db:
-        row = db.scalar(
-            select(Turn).where(Turn.source == source, Turn.status == "done").with_for_update()
-        )
+        row = _index_input(db, source, lock=True)
         if not row:
             return
         red = visibility(db)
         if source in (memory.revoked_sources(db) | red["redacted_turns"] | red["pending_turns"]):
             return
-        body = turn_index_payload(db, source, row.request, row.reply, row.presentation)
+        body = turn_payload(row.request, row.reply, row.presentation, row.tools or ())
         indexes.store_turn_vector(db, row.seq, source, model, vector, text_version(body))
 
 
@@ -385,15 +427,19 @@ def file_sources(root, cid, source, fid):
         ]
 
 
+def last_completed_source(cid):
+    return (
+        select(Turn.source)
+        .where(Turn.conversation == cid, Turn.status == "done")
+        .order_by(Turn.seq.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
 def advice(root, cid, model=None):
     with session(root) as db:
-        last = (
-            select(Turn.source)
-            .where(Turn.conversation == cid, Turn.status == "done")
-            .order_by(Turn.seq.desc())
-            .limit(1)
-            .scalar_subquery()
-        )
+        last = last_completed_source(cid)
         if model is None:
             return set(db.scalars(select(Advice.signature).where(Advice.source == last)))
         return db.scalar(
@@ -405,15 +451,19 @@ def advice(root, cid, model=None):
         )
 
 
-def outdated(db, now):
-    boundary = db.scalar(select(func.max(ExclusionDO.id))) or 0
+def invalid_sources(db, now):
+    """Read the exclusion boundary and all invalid memory sources in one statement."""
+    boundary = select(func.max(ExclusionDO.id)).scalar_subquery()
     active = select(func.max(FactDO.id)).group_by(FactDO.key, FactDO.scope)
     expired = select(ExpiryDO.fact_id).where(ExpiryDO.until <= now)
     invalid = select(FactDO.id).where(FactDO.id.not_in(active)).union(expired).cte()
     ids = select(invalid.c.id)
     originals = select(FactDO.source).where(FactDO.id.in_(ids))
     repetitions = select(RepetitionDO.source).where(RepetitionDO.fact_id.in_(ids))
-    return boundary, set(db.scalars(originals.union_all(repetitions)))
+    revoked = select(ProcessedDO.source).where(ProcessedDO.revoked == 1)
+    sources = originals.union_all(repetitions, revoked).subquery()
+    limit, blocked = db.execute(select(boundary, func.array_agg(sources.c.source))).one()
+    return limit or 0, set(blocked or ())
 
 
 def current_objects(db):

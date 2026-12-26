@@ -130,6 +130,8 @@ uv run --locked ruff format --check .
 - 账号列表、配置与后台开关归 web/accounts，登录、验证码、限速和 SSE 会话有效性查询归 web/auth。账号命名空间为 user:<uid>，与本机 local 和离线资料隔离。
 - Docker 后端源码白名单包含 assistant、web、migrations、alembic.ini 和 documents/skills 中的 SKILL.md。打包后检查安装环境中的入口及资源。
 
+- 网页回复通过 Timeline.reply_status 一次读取消息序号、该来源的撤销标志和账号待核验状态。建议路由同时查询前一轮签名和有效候选，追问仍按原签名复核。
+- 时间线每次刷新独立读取撤销、过期与被覆盖来源。生成向量前后分别读取消息和有序工具摘录，写入时保留锁和可见性复核。
 - 历史刷新按业务类型批量读取关联对象，保留列表顺序、日期过滤、账号隔离与逐版本遗忘判定。
 - 时间线组装同阶段的短事务，文档与会话 DAO 使用调用方的 Session。历史分页取数后再处理引用，禁止在模型或工具等待期间持有事务。
 
