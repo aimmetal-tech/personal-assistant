@@ -1,5 +1,9 @@
 # Always-on 私人助理开发与验收清单
 
+## 数据库访问优化
+
+- [x] 批量读取历史关联对象 · 优化前 40 个待办触发 40 条待办查询，优化后为 1 条。1、20、100、300 个待办均为 8 条总语句，时间线、工具与架构 23 项通过。
+
 ## 前后端分离与 PostgreSQL
 
 - [x] 文档对齐 · 移除已过时的早期计划文档 `docs/PLAN.md`、`docs/ALWAYS_ON_PLAN.md`，同步修正 `DESIGN.md`、`DEVELOPMENT.md`、`DEPLOYMENT.md`、`RESUME.md`、`HANDOFF.md` 及 `docs/figures/{hybrid_core.svg, context.svg}` 与当前架构/代码一致；冻结评测报告与 `docs/results/` 保持不变。

@@ -3,7 +3,8 @@
 import json
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import BigInteger, Text, any_, bindparam, select
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from assistant.database.base import values
 from assistant.database.session import async_session, lock, next_id, touch
@@ -36,6 +37,18 @@ def items(db, table, *, day=None):
     if day is not None:
         q = q.where(EventDO.day == day).order_by(EventDO.start)
     return [values(obj) for obj in db.scalars(q.order_by(cls.id))]
+
+
+def linked_items(db, table, ids, days, *, all_rows):
+    """Load one kind of linked object, including any requested calendar days."""
+    cls = ENTITIES[table]
+    query = select(cls)
+    if not all_rows:
+        condition = cls.id == any_(bindparam("ids", list(ids), type_=ARRAY(BigInteger)))
+        if days:
+            condition |= EventDO.day == any_(bindparam("days", list(days), type_=ARRAY(Text)))
+        query = query.where(condition)
+    return [values(row) for row in db.scalars(query.order_by(cls.id))]
 
 
 def receipt(db, key):

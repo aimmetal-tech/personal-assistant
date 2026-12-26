@@ -2,6 +2,10 @@
 
 [README](../README.md) 面向网页用户。命令行、开发预览、评测与复现步骤见 [开发指南](DEVELOPMENT.md)。
 
+## 数据库访问优化
+
+批量读取历史关联对象。Timeline.refresh 先合并同类对象引用，按 ID、日程日期或全量列表一次读取。每次刷新独立取数，不跨轮缓存。
+
 ## 前后端分离与 PostgreSQL
 
 **文档清理与对齐** 已移除已交付且实现细节已被取代的早期计划文档 `docs/PLAN.md`、`docs/ALWAYS_ON_PLAN.md`，同步修正 `docs/DESIGN.md`、`docs/DEVELOPMENT.md`、`docs/DEPLOYMENT.md`、`docs/RESUME.md`、`docs/CHECKLIST.md` 及两张 SVG 图（`hybrid_core.svg`、`context.svg`）中的过时路径、行号锚点、预算和记忆提取描述。历史评测报告与 `docs/results/` 冻结数据保持原样。

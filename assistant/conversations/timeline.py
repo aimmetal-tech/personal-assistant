@@ -3,6 +3,7 @@
 import hashlib
 import json
 import time
+from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -40,15 +41,33 @@ def version(value):
     ).hexdigest()
 
 
-def business(db, key):
-    table, identifier = key.split(":", 1)
-    if table not in ("events", "todos", "notes"):
-        raise ValueError("未知业务类型")
-    if identifier == "*":
-        return tools.items(db, table)
-    if table == "events" and "-" in identifier:
-        return tools.items(db, table, day=identifier)
-    return tools.find(db, table, int(identifier))
+def business_objects(db, keys):
+    grouped = defaultdict(set)
+    for key in keys:
+        table, identifier = key.split(":", 1)
+        if table not in ("events", "todos", "notes"):
+            raise ValueError("未知业务类型")
+        grouped[table].add(identifier)
+    result = {}
+    for table, identifiers in grouped.items():
+        days = {day: [] for day in identifiers if table == "events" and "-" in day}
+        ids = identifiers - days.keys() - {"*"}
+        rows = tools.linked_items(
+            db, table, [int(i) for i in ids], days, all_rows="*" in identifiers
+        )
+        if "*" in identifiers:
+            result[f"{table}:*"] = rows
+        if ids:
+            by_id = {row["id"]: row for row in rows}
+            for identifier in ids:
+                result[f"{table}:{identifier}"] = by_id.get(int(identifier))
+        if days:
+            for row in rows:
+                if row["day"] in days:
+                    days[row["day"]].append(row)
+            for day, events in days.items():
+                result[f"events:{day}"] = sorted(events, key=lambda r: r["start"])
+    return result
 
 
 class Conflict(AssistantError):
@@ -373,10 +392,9 @@ class Timeline:
             self.pending_objects = dict(red["pending_objects"])
             self.boundary, outdated = dao.outdated(db, time.time())
             self.changed = set()
-            values = {}
-            for source, key, fingerprint in dao.current_objects(db):
-                if key not in values:
-                    values[key] = business(db, key)
+            links = dao.current_objects(db)
+            values = business_objects(db, (key for _, key, _ in links))
+            for source, key, fingerprint in links:
                 current = values[key]
                 expired = key.startswith("events:") and (
                     key.split(":")[1] < day
@@ -471,7 +489,7 @@ class Timeline:
                 if kind not in stored:
                     continue
                 key = f"{table}:{stored[kind]['id']}"
-                obj = business(db, key)
+                obj = tools.find(db, table, int(stored[kind]["id"]))
                 if (
                     obj
                     and not self._object_blocked(key, obj)

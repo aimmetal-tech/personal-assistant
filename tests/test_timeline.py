@@ -3,11 +3,11 @@ from contextlib import closing
 
 import pytest
 from langchain_core.messages import AIMessage
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from assistant.agent.graph import Assistant, valid_history
-from assistant.checkpoints.do import WebTurnDO
-from assistant.conversations.timeline import Conflict, Timeline
+from assistant.checkpoints.do import WebObjectDO, WebTurnDO
+from assistant.conversations.timeline import Conflict, Timeline, business_objects, version
 from assistant.database.base import values
 from assistant.database.session import exclusive, session
 from assistant.mcp_server import dao
@@ -152,6 +152,63 @@ async def test_bounded_storage_and_summary(tmp_path):
     assert end["net"] <= 2.5 * mid["net"]
     assert 0 < end["summaries"] - mid["summaries"] <= 16
     assert end["after_revoke"] == [159, 159]
+
+
+def test_refresh_does_not_query_each_linked_object(tmp_path):
+    with closing(Timeline(tmp_path)) as timeline:
+        with session(tmp_path) as db:
+            engine = db.get_bind()
+            for i in range(40):
+                row = dao.save(db, "todos", title=str(i))
+                db.add(
+                    WebObjectDO(source=str(i), object=f"todos:{row['id']}", version=version(row))
+                )
+            dao.save(db, "todos", 1, done=1)
+        with session(tmp_path / "other") as db:
+            dao.save(db, "todos", title="other")
+        statements = []
+
+        def record(conn, cursor, statement, *args):
+            statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            timeline.refresh(DAY)
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        assert timeline.changed == {"0"}
+        assert sum("FROM todos" in sql for sql in statements) == 1
+
+
+def test_bulk_links_preserve_list_order_days_and_missing_objects(tmp_path):
+    with session(tmp_path) as db:
+        for start in ["11:00", "08:00", "08:00"]:
+            dao.save(db, "events", title=start, day=DAY, start=start, minutes=20)
+        todo = dao.save(db, "todos", title="review")
+        note = dao.save(db, "notes", title="todo", body="body")
+        keys = [
+            f"events:{DAY}",
+            "events:1",
+            "events:2026-12-21",
+            "todos:*",
+            "todos:1",
+            "notes:1",
+            "notes:2",
+        ]
+        expected = {
+            f"events:{DAY}": dao.items(db, "events", day=DAY),
+            "events:1": dao.item(db, "events", 1),
+            "events:2026-12-21": [],
+            "todos:*": [todo],
+            "todos:1": todo,
+            "notes:1": note,
+            "notes:2": None,
+        }
+        assert business_objects(db, keys) == expected
+        assert business_objects(db, [*keys, "events:*"]) == {
+            **expected,
+            "events:*": dao.items(db, "events"),
+        }
 
 
 def test_revocation_sources_and_stale_business(tmp_path):

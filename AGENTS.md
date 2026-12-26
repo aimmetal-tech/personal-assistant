@@ -130,6 +130,8 @@ uv run --locked ruff format --check .
 - 账号列表、配置与后台开关归 web/accounts，登录、验证码、限速和 SSE 会话有效性查询归 web/auth。账号命名空间为 user:<uid>，与本机 local 和离线资料隔离。
 - Docker 后端源码白名单包含 assistant、web、migrations、alembic.ini 和 documents/skills 中的 SKILL.md。打包后检查安装环境中的入口及资源。
 
+- 历史刷新按业务类型批量读取关联对象，保留列表顺序、日期过滤、账号隔离与逐版本遗忘判定。
+
 ## 订阅与日报
 
 - Web、引导和工具通过 subscriptions 调用业务操作。订阅数据映射归 do.py，ORM 语句归 dao.py。每个操作使用独立会话。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
