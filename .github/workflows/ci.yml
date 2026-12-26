@@ -67,6 +67,10 @@ jobs:
       - run: uv run --locked python -m pytest -q --ignore=tests/test_web.py --ignore=tests/test_auth.py
 
   integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       REDIS_PASSWORD: "aabbccddeeff00112233445566778899"
       TEST_REDIS_URL: redis://:aabbccddeeff00112233445566778899@127.0.0.1:6379/0
@@ -107,7 +111,10 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - run: uv run --locked python -m pytest -q tests/test_web.py tests/test_auth.py tests/test_redis_web.py
-      - run: pnpm -C frontend api:check
+      - if: matrix.shard == 1
+        run: uv run --locked python -m pytest -q tests/test_web.py tests/test_auth.py tests/test_redis_web.py
+      - if: matrix.shard == 1
+        run: pnpm -C frontend api:check
       - run: pnpm -C frontend exec playwright install --with-deps --only-shell chromium
-      - run: pnpm -C frontend e2e
+      # Split the single spec at test level. Each runner has its own preview databases.
+      - run: pnpm -C frontend e2e --fully-parallel --workers=1 --reporter=list --shard=${{ matrix.shard }}/${{ strategy.job-total }}

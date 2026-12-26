@@ -71,7 +71,7 @@ digital-assistant/
 │   ├── compose.yaml         前端、API、Worker、迁移任务及 PostgreSQL
 │   ├── scripts/             安装、发布、备份与独立演练
 │   └── postgres/init.sh      创建 da_app 非管理角色与向量扩展
-├── .github/workflows/       CI、发布与回滚
+├── .github/workflows/       CI、隔离的 Playwright 分片、发布与回滚
 ├── pyproject.toml, uv.lock  Python 3.12 与依赖锁
 ├── .env.example             站点模型、意图分类与评测配置模板
 └── .local/                  本机资料和评测运行数据，禁止提交
@@ -107,7 +107,7 @@ uv run --locked ruff format --check .
 
 - 旧库按开发指南停写并完整备份，使用 uv run --locked python -m migrations.import_sqlite SOURCE TARGET --check-only 预检，全站追加 --site。去掉 --check-only 执行迁移。核对前禁止开放新写入。
 - 完整 Office 验收先将 `OFFICE_RENDER_URL` 指向独立 Gotenberg，再跑后端和浏览器测试。未配置时实际转换场景跳过。
-- `uv run --locked python -m tests.preview` 启动隔离 API 预览，模拟连接、问候和命名回复。设置 `PREVIEW_FIXTURES=1` 注入合成历史。浏览器测试使用 18766/19766 无默认和 18767/19767 统一模型两套前后端预览。
+- `uv run --locked python -m tests.preview` 启动隔离 API 预览，模拟连接、问候和命名回复。设置 `PREVIEW_FIXTURES=1` 注入合成历史。浏览器测试使用 18766/19766 无默认和 18767/19767 统一模型两套前后端预览。CI 在独立运行器按用例分片，每片单进程执行。复现时在 pnpm -C frontend e2e 后追加 --fully-parallel --workers=1 --reporter=list --shard=1/2 或 --shard=2/2。
 - `uv run web` 只启动本机 FastAPI（8000），`uv run --locked python -m assistant` 启动终端，两者共用 `.local/profile/`。另开终端运行 `uv run memory-worker` 启动后台整理。
 - 本地工具服务用 `uv run --locked python -m assistant.mcp_server .local/profile`，stdout 仅用于 MCP 协议。
 - 每轮功能闭环执行相关测试、Lint、格式检查和 Codex 子智能体代码审核，修复后复验。提交前检查 `git status --short`、`git diff`、`git diff --cached`，只提交本轮文件，采用 Conventional Commits。必要检查受阻时记录阻碍和未验证项。
