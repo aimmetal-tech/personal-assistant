@@ -52,7 +52,9 @@ async def test_dispatch_and_cleanup(tmp_path, monkeypatch):
         assert "sensitive" not in json.dumps(trace) and "private-credential" not in json.dumps(
             trace
         )
-        assert b"private-content" not in (tmp_path / "inspector.sqlite").read_bytes()
+        from assistant.inspection.dao import detail
+
+        assert b"private-content" not in detail(tmp_path, group["id"])[0][1]
         inspector.clear(tmp_path)
         inspector.record({"stage": "late"})
         assert not inspector.groups(tmp_path)

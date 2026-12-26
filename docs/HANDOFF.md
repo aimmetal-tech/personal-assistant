@@ -4,6 +4,8 @@
 
 ## 前后端分离与 PostgreSQL
 
+**P7 检查器** 检查器以账号和 epoch 版本保存跟踪。过期、保留数量、生产加密和清理规则不变。
+
 **P5 订阅存储** 订阅模型和数据访问分开，改用事务内 ORM，选材和已读共用文章身份。保留发布前锁内同步复查，避免等待期间取消后继续发布。
 
 **P4 数据库基础** Compose 提供 PostgreSQL 18 与 pgvector。迁移角色和应用角色分离，映射迁移使用 Alembic。Windows MCP 需要 Proactor 事件循环，异步会话使用 asyncpg，同步事务及 Alembic 使用 Psycopg 3。

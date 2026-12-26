@@ -41,7 +41,7 @@ digital-assistant/
 │   ├── conversations/  history.py, page.py, presentation.py, timeline.py
 │   ├── documents/  do.py, files.py, office/, skills/
 │   ├── insights/  do.py, evidence.py, intent.py, selection.py, worker.py
-│   ├── inspection/  do.py, traces.py
+│   ├── inspection/  do.py, dao.py, traces.py
 │   ├── mcp_server/  do.py, __main__.py, client.py, server.py
 │   ├── memory/  do.py, backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
 │   ├── models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py

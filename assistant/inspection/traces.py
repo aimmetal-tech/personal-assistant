@@ -3,13 +3,28 @@
 import json
 import os
 import re
-import sqlite3
-import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
+
+from assistant.inspection import dao
+from assistant.inspection.dao import clear, groups
+
+__all__ = [
+    "bind_source",
+    "capture",
+    "clear",
+    "configure",
+    "current",
+    "detail",
+    "groups",
+    "model_call",
+    "record",
+    "redact",
+    "wire",
+]
 
 
 def dump(value):
@@ -53,46 +68,14 @@ def redact(value):
     return value
 
 
-def database(root):
-    root.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(root / "inspector.sqlite")
-    db.row_factory = sqlite3.Row
-    db.executescript("""
-    CREATE TABLE IF NOT EXISTS control(enabled INTEGER,epoch INTEGER);
-    INSERT INTO control SELECT 0,0 WHERE NOT EXISTS(SELECT 1 FROM control);
-    CREATE TABLE IF NOT EXISTS traces(id INTEGER PRIMARY KEY AUTOINCREMENT,source TEXT,cid TEXT,created REAL,payload BLOB);
-    CREATE INDEX IF NOT EXISTS trace_group ON traces(source,id);
-    """)
-    with db:
-        db.execute("DELETE FROM traces WHERE created<?", (time.time() - 7 * 86400,))
-    return db
-
-
-def clear(root, cid=None):
-    if not (root / "inspector.sqlite").exists():
-        return
-    with closing(database(root)) as db, db:
-        db.execute("UPDATE control SET epoch=epoch+1")
-        db.execute("DELETE FROM traces WHERE ? IS NULL OR cid=?", (cid, cid))
-
-
 def configure(root, enabled=None):
-    if enabled is None and not (root / "inspector.sqlite").exists():
-        return False
-    with closing(database(root)) as db, db:
-        if enabled is not None:
-            db.execute("UPDATE control SET enabled=?,epoch=epoch+1", (enabled,))
-        return bool(db.execute("SELECT enabled FROM control").fetchone()[0])
+    return dao.state(root, enabled)[0]
 
 
 @contextmanager
 def capture(root, cid, source, production):
-    ctx = None
-    if (root / "inspector.sqlite").exists():
-        with closing(database(root)) as db:
-            enabled, epoch = db.execute("SELECT * FROM control").fetchone()
-            if enabled:
-                ctx = (root, cid, source or uuid4().hex, epoch, production)
+    enabled, epoch = dao.state(root)
+    ctx = (root, cid, source or uuid4().hex, epoch, production) if enabled else None
     token = current.set(ctx)
     try:
         yield
@@ -112,44 +95,18 @@ def record(event):
     if not context:
         return
     root, cid, source, epoch, production = context
-    if not (root / "inspector.sqlite").exists():
-        return
     payload = dump(redact(event)).encode()
     if production:
         payload = Fernet(os.environ["APP_ENCRYPTION_KEY"]).encrypt(payload)
-    with closing(database(root)) as db, db:
-        db.execute(
-            "INSERT INTO traces(source,cid,created,payload) SELECT ?,?,?,? FROM control WHERE enabled AND epoch=?",
-            (source, cid, time.time(), payload, epoch),
-        )
-        db.execute(
-            "DELETE FROM traces WHERE source NOT IN (SELECT source FROM traces GROUP BY source ORDER BY max(id) DESC LIMIT 100)"
-        )
-
-
-def groups(root, before=2**63 - 1, cid=None):
-    if not (root / "inspector.sqlite").exists():
-        return []
-    with closing(database(root)) as db:
-        return [
-            dict(r)
-            for r in db.execute(
-                "SELECT min(id) id,source,cid,min(created) created,count(*) events FROM traces WHERE (? IS NULL OR cid=?) GROUP BY source HAVING min(id)<? ORDER BY min(id) DESC LIMIT 100",
-                (cid, cid, before),
-            )
-        ]
+    dao.append(root, cid, source, epoch, payload)
 
 
 def detail(root, identifier, production):
-    with closing(database(root)) as db:
-        rows = db.execute(
-            "SELECT created,payload FROM traces WHERE source=(SELECT source FROM traces WHERE id=?) ORDER BY id",
-            (identifier,),
-        )
-        cipher = Fernet(os.environ["APP_ENCRYPTION_KEY"]) if production else None
-        return [
-            {"created": r[0], **json.loads(cipher.decrypt(r[1]) if cipher else r[1])} for r in rows
-        ]
+    cipher = Fernet(os.environ["APP_ENCRYPTION_KEY"]) if production else None
+    return [
+        {"created": created, **json.loads(cipher.decrypt(payload) if cipher else payload)}
+        for created, payload in dao.detail(root, identifier)
+    ]
 
 
 async def wire(request):
