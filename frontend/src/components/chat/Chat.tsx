@@ -47,31 +47,18 @@ import { Reply } from "./Reply";
 import { NameChoices } from "./NameChoices";
 import { AgentBadge, type Activity } from "./AgentBadge";
 import { Button } from "../ui/button";
-import { api, message, ApiError, subscribe, type Config } from "@/lib/api";
+import {
+  api,
+  type DTO,
+  message,
+  ApiError,
+  subscribe,
+  type Config,
+} from "@/api/client";
 import type { Tab } from "../settings/Settings";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-type Turn = {
-  quote?: Quote;
-  choices?: string[] | null;
-  trace_id?: number;
-  attachments?: Attachment[];
-  outputs?: Attachment[];
-  pending_forget?: boolean;
-  kind: "greeting" | "chat" | "digest";
-  seq: number;
-  day: string;
-  request: string;
-  reply: string | null;
-  status: string;
-};
-type Page = {
-  turns: Turn[];
-  pending?: boolean;
-  pending_forgets?: number;
-  next_before?: number | null;
-  next_after?: number | null;
-};
+type Page = Pick<DTO["HistoryDTO"], "turns"> & Partial<DTO["HistoryDTO"]>;
 const shortcuts = [
   { icon: CalendarDays, label: "今日日程", text: "查看我今天的日程" },
   { icon: ClipboardList, label: "待办事项", text: "列出我的待办事项" },
@@ -136,11 +123,7 @@ type Props = {
   open: (tab: Tab) => void;
   setTheme: (t: Theme) => void;
 };
-type Conversation = {
-  id: string;
-  title: string;
-  pending: boolean;
-  titling: boolean;
+type Conversation = Omit<DTO["ConversationDTO"], "activity"> & {
   activity?: Activity | null;
   revision?: number;
 };
@@ -239,7 +222,7 @@ export function Chat(props: Props) {
   async function create() {
     work(true);
     try {
-      const { id } = await api<{ id: string }>("conversations", {});
+      const { id } = await api<DTO["ConversationIdDTO"]>("conversations", {});
 
       setRows((old) =>
         old.some((r) => r.id === id)
@@ -811,15 +794,11 @@ function Pane({
           );
           data.attachments.push(entry.id);
         }
-      const answer = await api<{
-        forgotten?: boolean;
-        forget_pending?: boolean;
-        profile?: Config["profile"];
-      }>("chat", {
+      const answer = await api<DTO["ChatResponseDTO"]>("chat", {
         ...data,
         conversation_id: cid,
         ...(choice ? { naming: invitation?.seq } : {}),
-      });
+      } satisfies DTO["ChatRequestDTO"]);
       if (lastPreview.current === data.page_context.last_preview)
         lastPreview.current = undefined;
       if (!choice) {
@@ -1138,7 +1117,7 @@ function Pane({
                   {t?.trace_id && (
                     <button
                       className="text-xs text-muted-foreground mt-2 hover:underline"
-                      onClick={() => inspect(t.trace_id)}
+                      onClick={() => inspect(t.trace_id ?? undefined)}
                     >
                       查看上下文
                     </button>

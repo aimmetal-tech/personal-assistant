@@ -1,4 +1,4 @@
-import type { Config, Group, LlmProtocol, Provider } from "@/lib/api";
+import type { Config, Group, LlmProtocol, Provider } from "@/api/client";
 
 export const QIANWEN_EMBEDDING_URL =
   "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/embeddings";

@@ -1,25 +1,13 @@
 import { useEffect, useState, useRef } from "react";
 import { Download, FileText, ImageIcon, Maximize } from "lucide-react";
-import { api, headers, message, ApiError } from "@/lib/api";
+import { api, type DTO, headers, message, ApiError } from "@/api/client";
 import { Button } from "../ui/button";
 import { visiblePage, type PreviewLocation } from "./pageContext";
 type Remember = (location: PreviewLocation) => void;
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 
-export type Attachment = {
-  id: string;
-  cid: string;
-  name: string;
-  size: number;
-  version: number;
-  kind: string;
-};
-type Grid = {
-  names: string[];
-  height: number;
-  width: number;
-  rows: string[][];
-};
+export type Attachment = DTO["FileDTO"];
+type Grid = DTO["SheetPreviewDTO"];
 function route(file: Attachment, action: string) {
   return "files/" + file.id + "/" + action + "?conversation_id=" + file.cid;
 }
@@ -244,7 +232,7 @@ export function FileCard({
         if (active) fail(message(e));
       });
     if (!table)
-      api<{ pages: number }>(route(selected, "preview"))
+      api<DTO["DocumentPreviewDTO"]>(route(selected, "preview"))
         .then((r) => {
           if (active) count(r.pages);
         })

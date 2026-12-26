@@ -1,4 +1,4 @@
-import type { Fields } from "@/lib/api";
+import type { Fields } from "@/api/client";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 

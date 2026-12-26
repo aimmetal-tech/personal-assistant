@@ -7,7 +7,6 @@ from contextlib import (
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Conflict, exclusive
@@ -17,6 +16,7 @@ from assistant.models.settings import (
     write_settings,
 )
 from web.onboarding import profile
+from web.reset.dto import ConfirmResetDTO
 
 router = APIRouter(tags=["reset"])
 
@@ -57,8 +57,8 @@ def reset_assistant(directory, account, instance, saved):
         raise AssistantError("重置未完成，请关闭占用资料的程序并刷新重试") from error
 
 
-@router.post("/api/assistant/reset")
-async def perform(request: Request):
+@router.post("/api/assistant/reset", response_model=dict[str, bool])
+async def perform(request: Request, body: ConfirmResetDTO):
     saved = request.state.reset_settings
     uid = request.state.uid
     directory = request.state.directory
@@ -80,4 +80,4 @@ async def perform(request: Request):
             await bf
     reset_assistant(directory, account, uuid4().hex, saved)
     events.publish(directory, {"type": "reset"})
-    return JSONResponse({})
+    return {}

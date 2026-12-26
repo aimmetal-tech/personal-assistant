@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { api, message } from "@/lib/api";
+import { api, type DTO, message } from "@/api/client";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { Button } from "../ui/button";
@@ -33,7 +33,7 @@ type Event = {
   cards?: unknown[];
   previews?: unknown[];
 };
-type Group = { id: number; cid: string; created: number; events: number };
+type Group = DTO["TraceGroupDTO"];
 
 const laneLabels: Record<string, string> = {
   memory_recall: "长期记忆召回",
@@ -200,7 +200,7 @@ export function Developer() {
     [error, fail] = useState(""),
     [id, select] = useState<number>();
   useEffect(() => {
-    api<{ enabled: boolean }>("settings/inspector")
+    api<DTO["InspectorDTO"]>("settings/inspector")
       .then((v) => set(v.enabled))
       .catch((e) => fail(message(e)));
     api<Group[]>("context/traces")
@@ -214,7 +214,7 @@ export function Developer() {
         <Switch
           checked={enabled}
           onCheckedChange={(v) =>
-            api<{ enabled: boolean }>(
+            api<DTO["InspectorDTO"]>(
               "settings/inspector",
               { enabled: v },
               "PUT",

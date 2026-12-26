@@ -16,7 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Plane } from "../Plane";
-import { api, message } from "@/lib/api";
+import { api, type DTO, message } from "@/api/client";
 import { useTheme } from "@/lib/theme";
 
 declare global {
@@ -48,7 +48,7 @@ export default function Login() {
     let active = true;
     const script = document.createElement("script");
     async function start() {
-      const { siteKey } = await api<{ siteKey: string }>("auth/config");
+      const { siteKey } = await api<DTO["AuthConfigDTO"]>("auth/config");
       if (!active) return;
       script.src =
         "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
@@ -110,24 +110,34 @@ export default function Login() {
     wait(true);
     try {
       if (!register) {
-        await api("auth/login", { email, password });
+        await api<DTO["SessionDTO"]>("auth/login", {
+          email,
+          password,
+        } satisfies DTO["LoginDTO"]);
         location.replace(
           new URLSearchParams(location.search).get("next") === "settings"
             ? "/settings"
             : "/",
         );
       } else if (verify) {
-        await api("auth/register", { email, code, password });
+        await api<DTO["SessionDTO"]>("auth/register", {
+          email,
+          code,
+          password,
+        } satisfies DTO["RegisterDTO"]);
         location.replace(
           new URLSearchParams(location.search).get("next") === "settings"
             ? "/settings"
             : "/",
         );
       } else {
-        const r = await api<{ preview?: string }>("auth/send-code", {
-          email,
-          token,
-        });
+        const r = await api<DTO["SentDTO"] & { preview?: string }>(
+          "auth/send-code",
+          {
+            email,
+            token,
+          } satisfies DTO["SendCodeDTO"],
+        );
         sample(r.preview ?? "");
         count(60);
         next(true);

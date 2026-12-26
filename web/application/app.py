@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse
 
 from web.accounts.account import AccountRequests
 from web.application.dependencies import prepare_request
-from web.application.exceptions import register_handlers
+from web.application.exceptions import ErrorDTO, register_handlers
 from web.application.lifespan import lifespan
 from web.auth import portal
 from web.chat import routes as chat_routes
@@ -26,6 +26,13 @@ def create_app(host=None, *, root=None, origin=None, transport=None):
     production = root is not None
     app = FastAPI(
         title="私人助理",
+        responses={
+            400: {"model": ErrorDTO},
+            401: {"model": ErrorDTO},
+            403: {"model": ErrorDTO},
+            409: {"model": ErrorDTO},
+            "4XX": {"model": ErrorDTO},
+        },
         lifespan=lifespan,
         openapi_url=None if production else "/openapi.json",
         redoc_url=None,
@@ -42,11 +49,11 @@ def create_app(host=None, *, root=None, origin=None, transport=None):
     app.state.digests = Digests(root, chat, events.publish)
     app.state.requests = AccountRequests()
 
-    @app.get("/healthz")
+    @app.get("/healthz", response_model=dict[str, bool])
     async def health():
         return {"ok": True}
 
-    @app.get("/readyz")
+    @app.get("/readyz", response_model=dict[str, bool])
     async def ready():
         if production:
             app.state.db.execute("SELECT id FROM users LIMIT 1")
@@ -63,13 +70,17 @@ def create_app(host=None, *, root=None, origin=None, transport=None):
             source = request.headers.get("origin")
             if target not in allowed or (source and source != f"http://{target}"):
                 return JSONResponse({"error": "不允许跨站访问"}, status_code=403)
+            if (
+                request.url.path.startswith("/api/")
+                and request.url.path != "/api/auth/me"
+                and request.headers.get("x-assistant") != "web"
+            ):
+                return JSONResponse({"error": "请从本机页面访问"}, status_code=403)
             response = await call_next(request)
             response.headers["Cache-Control"] = "no-store"
             return response
 
-        @app.get("/api/auth/me")
-        async def me():
-            return None
+    app.include_router(portal.identity_router)
 
     for feature in (
         inspection,

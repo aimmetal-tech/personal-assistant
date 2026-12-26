@@ -1,62 +1,23 @@
-export type User = { uid: string; email: string; enabled: boolean };
-export type Group = "LLM" | "EMBEDDING" | "RERANK";
-export type LlmProtocol =
-  "openai-completions" | "openai-responses" | "anthropic";
-export type Provider = {
+import type { components } from "./generated";
+
+export type DTO = components["schemas"];
+export type User = DTO["UserDTO"];
+export type Group = keyof DTO["SettingsDTO"];
+export type LlmProtocol = DTO["ProviderDTO"]["protocol"];
+export type Provider = Omit<DTO["ProviderDTO"], "id"> & {
   id?: string;
-  name: string;
-  protocol: LlmProtocol;
-  url: string;
-  models: string[];
   key?: string;
 };
-export type Catalog = {
-  providers: Provider[];
-  bindings: Partial<Record<Group, string>>;
-};
-export type BackfillDomain = { total: number; done: number; ready: boolean };
-export type BackfillStatus = {
-  total: number;
-  done: number;
-  pending: number;
-  ready: boolean;
-  domains: Record<string, BackfillDomain>;
-};
-export type Service = {
-  url: string;
-  keySet: boolean;
-  site?: boolean;
-  siteAvailable?: boolean;
-  model: string;
-  saved: boolean;
-  local?: boolean;
-  dim?: number;
-  tested?: boolean;
-  confirmed?: boolean;
-  protocol?: string;
-  backfill?: BackfillStatus;
-};
-export type Fields = Record<
-  "assistantName" | "userName" | "background" | "goals" | "communicationStyle",
-  string
->;
-export type Profile = {
-  subscriptions: boolean;
-  instance: string;
-  fields: Fields;
-  step: number;
-  tested: boolean;
-  embeddingTested: boolean;
-  embeddingConfirmed: boolean;
-  greeting: boolean;
-  completed: boolean;
-};
+export type Catalog = DTO["ProviderCatalogDTO"];
+export type Fields = DTO["ProfileFieldsDTO"];
+export type Profile = DTO["ProfileDTO"];
 export type Config = {
   profile: Profile;
   user: User | null;
   catalog: Catalog;
-  settings: Record<Group, Service>;
+  settings: DTO["SettingsDTO"];
 };
+
 let uid = "";
 let instance = "";
 export class ApiError extends Error {

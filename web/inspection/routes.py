@@ -3,41 +3,40 @@ from fastapi.responses import JSONResponse
 
 from assistant import AssistantError
 from assistant.inspection import traces as inspector
+from web.inspection.dto import InspectorDTO, TraceEventDTO, TraceGroupDTO
 
 router = APIRouter(tags=["inspection"])
 
 
+@router.get("/api/settings/inspector", response_model=InspectorDTO)
 @router.head("/api/settings/inspector", include_in_schema=False)
-@router.get("/api/settings/inspector")
-@router.put("/api/settings/inspector")
 async def settings(request: Request):
-    directory = request.state.directory
-    enabled = None
-    if request.method == "PUT":
-        body = await request.json()
-        if not isinstance(body, dict) or type(body.get("enabled")) != bool:
-            raise AssistantError("请选择是否记录上下文")
-        enabled = body["enabled"]
-    return JSONResponse({"enabled": inspector.configure(directory, enabled)})
+    return {"enabled": inspector.configure(request.state.directory)}
 
 
-@router.head("/api/context/traces", include_in_schema=False)
-@router.get("/api/context/traces")
-@router.delete("/api/context/traces")
+@router.put("/api/settings/inspector", response_model=InspectorDTO)
+async def configure(request: Request, data: InspectorDTO):
+    return {"enabled": inspector.configure(request.state.directory, data.enabled)}
+
+
+@router.delete("/api/context/traces", response_model=dict[str, bool])
+async def clear(request: Request):
+    inspector.clear(request.state.directory)
+    return {}
+
+
+@router.get("/api/context/traces/{trace_id:int}", response_model=list[TraceEventDTO])
 @router.head("/api/context/traces/{trace_id:int}", include_in_schema=False)
-@router.get("/api/context/traces/{trace_id:int}")
-async def traces(request: Request):
-    directory = request.state.directory
-    account = request.state.account
-    if request.method == "DELETE":
-        inspector.clear(directory)
-        return JSONResponse({})
-    if "trace_id" in request.path_params:
-        result = inspector.detail(directory, request.path_params["trace_id"], account is not None)
-        if not result:
-            return JSONResponse({"error": "记录不存在或已过期"}, status_code=404)
-        return JSONResponse(result)
-    before = int(request.query_params.get("before", 2**63 - 1))
+async def detail(request: Request, trace_id: int):
+    result = inspector.detail(request.state.directory, trace_id, request.state.account is not None)
+    if not result:
+        return JSONResponse({"error": "记录不存在或已过期"}, status_code=404)
+    return result
+
+
+@router.get("/api/context/traces", response_model=list[TraceGroupDTO])
+@router.head("/api/context/traces", include_in_schema=False)
+async def traces(request: Request, before: int = 2**63 - 1):
     if not 0 < before < 2**63:
         raise AssistantError("无效游标")
-    return JSONResponse(inspector.groups(directory, before))
+    return inspector.groups(request.state.directory, before)

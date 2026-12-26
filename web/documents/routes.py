@@ -4,71 +4,98 @@ from contextlib import (
 )
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Timeline
 from assistant.documents import files
 from assistant.documents.office import preview
+from web.documents.dto import DocumentPreviewDTO, FileDTO, SheetPreviewDTO
 
-router = APIRouter(tags=["documents"])
+router = APIRouter(prefix="/api/files", tags=["documents"])
+BINARY = {"schema": {"type": "string", "format": "binary"}}
 
 
-@router.post("/api/files")
-@router.head("/api/files/{fid}", include_in_schema=False)
-@router.get("/api/files/{fid}")
-@router.head("/api/files/{fid}/download", include_in_schema=False)
-@router.get("/api/files/{fid}/download")
-@router.head("/api/files/{fid}/preview", include_in_schema=False)
-@router.get("/api/files/{fid}/preview")
-@router.head("/api/files/{fid}/versions", include_in_schema=False)
-@router.get("/api/files/{fid}/versions")
-async def files_endpoint(request: Request):
-    path = request.url.path
+@router.post(
+    "",
+    response_model=FileDTO,
+    openapi_extra={
+        "requestBody": {"required": True, "content": {"application/octet-stream": BINARY}}
+    },
+)
+async def upload(request: Request, conversation_id: str = "main", name: str = ""):
     directory = request.state.directory
-    cid = request.query_params.get("conversation_id", "main")
-    if request.method == "POST":
-        raw = bytearray()
-        async for part in request.stream():
-            raw.extend(part)
-            if len(raw) > 30 * 1024 * 1024:
-                raise AssistantError("文件不能超过 30 MB")
-        with closing(Timeline(directory, cid)):
-            row = files.store(directory, cid, request.query_params.get("name", ""), bytes(raw))
-        return JSONResponse(row)
-    row = files.get(directory, cid, request.path_params["fid"])
-    if path.endswith("/versions"):
-        return JSONResponse(files.versions(directory, row))
-    if path.endswith(("/download", "/preview")):
-        if path.endswith("/preview") and row["kind"] != "image":
-            params = request.query_params
-            if row["kind"] == "xlsx" and "sheet" in params:
-                return JSONResponse(
-                    await asyncio.to_thread(
-                        preview.grid,
-                        directory,
-                        row,
-                        int(params["sheet"]),
-                        int(params.get("start", "0")),
-                        int(params.get("col", "0")),
-                    )
-                )
-            if "page" in params:
-                return Response(
-                    await asyncio.to_thread(
-                        preview.render,
-                        directory,
-                        row,
-                        int(params["page"]),
-                        params.get("thumb") == "1",
-                    ),
-                    media_type="image/jpeg",
-                )
-            return JSONResponse(await asyncio.to_thread(preview.render, directory, row))
-        return FileResponse(
-            files.path(directory, row),
-            filename=row["name"],
-            content_disposition_type="inline" if path.endswith("/preview") else "attachment",
-            headers={"X-Content-Type-Options": "nosniff"},
+    raw = bytearray()
+    async for part in request.stream():
+        raw.extend(part)
+        if len(raw) > 30 * 1024 * 1024:
+            raise AssistantError("文件不能超过 30 MB")
+    with closing(Timeline(directory, conversation_id)):
+        return files.store(directory, conversation_id, name, bytes(raw))
+
+
+@router.head("/{fid}", include_in_schema=False)
+@router.get("/{fid}", response_model=FileDTO)
+async def file_metadata(request: Request, fid: str, conversation_id: str = "main"):
+    return files.get(request.state.directory, conversation_id, fid)
+
+
+@router.head("/{fid}/versions", include_in_schema=False)
+@router.get("/{fid}/versions", response_model=list[FileDTO])
+async def versions(request: Request, fid: str, conversation_id: str = "main"):
+    directory = request.state.directory
+    row = files.get(directory, conversation_id, fid)
+    return files.versions(directory, row)
+
+
+def file_response(directory, row, disposition):
+    return FileResponse(
+        files.path(directory, row),
+        filename=row["name"],
+        content_disposition_type=disposition,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.head("/{fid}/download", include_in_schema=False)
+@router.get(
+    "/{fid}/download",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/octet-stream": BINARY}}},
+)
+async def download(request: Request, fid: str, conversation_id: str = "main"):
+    directory = request.state.directory
+    row = files.get(directory, conversation_id, fid)
+    return file_response(directory, row, "attachment")
+
+
+@router.head("/{fid}/preview", include_in_schema=False)
+@router.get(
+    "/{fid}/preview",
+    response_model=DocumentPreviewDTO | SheetPreviewDTO,
+    responses={200: {"content": {"image/*": BINARY}}},
+)
+async def file_preview(
+    request: Request,
+    fid: str,
+    conversation_id: str = "main",
+    page: str | None = None,
+    thumb: str = "",
+    sheet: str | None = None,
+    start: str = "0",
+    col: str = "0",
+):
+    directory = request.state.directory
+    row = files.get(directory, conversation_id, fid)
+    if row["kind"] == "image":
+        return file_response(directory, row, "inline")
+    if row["kind"] == "xlsx" and sheet is not None:
+        return await asyncio.to_thread(
+            preview.grid, directory, row, int(sheet), int(start), int(col)
         )
-    return JSONResponse(row)
+    if page is not None:
+        return Response(
+            await asyncio.to_thread(preview.render, directory, row, int(page), thumb == "1"),
+            media_type="image/jpeg",
+        )
+    return await asyncio.to_thread(preview.render, directory, row)

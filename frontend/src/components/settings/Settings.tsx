@@ -38,13 +38,14 @@ import { cn } from "@/lib/utils";
 import { themes, type Theme } from "@/lib/theme";
 import {
   api,
+  type DTO,
   message,
   type Config,
   type Catalog,
   type Group,
   type LlmProtocol,
   type Provider,
-} from "@/lib/api";
+} from "@/api/client";
 import {
   QIANWEN_EMBEDDING_DIM,
   QIANWEN_EMBEDDING_MODEL,
@@ -126,7 +127,7 @@ export function Settings({
   const embedConfirm = confirmation ?? c.profile.embeddingConfirmed;
   useEffect(() => {
     if (tab === "tavily")
-      void api<{ enabled: boolean }>("tavily")
+      void api<DTO["IntegrationDTO"]>("tavily")
         .then((r) => setSearchOn(r.enabled))
         .catch((e) => fail(message(e)));
   }, [tab]);
@@ -347,9 +348,12 @@ export function Settings({
         const settings =
           !clear && !embedKey.trim() && c.settings.EMBEDDING.site
             ? (
-                await api<Config>("settings/EMBEDDING/test", {
-                  confirm: embedConfirm,
-                })
+                await api<DTO["EmbeddingResultDTO"]>(
+                  "settings/EMBEDDING/test",
+                  {
+                    confirm: embedConfirm,
+                  },
+                )
               ).settings
             : await api<Config["settings"]>(
                 "settings/EMBEDDING",
@@ -399,7 +403,10 @@ export function Settings({
   }
   function detect(p: Provider) {
     return run(async () => {
-      const { models } = await api<{ models: string[] }>("providers/detect", p);
+      const { models } = await api<DTO["ProviderModelsDTO"]>(
+        "providers/detect",
+        p,
+      );
       if (tab === "providers") edit({ ...p, models });
       else if (group && model) revise(group, { ...model, models });
       note("发现 " + models.length + " 个模型");

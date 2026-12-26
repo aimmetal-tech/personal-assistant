@@ -30,7 +30,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { Button } from "../ui/button";
-import type { Config } from "@/lib/api";
+import type { Config } from "@/api/client";
 import { cn } from "@/lib/utils";
 
 const work = {

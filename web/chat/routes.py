@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from assistant import AssistantError
 from assistant.agent.graph import assistant
-from assistant.conversations.page import PageContext
 from assistant.conversations.timeline import Conflict, Timeline, today
 from assistant.documents import files
 from assistant.inspection import traces as inspector
@@ -23,6 +22,7 @@ from assistant.models.settings import (
     write_settings,
 )
 from web.accounts import account as account_config
+from web.chat.dto import ChatRequestDTO, ChatResponseDTO
 from web.onboarding import profile
 
 router = APIRouter(tags=["chat"])
@@ -66,22 +66,20 @@ async def chat(timeline, source, text, settings, account=None):
             if pending_cnt > 0
             else "已处理遗忘请求。"
         )
-        return JSONResponse(
-            {
-                "reply": msg,
-                "seq": seq,
-                "forgotten": True,
-                "forget_pending": pending_cnt > 0,
-            }
-        )
+        return {
+            "reply": msg,
+            "seq": seq,
+            "forgotten": True,
+            "forget_pending": pending_cnt > 0,
+        }
     body = {"reply": reply, "seq": seq}
     if pending_cnt > 0:
         body["forget_pending"] = True
-    return JSONResponse(body)
+    return body
 
 
-@router.post("/api/chat")
-async def send(request: Request):
+@router.post("/api/chat", response_model=ChatResponseDTO, response_model_exclude_unset=True)
+async def send(request: Request, data: ChatRequestDTO):
     directory = request.state.directory
     account = request.state.account
     uid = request.state.uid
@@ -90,36 +88,21 @@ async def send(request: Request):
     config_lock = request.state.config_lock
     events = request.app.state.events
     titles = request.app.state.titles
-    data = await request.json()
-    if not isinstance(data, dict):
-        raise AssistantError("请求格式无效")
-    if "thread" in data:
+    if "thread" in data.model_fields_set:
         raise AssistantError("网页已更新，请刷新页面")
-    ids = data.get("attachments", [])
-    if (
-        not isinstance(ids, list)
-        or len(ids) > 5
-        or not all(isinstance(i, str) for i in ids)
-        or len(set(ids)) != len(ids)
-    ):
+    ids = data.attachments
+    if len(set(ids)) != len(ids):
         raise AssistantError("每次最多上传五个不同附件")
-    text = data.get("text")
-    if ids and isinstance(text, str) and not text.strip():
-        text = "请查看附件"
-    if not isinstance(text, str) or not text.strip():
+    text = "请查看附件" if ids and not data.text.strip() else data.text
+    if not text.strip():
         raise AssistantError("请填写消息")
-    key = data.get("request_id")
-    if not isinstance(key, str):
-        raise AssistantError("缺少请求 ID")
     try:
-        source = "web:" + str(UUID(key))
+        source = "web:" + str(UUID(data.request_id))
     except ValueError:
         raise AssistantError("请求 ID 无效") from None
     if (uid, source) in runtime_chat.pending:
         return JSONResponse({"error": "消息正在处理", "pending": True}, status_code=409)
-    cid = data.get("conversation_id", "main")
-    if not isinstance(cid, str):
-        raise AssistantError("对话 ID 无效")
+    cid = data.conversation_id
     if uid in accounts.changing:
         raise Conflict("正在切换嵌入模型，请稍后再试")
     lock = runtime_chat.lock(uid, cid)
@@ -150,18 +133,20 @@ async def send(request: Request):
                 if not profile.view(settings)["embeddingTested"]:
                     raise AssistantError("请先在设置中配置并验证千问按量 Embedding Key")
                 timeline.attachments = [files.get(directory, cid, i) for i in ids]
-                if "page_context" in data:
-                    timeline.page_context = PageContext.parse(data["page_context"])
+                if "page_context" in data.model_fields_set:
+                    if data.page_context is None:
+                        raise AssistantError("页面位置无效，请刷新页面")
+                    timeline.page_context = data.page_context
                 opening = None if ids or timeline.quote else timeline.opening()
                 if (
-                    "naming" in data
+                    "naming" in data.model_fields_set
                     and not opening
                     and timeline.receipt(source, text.strip()) is None
                 ):
                     raise Conflict("这条命名邀请已结束，请刷新页面")
                 if opening and timeline.receipt(source, text.strip()) is None:
-                    if "naming" in data:
-                        if data["naming"] != opening["seq"]:
+                    if "naming" in data.model_fields_set:
+                        if data.naming != opening["seq"]:
                             raise Conflict("命名邀请已更新，请刷新页面")
                         name = text.strip()
                         if len(name) > profile.LIMITS["assistantName"] or "\n" in name:
@@ -181,13 +166,11 @@ async def send(request: Request):
                             else:
                                 write_settings(current)
                         seq = timeline.add_exchange(source, today(), text.strip(), reply)
-                        return JSONResponse(
-                            {
-                                "reply": reply,
-                                "seq": seq,
-                                "profile": profile.view(web_settings(current)),
-                            }
-                        )
+                        return {
+                            "reply": reply,
+                            "seq": seq,
+                            "profile": profile.view(web_settings(current)),
+                        }
                 return await chat(timeline, source, text.strip(), settings, account)
     finally:
         del runtime_chat.pending[uid, source]
@@ -195,7 +178,11 @@ async def send(request: Request):
 
 
 @router.head("/api/events", include_in_schema=False)
-@router.get("/api/events")
+@router.get(
+    "/api/events",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
 async def stream(request: Request):
     uid = request.state.uid
     directory = request.state.directory

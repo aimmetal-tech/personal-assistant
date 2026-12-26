@@ -3,7 +3,7 @@ import { Chat } from "./components/chat/Chat";
 import { useCallback, useState, useEffect, lazy, Suspense } from "react";
 import { type Tab } from "./components/settings/Settings";
 import { useTheme } from "./lib/theme";
-import { type Config, load, message } from "./lib/api";
+import { type Config, load, message } from "./api/client";
 const Settings = lazy(() =>
   import("./components/settings/Settings").then((m) => ({
     default: m.Settings,

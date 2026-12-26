@@ -1,17 +1,10 @@
 import { useState, useEffect } from "react";
-import { api, message } from "@/lib/api";
+import { api, type DTO, message } from "@/api/client";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 
-type State = {
-  enabled: boolean;
-  fixed: string;
-  focus: string;
-  next: string;
-  sources: Record<string, string>;
-  feeds: { id: string; title: string; enabled: number; error: string }[];
-};
+type State = DTO["SubscriptionsDTO"];
 export function Subscriptions({
   configured,
   done,
@@ -28,12 +21,21 @@ export function Subscriptions({
       .then(set)
       .catch((e) => notify(message(e)));
   }, []);
-  async function send(method: string, body: unknown) {
+  async function send(
+    ...[method, body]:
+      | ["POST", DTO["SubscribeDTO"]]
+      | ["PATCH", DTO["ChangeSubscriptionDTO"]]
+      | ["PUT", DTO["ScheduleDTO"]]
+      | ["digest"]
+  ) {
     wait(true);
     notify("");
     try {
       if (method === "digest") {
-        const result = await api<{ sent: boolean }>("subscriptions/digest", {});
+        const result = await api<DTO["DigestResultDTO"]>(
+          "subscriptions/digest",
+          {},
+        );
         notify(
           result.sent ? "已发送至主对话" : "暂无可推送内容，请检查订阅和模型",
         );
@@ -174,7 +176,7 @@ export function Subscriptions({
         <Button
           disabled={!configured}
           variant="outline"
-          onClick={() => send("digest", {})}
+          onClick={() => send("digest")}
         >
           立即生成摘要
         </Button>

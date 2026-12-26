@@ -924,3 +924,32 @@ async def test_subscriptions_http_and_time_tool_share_preferences(browser, monke
         assert deleted.json()["feeds"] == []
         assert json.loads(await tools["rss_unread"].ainvoke({})) == []
         assert (await browser.get(path)).json()["focus"] == "科技"
+
+
+async def test_openapi_and_validation_keep_secrets_out(browser, monkeypatch):
+    from web.application.openapi import schema
+
+    monkeypatch.setenv("SITE_LLM_API_KEY", "schema-secret-marker")
+    exported = schema()
+    assert "schema-secret-marker" not in json.dumps(exported)
+    assert "/api/auth/login" in exported["paths"]
+    assert "key" not in exported["components"]["schemas"]["ProviderDTO"]["properties"]
+    assert "password" not in exported["components"]["schemas"]["UserDTO"]["properties"]
+    for route in exported["paths"].values():
+        for operation in route.values():
+            assert "422" not in operation["responses"]
+    assert "/api/auth/login" not in (await browser.get("/openapi.json")).json()["paths"]
+    invalid = await browser.post(
+        "/api/providers", json={"name": "bad", "key": "secret-marker", "models": False}
+    )
+    assert invalid.status_code == 400 and invalid.json() == {"error": "服务商配置格式无效"}
+    malformed = await browser.post(
+        "/api/chat",
+        headers={"content-type": "application/json", "x-assistant": ""},
+        content=b'{"secret":"private"',
+    )
+    assert malformed.status_code == 403
+    malformed = await browser.post(
+        "/api/chat", headers={"content-type": "application/json"}, content=b'{"secret":"private"'
+    )
+    assert malformed.status_code == 400 and malformed.json() == {"error": "请求格式无效"}

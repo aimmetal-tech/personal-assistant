@@ -10,7 +10,9 @@
 digital-assistant/
 ├── frontend/
 │   ├── src/                 React 入口、路由、主题、API 与 SSE
+│   │   ├── api/                client.ts、generated.ts 与接口测试
 │   │   └── components/      登录、引导、聊天、文件预览与设置
+│   ├── scripts/api.mjs      OpenAPI 离线类型生成与比对
 │   ├── server/              Fastify 静态服务与同源 API 代理
 │   ├── Dockerfile           独立 Node 运行镜像
 │   ├── dist/                构建产物
@@ -18,17 +20,17 @@ digital-assistant/
 ├── web/
 │   ├── __init__.py
 │   ├── accounts/  __main__.py, account.py, worker.py
-│   ├── application/  app.py, dependencies.py, exceptions.py, lifespan.py, startup.py
-│   ├── auth/  database.py, portal.py
-│   ├── chat/  events.py, routes.py, runtime.py
-│   ├── conversations/  routes.py, titles.py
-│   ├── documents/  routes.py
-│   ├── inspection/  routes.py
-│   ├── memory/  routes.py, scheduler.py
-│   ├── onboarding/  profile.py, routes.py
-│   ├── reset/  reset.py
-│   ├── settings/  embedding.py, models.py, providers.py, routes.py
-│   └── subscriptions/  routes.py, scheduler.py
+│   ├── application/  app.py, dependencies.py, exceptions.py, lifespan.py, openapi.py, startup.py
+│   ├── auth/  dto.py, database.py, portal.py
+│   ├── chat/  dto.py, events.py, routes.py, runtime.py
+│   ├── conversations/  dto.py, routes.py, titles.py
+│   ├── documents/  dto.py, routes.py
+│   ├── inspection/  dto.py, routes.py
+│   ├── memory/  dto.py, routes.py, scheduler.py
+│   ├── onboarding/  dto.py, profile.py, routes.py
+│   ├── reset/  dto.py, reset.py
+│   ├── settings/  dto.py, embedding.py, models.py, providers.py, routes.py
+│   └── subscriptions/  dto.py, routes.py, scheduler.py
 ├── assistant/
 │   ├── __init__.py, __main__.py
 │   ├── agent/  execution.py, graph.py, webtools.py
@@ -71,6 +73,7 @@ digital-assistant/
 uv sync --locked
 pnpm -C frontend install --frozen-lockfile
 pnpm -C frontend build
+pnpm -C frontend api:check
 pnpm -C frontend lint
 pnpm -C frontend run format:check
 pnpm -C frontend test
@@ -97,6 +100,8 @@ uv run --locked ruff format --check .
 - 「设置 → 个人资料 → 重置夸夸」须二次确认，仅在隔离资料上测试。清除当前用户的助理资料、订阅、文件与业务库（含记忆和归纳），保留登录账号、模型和服务商配置、模型密钥、有效验证与后台整理开关，随后重新引导。
 
 ## 后端模块边界
+
+- 请求和响应模型放在对应 Web 模块的 dto.py。契约更改后运行 `pnpm -C frontend api:generate`，提交生成类型，并用 `pnpm -C frontend api:check` 核对。
 
 - 新功能放在 assistant 或 web 对应业务目录。Assistant 不导入 Web，业务不依赖启动入口，跨功能依赖不得成环。迁移时同步更新 tests/test_architecture.py 和实际调用点。
 - 会话标题、列表及消息定位的 SQL 归 assistant/conversations，Web 通过会话操作获取。

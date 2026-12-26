@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "start": "node server/index.mjs",
+    "api:generate": "node scripts/api.mjs",
+    "api:check": "node scripts/api.mjs --check",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src e2e server",
-    "format": "prettier --write src e2e server *.ts",
-    "format:check": "prettier --check src e2e server *.ts",
+    "lint": "eslint src e2e server scripts",
+    "format": "prettier --write src e2e server scripts *.ts",
+    "format:check": "prettier --check src e2e server scripts *.ts",
     "test": "node --test server/*.test.mjs && vitest run src",
     "build": "tsc --noEmit && vite build",
     "e2e": "playwright test"
@@ -42,6 +44,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "eslint": "^9.39.5",
+    "openapi-typescript": "^7.13.0",
     "prettier": "^3.10.3",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",

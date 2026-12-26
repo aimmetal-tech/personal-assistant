@@ -1,23 +1,7 @@
-export type Location = { seq: number; role: "user" | "assistant" };
-export type PreviewLocation = {
-  file_id: string;
-  version: number;
-  page?: number;
-  sheet?: number;
-  start?: number;
-  col?: number;
-};
-export type PageContext = {
-  visible_messages: Location[];
-  last_preview?: PreviewLocation;
-  quoted_message?: Location;
-  sidebar: boolean;
-  activity: string;
-  at_latest: boolean;
-  welcome: boolean;
-  naming: boolean;
-  shortcuts: boolean;
-};
+import type { DTO } from "@/api/client";
+export type Location = DTO["Location"];
+export type PreviewLocation = DTO["Preview"];
+export type PageContext = DTO["PageContext"];
 
 export function visibleMessages(log: HTMLElement, overlap: number) {
   const { top, bottom } = log.getBoundingClientRect();

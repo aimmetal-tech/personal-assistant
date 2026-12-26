@@ -10,7 +10,14 @@ import {
   LogOut,
   Settings2,
 } from "lucide-react";
-import { api, message, type Config, type Group, type Profile } from "@/lib/api";
+import {
+  api,
+  type DTO,
+  message,
+  type Config,
+  type Group,
+  type Profile,
+} from "@/api/client";
 import type { Tab } from "./settings/Settings";
 import { Avatar } from "./Avatar";
 import { fields, ProfileField } from "./ProfileFields";
@@ -97,7 +104,9 @@ export function Guide({
   async function verifyEmbedding() {
     if (siteEmbedding) {
       return (
-        await api<Config>("settings/EMBEDDING/test", { confirm: embedConfirm })
+        await api<DTO["EmbeddingResultDTO"]>("settings/EMBEDDING/test", {
+          confirm: embedConfirm,
+        })
       ).settings;
     }
     const settings = await api<Config["settings"]>("settings/EMBEDDING", {

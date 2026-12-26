@@ -6,7 +6,7 @@ import {
   previewEndpoints,
   selectProvider,
 } from "./data";
-import type { Config } from "@/lib/api";
+import type { Config } from "@/api/client";
 
 it("does not confuse a blank key with a replacement", () => {
   const p = presets[2];
