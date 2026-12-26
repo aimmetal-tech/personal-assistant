@@ -19,9 +19,9 @@ digital-assistant/
 │   └── e2e/                 Playwright 浏览器回归
 ├── web/
 │   ├── __init__.py
-│   ├── accounts/  __main__.py, account.py, worker.py
+│   ├── accounts/  __main__.py, account.py, dao.py, worker.py
 │   ├── application/  app.py, dependencies.py, exceptions.py, lifespan.py, openapi.py, startup.py
-│   ├── auth/  do.py, dto.py, database.py, portal.py
+│   ├── auth/  do.py, dto.py, dao.py, database.py, portal.py
 │   ├── chat/  dto.py, events.py, routes.py, runtime.py
 │   ├── conversations/  dto.py, routes.py, titles.py
 │   ├── documents/  dto.py, routes.py
@@ -53,6 +53,7 @@ digital-assistant/
 ├── migrations/               迁移环境、模板和版本
 │   └── versions/             初始表结构与租户隔离策略
 ├── tests/                   架构、离线回归与隔离预览
+│   ├── accounts.py           清理独立测试库的合成账号
 │   ├── test_checkpoints.py   CLI 检查点与待执行写入
 │   ├── test_database.py      账号隔离与事务
 │   └── http_contract.json    拆分前的业务 API 路径与方法
@@ -110,14 +111,14 @@ uv run --locked ruff format --check .
 
 ## 后端模块边界
 
-- PostgreSQL 使用 DTO、DAO 和 DO，只有 DAO 执行业务 ORM 操作，跨业务数据依赖仅在 DAO 到声明型 DO。测试设置 TEST_DATABASE_URL 到独立已迁移的 *_test 库，不能使用生产资料。
+- PostgreSQL 使用 DTO、DAO 和 DO，只有 DAO 执行业务 ORM 操作，跨业务数据依赖仅在 DAO 到声明型 DO。测试设置 TEST_DATABASE_URL 到独立已迁移的 *_test 库，不能使用生产资料。未指定时只运行无需数据库的单元用例。
 
 - 请求和响应模型放在对应 Web 模块的 dto.py。契约更改后运行 `pnpm -C frontend api:generate`，提交生成类型，并用 `pnpm -C frontend api:check` 核对。
 
 - 新功能放在 assistant 或 web 对应业务目录。Assistant 不导入 Web，业务不依赖启动入口，跨功能依赖不得成环。迁移时同步更新 tests/test_architecture.py 和实际调用点。
 - 会话标题、列表及消息定位的 SQL 归 assistant/conversations，Web 通过会话操作获取。
 - models 选择模型协议与 HTTP 客户端，network 只提供出站连接。
-- 账号列表与后台开关归 web/accounts，SSE 会话有效性查询归 web/auth。
+- 账号列表、配置与后台开关归 web/accounts，登录、验证码、限速和 SSE 会话有效性查询归 web/auth。账号命名空间为 user:<uid>，与本机 local 和离线资料隔离。
 - Docker 后端源码白名单覆盖两包的嵌套 Python 文件和 documents/skills 中的 SKILL.md。打包后检查安装环境中的入口及资源。
 
 ## 订阅与日报

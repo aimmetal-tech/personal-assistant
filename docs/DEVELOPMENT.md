@@ -2,19 +2,61 @@
 
 [网页使用与安装](../README.md) · [开发约定](../AGENTS.md) · [命令行启动](#命令行启动) · [复现早期记忆评测](#复现早期记忆评测)
 
-## 前端开发与登录预览
+## 开发环境与账号隔离
 
-首次使用或修改前端后，在根目录执行以下命令。缺少构建产物时 `uv run web` 会自动安装并构建。本机入口免登录，使用真实本机资料。
+按 [README](../README.md) 初始化 PostgreSQL 18、pgvector 和 Alembic。普通开发用 `uv run web` 和 `pnpm -C frontend run dev`，浏览器访问 5173。生产构建在 frontend 下运行 `pnpm run build && pnpm run start`，默认访问 3000。后端只监听本机 8000，不构建或提供网页。两种前端都代理同源 API 和 SSE。
+
+## 测试数据库
+
+以下 PowerShell 示例使用单独的 Compose 项目、端口和测试密码。在专用测试终端执行。数据库名称必须以 `_test` 结尾，认证回归和登录预览会清空对应库的账号和业务数据。**不得将测试变量指向个人或生产库。**
 
 ```powershell
-pnpm -C frontend install --frozen-lockfile
-pnpm -C frontend build
-uv run --locked python -m tests.preview
+uv sync --locked
+$env:POSTGRES_PORT = "55432"
+$env:POSTGRES_PASSWORD = "isolated_owner"
+$env:APP_DB_PASSWORD = "isolated_app"
+docker compose -p digital-assistant-tests up -d --wait postgres
+
+# 仅空环境首次执行创建步骤
+docker compose -p digital-assistant-tests exec -T postgres createdb -U da_owner assistant_test
+$env:MIGRATION_DATABASE_URL = "postgresql+psycopg://da_owner:isolated_owner@127.0.0.1:55432/assistant_test"
+uv run --locked alembic upgrade head
+docker compose -p digital-assistant-tests exec -T postgres createdb -U da_owner -T assistant_test preview_test
+docker compose -p digital-assistant-tests exec -T postgres createdb -U da_owner -T assistant_test site_test
+Remove-Item Env:MIGRATION_DATABASE_URL
 ```
 
-[隔离登录预览](http://127.0.0.1:8766/login) 仅监听回环地址。点击「注册或设置密码」，用测试邮箱和页面显示的验证码设置密码。同一次预览内可退出后用邮箱和密码登录。预览资料保存在临时目录，对话、识图和向量验证使用模拟服务，服务商模型列表检测仍会访问配置的地址。设置环境变量 `PREVIEW_FIXTURES=1` 后启动预览，用 `history@example.com` 设密并查看 1,000 轮合成历史。
+再次使用已有测试库时只需确保容器运行，并为本次终端设置以下三个变量。项目有新迁移时，用上面的迁移账号逐库执行 `alembic upgrade head`。需要实际 Office 渲染时，再设置 `OFFICE_RENDER_URL` 指向独立 Gotenberg。
 
-在 frontend 下执行 `pnpm lint`、`pnpm run format:check`、`pnpm test` 和 `pnpm build`。在项目根目录执行 `uv run --locked python -m pytest -q`。首次运行浏览器验收前安装 `pnpm -C frontend exec playwright install --only-shell chromium`，然后执行 `pnpm -C frontend e2e`，测试使用本机 18766 和 18767 端口。
+```powershell
+$env:TEST_DATABASE_URL = "postgresql+psycopg://da_app:isolated_app@127.0.0.1:55432/assistant_test"
+$env:PREVIEW_DATABASE_URL = $env:TEST_DATABASE_URL.Replace("assistant_test","preview_test")
+$env:PREVIEW_SITE_DATABASE_URL = $env:TEST_DATABASE_URL.Replace("assistant_test","site_test")
+uv run --locked python -m pytest -q
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+pnpm -C frontend install --frozen-lockfile
+pnpm -C frontend lint
+pnpm -C frontend run format:check
+pnpm -C frontend test
+pnpm -C frontend api:check
+pnpm -C frontend build
+pnpm -C frontend exec playwright install --only-shell chromium
+pnpm -C frontend e2e
+```
+
+Playwright 启动两对前后端。普通预览用 18766/19766，站点模型预览用 18767/19767。HTTP 契约见 tests/http_contract.json，MCP、工具与事件队列测试见 tests/test_architecture.py。修改 Web DTO 后运行 `pnpm -C frontend api:generate` 更新已跟踪的 TypeScript 类型。
+
+## 登录预览
+
+在已配置 PREVIEW_DATABASE_URL 的测试终端运行 `uv run --locked python -m tests.preview`。另开终端在项目根目录运行以下命令，再打开 [登录预览](http://127.0.0.1:3000/login)。
+
+```powershell
+$env:API_ORIGIN = "http://127.0.0.1:8766"
+pnpm -C frontend run start
+```
+
+使用测试邮箱和预览页面显示的验证码设置密码。设置 `PREVIEW_FIXTURES=1` 后启动预览，可用 `history@example.com` 设密并查看 1,000 轮合成历史。预览使用临时附件目录和独立测试库，对话、识图和向量验证使用模拟服务，服务商模型列表检测仍会访问配置的地址。
 
 ## 开发验收
 

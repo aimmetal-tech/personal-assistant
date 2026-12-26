@@ -1,6 +1,8 @@
 """Run only against the throwaway PostgreSQL configured by the test suite."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -11,6 +13,38 @@ from assistant import AssistantError
 from assistant.database.base import current_owner
 from assistant.database.session import account_id, async_session, exclusive, next_id, session
 from assistant.mcp_server.do import NoteDO
+from tests.accounts import clear_accounts
+from web.accounts import dao as accounts
+from web.auth import dao as auth
+
+
+def test_local_and_registered_profile_namespaces_are_distinct(tmp_path):
+    assert account_id(tmp_path / "users" / "local") != account_id(".local/profile")
+    assert account_id(tmp_path / "users" / "a") == account_id(tmp_path / "site" / "users" / "a")
+
+
+async def test_concurrent_registration_keeps_one_identity_and_consumes_code_once(request):
+    request.addfinalizer(clear_accounts)
+    email = f"{uuid4().hex}@example.test"
+    async with async_session(None) as db:
+        await auth.issue_code(db, email, "192.0.2.1", 100, b"code", 200, 1)
+
+    async def consume():
+        async with async_session(None) as db:
+            return await auth.try_code(db, email, 101)
+
+    assert set(await asyncio.gather(consume(), consume())) == {b"code", None}
+
+    async def register():
+        async with async_session(None) as db:
+            return await auth.set_initial_password(db, email, uuid4().hex, b"synthetic")
+
+    users = await asyncio.gather(register(), register())
+    assert users.count(None) == 1
+    uid = next(uid for uid in users if uid)
+    accounts.set_enabled(uid, False)
+    accounts.save_settings(uid, b"sample")
+    assert accounts.read_settings(uid) == (b"sample", 0)
 
 
 async def test_account_scope_across_sync_async_and_rollback(tmp_path):

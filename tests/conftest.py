@@ -8,10 +8,18 @@ from sqlalchemy.engine import make_url
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch, tmp_path):
     url = os.getenv("TEST_DATABASE_URL")
-    if url and not (make_url(url).database or "").endswith("_test"):
-        pytest.fail("TEST_DATABASE_URL 必须是独立的 *_test 数据库")
-    # Never inherit a live database (including local .env defaults).
-    monkeypatch.setenv("DATABASE_URL", url or "postgresql+psycopg://127.0.0.1:1/unconfigured_test")
+    if url:
+        if not (make_url(url).database or "").endswith("_test"):
+            pytest.fail("TEST_DATABASE_URL 必须是独立的 *_test 数据库")
+        monkeypatch.setenv("DATABASE_URL", url)
+    else:
+        # Offline unit tests can run without inheriting the user's environment or .env.
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        monkeypatch.delenv("APP_DB_PASSWORD", raising=False)
+        monkeypatch.setattr(
+            "assistant.database.engine._local_env",
+            lambda: pytest.fail("此测试需设置 TEST_DATABASE_URL，初始化方法见 docs/DEVELOPMENT.md"),
+        )
     monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
     for name in tuple(os.environ):
         if name.startswith("SITE_"):

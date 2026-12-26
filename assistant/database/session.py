@@ -18,7 +18,7 @@ from assistant.database.engine import async_engine, database_url, sync_engine
 def account_id(root):
     path = Path(root).resolve()
     if path.parent.name == "users":
-        return path.name
+        return f"user:{path.name}"
     if path == Path(".local/profile").resolve():
         return "local"
     return "profile:" + hashlib.sha256(str(path).encode()).hexdigest()
