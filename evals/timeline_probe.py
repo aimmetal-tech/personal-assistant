@@ -2,18 +2,20 @@
 
 import asyncio
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import numpy as np
 from langchain_core.messages import AIMessage
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from assistant.agent.graph import Assistant, valid_history
 from assistant.conversations.timeline import Timeline
+from assistant.database.dao import reset_account
+from assistant.database.engine import pooled_connections
 from assistant.memory.facts import Memory
+from evals import dao
 
 
 class FixedEmbedding:
@@ -51,67 +53,66 @@ class FixedReply:
         )
 
 
+@contextmanager
+def temporary_profile():
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        try:
+            yield root
+        finally:
+            reset_account(root)
+
+
+@pooled_connections()
 async def probe(root=None, *, steps=(40, 80, 160), timings=None):
-    mem_path = root / "memory.sqlite" if root else ":memory:"
-    db_path = str(root / "checkpoints.sqlite") if root else ":memory:"
-    with closing(Memory(mem_path, FixedEmbedding())) as memory:
-        async with AsyncSqliteSaver.from_conn_string(db_path) as cp:
-            await cp.setup()
-            app = Assistant(FixedReply(), memory, {}, cp)
+    from assistant.checkpoints.saver import CheckpointSaver
 
-            async def scalar(sql):
-                return (await cp.conn.execute_fetchall(sql))[0][0]
-
-            page = await scalar("pragma page_size")
-            empty = page * await scalar("pragma page_count")
-            rows = []
-            for i in range(1, steps[-1] + 1):
-                start = perf_counter()
-                await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=f"fake-{i:04d}")
-                elapsed = perf_counter() - start
-                if timings is not None:
-                    timings.append(elapsed * 1000)
-                if i not in steps:
-                    continue
-                state = (
-                    await app.graph.aget_state({"configurable": {"thread_id": "web:main"}})
-                ).values
-                visible = valid_history(state["messages"], state["dependencies"], {"fake-0002"})
-                total = page * await scalar("pragma page_count")
-                rows.append(
-                    {
-                        "turns": i,
-                        "messages": len(state["messages"]),
-                        "turn_ms": round(elapsed * 1000, 2),
-                        "bytes": total,
-                        "net": total - empty,
-                        "checkpoints": await scalar(
-                            "select sum(length(checkpoint)) from checkpoints"
-                        ),
-                        "writes": await scalar("select sum(length(value)) from writes"),
-                        "summaries": sum(c["stage"] == "summary" for c in app.usage.calls),
-                        "after_revoke": [
-                            sum(m.type == role for m in visible) for role in ("human", "ai")
-                        ],
-                    }
-                )
-            return rows
+    if root is None:
+        with temporary_profile() as folder:
+            return await probe(folder, steps=steps, timings=timings)
+    with closing(Memory(root, FixedEmbedding())) as memory:
+        app = Assistant(FixedReply(), memory, {}, CheckpointSaver(root))
+        empty = dao.checkpoint_bytes(root)
+        rows = []
+        for i in range(1, steps[-1] + 1):
+            start = perf_counter()
+            await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=f"fake-{i:04d}")
+            elapsed = perf_counter() - start
+            if timings is not None:
+                timings.append(elapsed * 1000)
+            if i not in steps:
+                continue
+            state = (await app.graph.aget_state({"configurable": {"thread_id": "web:main"}})).values
+            visible = valid_history(state["messages"], state["dependencies"], {"fake-0002"})
+            total, saved, writes = dao.checkpoint_stats(root)
+            rows.append(
+                {
+                    "turns": i,
+                    "messages": len(state["messages"]),
+                    "turn_ms": round(elapsed * 1000, 2),
+                    "bytes": total,
+                    "net": total - empty,
+                    "checkpoints": saved,
+                    "writes": writes,
+                    "summaries": sum(c["stage"] == "summary" for c in app.usage.calls),
+                    "after_revoke": [
+                        sum(m.type == role for m in visible) for role in ("human", "ai")
+                    ],
+                }
+            )
+        return rows
 
 
+@pooled_connections()
 async def web_probe(root, *, steps=(40, 80, 160), timings=None):
     rows = []
     with (
-        closing(Memory(root / "memory.sqlite", FixedEmbedding())) as memory,
+        closing(Memory(root, FixedEmbedding())) as memory,
         closing(Timeline(root)) as tl,
     ):
         app = Assistant(FixedReply(), memory, {}, None, timeline=tl)
 
-        def size():
-            return tl.db.execute(
-                "SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()"
-            ).fetchone()[0]
-
-        empty = size()
+        empty = dao.checkpoint_bytes(root)
         for i in range(1, steps[-1] + 1):
             start = perf_counter()
             await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=f"fake-{i:04d}")
@@ -119,23 +120,19 @@ async def web_probe(root, *, steps=(40, 80, 160), timings=None):
             if timings is not None:
                 timings.append(elapsed * 1000)
             if i in steps:
+                size, history, state = dao.web_stats(root)
                 rows.append(
                     {
                         "turns": i,
                         "turn_ms": round(elapsed * 1000, 2),
-                        "bytes": size(),
-                        "net": size() - empty,
-                        "history_bytes": tl.db.execute(
-                            "SELECT sum(length(cast(request as blob))+length(cast(reply as blob))) FROM web_turns"
-                        ).fetchone()[0],
-                        "state_bytes": tl.db.execute(
-                            "SELECT length(cast(summary as blob))+length(active) FROM conversations WHERE id='main'"
-                        ).fetchone()[0],
+                        "bytes": size,
+                        "net": size - empty,
+                        "history_bytes": history,
+                        "state_bytes": state,
                         "summaries": sum(c["stage"] == "summary" for c in app.usage.calls),
                     }
                 )
-        with memory.db:
-            memory.db.execute("UPDATE processed SET revoked=1 WHERE source='fake-0002'")
+        dao.revoke_source(root, "fake-0002")
         # Page through the full public timeline, excluding the revoked message.
         before = None
         visible = []
@@ -153,10 +150,10 @@ async def web_probe(root, *, steps=(40, 80, 160), timings=None):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as folder:
+    with temporary_profile() as folder:
         print(
             json.dumps(
-                {"legacy": asyncio.run(probe()), "web": asyncio.run(web_probe(Path(folder)))},
+                {"legacy": asyncio.run(probe()), "web": asyncio.run(web_probe(folder))},
                 indent=2,
             )
         )

@@ -7,20 +7,27 @@ from datetime import datetime
 import numpy as np
 import pytest
 from langchain_core.messages import AIMessage
+from sqlalchemy import select
 
+from assistant.checkpoints.do import ConversationDO, WebMessageDO, WebSourceDO, WebTurnDO
 from assistant.conversations.history import install_history
 from assistant.conversations.page import Location, locate
 from assistant.conversations.timeline import Conflict, Timeline
+from assistant.database.do import CounterDO
+from assistant.database.session import session
+from assistant.documents.do import FileDO
 from assistant.insights import worker as dreams
+from assistant.insights.do import InsightDO
 from assistant.insights.evidence import BEIJING, Evidence, build_evidence_graph, snapshot
 from assistant.insights.selection import select_async
 from assistant.insights.worker import Worker, select_batch, validate
 from assistant.mcp_server.client import _mcp_env
-from assistant.mcp_server.server import connect as connect_tools
+from assistant.mcp_server.dao import items, save
 from assistant.mcp_server.server import make_server
 from assistant.memory.facts import Fact, Memory, topic_keys
 from assistant.memory.forgetting import resume_forget_tasks
 from assistant.memory.visibility import load_redactions, pending_forget_count
+from assistant.retrieval.dao import index_turn
 from assistant.subscriptions import delivery as digests
 from evals.hybrid_probe import MockReranker, _synth_vec
 
@@ -78,7 +85,7 @@ async def test_line1_memory_synonym_alignment_and_rank61_cs4417(tmp_path):
             return np.stack(out).astype(np.float32)
 
     emb = CustomEmb()
-    with closing(Memory(tmp_path / "memory.sqlite", emb)) as mem:
+    with closing(Memory(tmp_path, emb)) as mem:
         # Insert 60 generic "复习" facts + 1 target "CS4417 复习" at vector rank #61
         for i in range(1, 61):
             val = f"复习计划 编号{i:02d}"
@@ -162,57 +169,41 @@ async def test_line1_memory_synonym_alignment_and_rank61_cs4417(tmp_path):
 
 async def test_line2_web_insights_zero_adjacent_decoy_and_followup(tmp_path):
     emb = SemanticEmbeddings()
-    with closing(connect_tools(tmp_path / "tools.sqlite")) as db, db:
-        db.executemany("INSERT INTO todos(title) VALUES(?)", [("星港海报打样",), ("星港折页打样",)])
-        db.executemany(
-            "INSERT INTO notes(title,body) VALUES(?,?)",
-            [
-                ("星港海报打样说明", "星港海报使用月白棉纸"),
-                ("星港折页打样说明", "星港折页使用雾青竹纸"),
-            ],
-        )
+    with session(tmp_path) as db:
+        for title, body in [
+            ("星港海报打样", "星港海报使用月白棉纸"),
+            ("星港折页打样", "星港折页使用雾青竹纸"),
+        ]:
+            save(db, "todos", title=title)
+            save(db, "notes", title=title + "说明", body=body)
 
     sources = snapshot(tmp_path, NOW)
     c1 = "星港海报打样需核对月白棉纸"
     c2 = "星港折页打样需核对雾青竹纸"
     v1, v2 = await emb.embed([c1, c2])
-    with closing(Worker(tmp_path)) as worker, worker.db:
-        worker.db.execute(
-            "INSERT INTO insights VALUES(?,?,?,?,?,?,?)",
-            (
-                "sig-poster",
-                c1,
-                json.dumps(
-                    {
-                        "todos:1": [sources["todos:1"].revision, "星港海报打样"],
-                        "notes:1:0": [sources["notes:1:0"].revision, "月白棉纸"],
-                    },
-                    ensure_ascii=False,
-                ),
-                1,
-                None,
-                emb.identity,
-                v1.tobytes(),
-            ),
-        )
-        worker.db.execute(
-            "INSERT INTO insights VALUES(?,?,?,?,?,?,?)",
-            (
-                "sig-brochure",
-                c2,
-                json.dumps(
-                    {
-                        "todos:2": [sources["todos:2"].revision, "星港折页打样"],
-                        "notes:2:0": [sources["notes:2:0"].revision, "雾青竹纸"],
-                    },
-                    ensure_ascii=False,
-                ),
-                1,
-                None,
-                emb.identity,
-                v2.tobytes(),
-            ),
-        )
+    with session(tmp_path) as db:
+        for i, (sig, conclusion, vector, todo, note) in enumerate(
+            [
+                ("sig-poster", c1, v1, "星港海报打样", "月白棉纸"),
+                ("sig-brochure", c2, v2, "星港折页打样", "雾青竹纸"),
+            ],
+            1,
+        ):
+            refs = {
+                key: [sources[key].revision, quote]
+                for key, quote in [(f"todos:{i}", todo), (f"notes:{i}:0", note)]
+            }
+            db.add(
+                InsightDO(
+                    signature=sig,
+                    conclusion=conclusion,
+                    refs=json.dumps(refs, ensure_ascii=False),
+                    inferred=1,
+                    model=emb.identity,
+                    embedding=vector.tobytes(),
+                    row_id=i,
+                )
+            )
 
     rr = MockReranker()
     with closing(Timeline(tmp_path)) as tl:
@@ -222,8 +213,8 @@ async def test_line2_web_insights_zero_adjacent_decoy_and_followup(tmp_path):
         assert len(selected) == 1 and selected[0].signature == "sig-poster"
 
         # Complete target todo: MUST inject 0 decoys (never substitute 星港折页!)
-        with closing(connect_tools(tmp_path / "tools.sqlite")) as db, db:
-            db.execute("UPDATE todos SET done=1 WHERE id=1")
+        with session(tmp_path) as db:
+            save(db, "todos", 1, done=1)
         after_done = await select_async(tl, q, q_vec, emb.identity, {}, now=NOW, reranker=rr)
         assert after_done == []
         # Follow-up with previous={"sig-poster"} also cannot substitute sig-brochure!
@@ -243,7 +234,8 @@ async def test_line3_history_search_1000_turns_synonym_digest_tools_and_isolatio
     with closing(Timeline(tmp_path)) as tl:
         tl.embedding_client = emb
         # Seed 1000 turns in main (turn #10 has DP note, turn #25 has tool result, plus a digest)
-        with tl.db:
+        with session(tmp_path) as db:
+            mid = 0
             for n in range(1, 1001):
                 src = f"web:t{n}"
                 req = (
@@ -252,21 +244,44 @@ async def test_line3_history_search_1000_turns_synonym_digest_tools_and_isolatio
                     else f"第 {n} 轮普通日常闲聊记录"
                 )
                 rep = f"第 {n} 轮回复"
-                tl.db.execute(
-                    "INSERT INTO web_turns(conversation,source,day,request,reply,status,updated) "
-                    "VALUES('main',?,?,?,?, 'done', ?)",
-                    (src, DAY, req, rep, float(n)),
+                db.add(
+                    WebTurnDO(
+                        seq=n,
+                        source=src,
+                        day=DAY,
+                        request=req,
+                        reply=rep,
+                        status="done",
+                        updated=float(n),
+                    )
                 )
+                messages = [("human", req, "{}"), ("ai", rep, "{}")]
                 if n == 25:
-                    tl.db.execute(
-                        "INSERT INTO web_messages(source,position,role,content,meta) VALUES(?,2,'tool',?,?)",
+                    messages.append(
                         (
-                            src,
+                            "tool",
                             '{"note":"CS4417 网络流图论结论"}',
                             '{"name":"note_get","status":"success"}',
-                        ),
+                        )
                     )
-                tl._index_turn_fts(src)
+                for position, (role, content, meta) in enumerate(messages):
+                    mid += 1
+                    db.add(
+                        WebMessageDO(
+                            id=mid,
+                            source=src,
+                            position=position,
+                            role=role,
+                            content=content,
+                            meta=meta,
+                        )
+                    )
+            db.add_all(
+                [CounterDO(name="web_turns", value=1000), CounterDO(name="web_messages", value=mid)]
+            )
+            db.flush()
+            for n in range(1, 1001):
+                index_turn(db, f"web:t{n}")
         # Store semantic vector for turn #10 & digest & side chat
         v10 = (await emb.embed(["今天整理了动态规划背包状态转移方程"]))[0]
         tl.store_turn_vector("web:t10", emb.identity, v10)
@@ -305,10 +320,10 @@ async def test_line3_history_search_1000_turns_synonym_digest_tools_and_isolatio
 
         install_history(register, tl)
 
-        with tl.db:
-            tl.db.execute(
-                "UPDATE conversations SET summary='窗口摘要',through_seq=950 WHERE id='main'"
-            )
+        with session(tmp_path) as db:
+            main = db.scalars(select(ConversationDO).where(ConversationDO.id == "main")).one()
+            main.summary = "窗口摘要"
+            main.through_seq = 950
         assert "动态规划" not in str(tl.restore("继续", DAY)["messages"])
         # 1. Synonymous query ("动规") finds turn #10 across 1,000 turns AND never leaks side chat!
         res_dp = await tools["history_search"](query="动规")
@@ -345,8 +360,7 @@ async def test_line3_history_search_1000_turns_synonym_digest_tools_and_isolatio
 
 async def test_line4_mcp_notes_hybrid_tail_excerpt_and_lexical_fallback(tmp_path):
     emb = SemanticEmbeddings()
-    db_path = tmp_path / "tools.sqlite"
-    server = make_server(db_path, embedding=emb, reranker=MockReranker())
+    server = make_server(tmp_path, embedding=emb, reranker=MockReranker())
     tool_map = {t.name: t.fn for t in server._tool_manager.list_tools()}
 
     # Long note whose target is strictly at the tail (> 1500 chars deep)
@@ -404,9 +418,9 @@ async def test_line5_semantic_forgetting_outage_pending_visibility_and_restart_r
             ("web:sched", "九月算法课表安排在周二下午三点"),
         ):
             tl.store_turn_vector(src, emb.identity, (await emb.embed([txt]))[0])
-    with closing(connect_tools(tmp_path / "tools.sqlite")) as tdb, tdb:
-        tdb.execute("INSERT INTO notes(title,body) VALUES('九月算法课表','周二下午三点教室A101')")
-        tdb.execute("INSERT INTO notes(title,body) VALUES('刷题备忘','上午9:00刷题保持节奏')")
+    with session(tmp_path) as db:
+        save(db, "notes", title="九月算法课表", body="周二下午三点教室A101")
+        save(db, "notes", title="刷题备忘", body="上午9:00刷题保持节奏")
 
     # Add long-term fact
     fact = Fact(
@@ -417,7 +431,7 @@ async def test_line5_semantic_forgetting_outage_pending_visibility_and_restart_r
         evidence="早上九点复习算法",
         labels=["算法", "复习"],
     )
-    with closing(Memory(tmp_path / "memory.sqlite", emb)) as mem:
+    with closing(Memory(tmp_path, emb)) as mem:
         await mem.apply("web:orig", "我习惯早上九点复习算法", [fact])
 
         # Simulate LLM verifier outage during forget -> MUST persist pending task!
@@ -454,7 +468,8 @@ async def test_line5_semantic_forgetting_outage_pending_visibility_and_restart_r
         assert "九月算法课表" not in str(restored["messages"])  # blocked while pending!
 
         # Page locate MUST block pending turn
-        syn_seq = tl.db.execute("SELECT seq FROM web_turns WHERE source='web:syn'").fetchone()[0]
+        with session(tmp_path) as db:
+            syn_seq = db.scalar(select(WebTurnDO.seq).where(WebTurnDO.source == "web:syn"))
         assert locate(tl, Location(seq=syn_seq, role="user"), tl.refresh(DAY)) is None
 
         # Replay receipt MUST block pending turn
@@ -498,17 +513,17 @@ async def test_line5_semantic_forgetting_outage_pending_visibility_and_restart_r
     # After verification completes:
     # - "上午9:00刷题" is permanently redacted!
     # - "九月算法课表" is RESTORED and visible to BOTH user and assistant!
-    # - Original business records in tools.sqlite remain intact!
+    # The original notes must remain intact.
     with closing(Timeline(tmp_path)) as tl:
         restored = tl.restore("九月算法课表", DAY)
         joined = str(restored["messages"])
         assert "9:00" not in joined
         assert "九月算法课表" in joined
-    with closing(connect_tools(tmp_path / "tools.sqlite")) as tdb:
-        assert tdb.execute("SELECT count(*) FROM notes").fetchone()[0] == 2  # originals preserved!
+    with session(tmp_path) as db:
+        assert len(items(db, "notes")) == 2
 
     # Independent re-learning AFTER forget is protected!
-    with closing(Memory(tmp_path / "memory.sqlite", emb)) as mem:
+    with closing(Memory(tmp_path, emb)) as mem:
         relearned = Fact(
             action="add",
             key="复习时间",
@@ -522,18 +537,52 @@ async def test_line5_semantic_forgetting_outage_pending_visibility_and_restart_r
 
 
 def test_line5_legacy_exclusions_migration_never_resurrects_old_preference(tmp_path):
-    # Seed old memory.sqlite with legacy exclusions row and old checkpoints.sqlite turn
-    with closing(Timeline(tmp_path)) as tl:
-        tl.add_exchange("web:old-coffee", DAY, "我每天早上都喝美式咖啡", "好的，美式咖啡。")
-        # Reset migration flag to simulate pre-upgrade DB
-        with tl.db:
-            tl.db.execute("DELETE FROM web_migrations WHERE name='legacy_exclusions_v1'")
-            tl.db.execute("DELETE FROM redacted_turns")
-    with closing(Memory(tmp_path / "memory.sqlite", None)) as mem, mem.db:
-        mem.db.execute(
-            "INSERT INTO exclusions(id,key,scope,topics,source,boundary) VALUES(1,'k','s',?,'f',0)",
-            (json.dumps(sorted(topic_keys("美式咖啡"))),),
-        )
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from assistant.memory.do import ExclusionDO
+    from migrations.import_sqlite import import_profile
+
+    original = tmp_path / "old"
+    original.mkdir()
+    for name, records in [
+        (
+            "memory",
+            [
+                ExclusionDO(
+                    account_id="legacy",
+                    id=1,
+                    key="k",
+                    scope="s",
+                    topics=json.dumps(sorted(topic_keys("美式咖啡"))),
+                    source="f",
+                    boundary=0,
+                )
+            ],
+        ),
+        (
+            "checkpoints",
+            [
+                WebTurnDO(
+                    account_id="legacy",
+                    seq=1,
+                    source="web:old-coffee",
+                    day=DAY,
+                    request="我每天早上都喝美式咖啡",
+                    reply="好的，美式咖啡。",
+                    status="done",
+                    updated=NOW,
+                )
+            ],
+        ),
+    ]:
+        engine = create_engine("sqlite:///" + str(original / (name + ".sqlite")))
+        type(records[0]).__table__.create(engine)
+        with Session(engine) as db:
+            db.add_all(records)
+            db.commit()
+        engine.dispose()
+    import_profile(original, tmp_path)
     with closing(Timeline(tmp_path)) as tl:
         red = load_redactions(tmp_path)
         assert "web:old-coffee" in red["redacted_turns"]
@@ -618,7 +667,7 @@ async def test_line6_dreams_graph_incremental_cache_zero_overlap_and_adjacent_co
 
 async def test_line7_digests_interests_custom_key_and_bm25_fallback(tmp_path, monkeypatch):
     emb = SemanticEmbeddings()
-    with closing(Memory(tmp_path / "memory.sqlite", emb)) as mem:
+    with closing(Memory(tmp_path, emb)) as mem:
         # Custom attribute key ("阅读题材") — old key+scope 2-gram matching missed this completely!
         await mem.apply(
             "s-rust",
@@ -706,8 +755,8 @@ async def test_pending_forget_interruption_blocks_backfill_and_mcp_until_restart
         for i in range(101):
             tl.add_exchange(f"old:{i}", DAY, "天气晴朗", "知道了")
         tl.add_exchange("old:last", DAY, "上午9:00刷题", "收到")
-    with closing(connect_tools(tmp_path / "tools.sqlite")) as db, db:
-        db.execute("INSERT INTO notes(title,body) VALUES('习惯','上午9:00刷题')")
+    with session(tmp_path) as db:
+        save(db, "notes", title="习惯", body="上午9:00刷题")
     fact = Fact(
         action="add",
         key="默认",
@@ -721,7 +770,7 @@ async def test_pending_forget_interruption_blocks_backfill_and_mcp_until_restart
         async def ask(self, *args):
             raise asyncio.CancelledError()
 
-    with closing(Memory(tmp_path / "memory.sqlite", emb)) as memory:
+    with closing(Memory(tmp_path, emb)) as memory:
         await memory.apply("origin", fact.value, [fact])
         with pytest.raises(asyncio.CancelledError):
             await memory.apply(
@@ -737,7 +786,7 @@ async def test_pending_forget_interruption_blocks_backfill_and_mcp_until_restart
     emb.calls.clear()
     await backfill_account(tmp_path, emb)
     assert all("9:00" not in text for batch in emb.calls for text in batch)
-    server = make_server(tmp_path / "tools.sqlite", embedding=emb)
+    server = make_server(tmp_path, embedding=emb)
     tools = {t.name: t.fn for t in server._tool_manager.list_tools()}
     assert await tools["note_search"]("") == {"notes": []}
     assert await tools["note_search"]("刷题") == {"notes": []}
@@ -778,7 +827,7 @@ async def test_review1_replay_fragments(tmp_path, where):
     from langchain_core.messages import ToolMessage
 
     from assistant import AssistantError
-    from assistant.memory.forgetting import ForgottenFact, process_forget
+    from assistant.memory.forgetting import ForgottenFact, begin_forget
 
     leak = "上午9:00刷题"
 
@@ -828,21 +877,24 @@ async def test_review1_replay_fragments(tmp_path, where):
         text = "甲" * 2600 + leak + "乙" * 2700 if where == "tool_tail" else "普通内容"
         t.record_batch("hidden", msg, [ToolMessage(text, tool_call_id="a", name="note_search")])
         t.finish({**state, "source": "hidden", "messages": [AIMessage("完成")], "dependencies": {}})
-        mid = t.db.execute(
-            "SELECT id FROM web_messages WHERE source='hidden' AND role='tool'"
-        ).fetchone()[0]
+        with session(tmp_path) as db:
+            mid = db.scalar(
+                select(WebMessageDO.id).where(
+                    WebMessageDO.source == "hidden", WebMessageDO.role == "tool"
+                )
+            )
         t.store_turn_vector("hidden", emb.identity, np.array([0, 1], dtype=np.float32))
         tools = {}
         install_history(lambda fn: tools.setdefault(fn.__name__, fn), t)
         assert leak in (await tools["history_tools"](mid))["text"]
-        await process_forget(
-            tmp_path,
-            "forget",
-            [ForgottenFact("时间", "通用", "早上九点复习算法", ())],
-            set(),
-            client=emb,
-            require_verification=True,
-        )
+        with session(tmp_path) as db:
+            begin_forget(
+                db,
+                "forget",
+                [ForgottenFact("时间", "通用", "早上九点复习算法", ())],
+                set(),
+                stage=True,
+            )
         with pytest.raises(AssistantError):
             await tools["history_tools"](mid)
         with pytest.raises(Conflict):
@@ -862,7 +914,7 @@ async def test_review1_replay_fragments(tmp_path, where):
 async def test_review1_direct_and_derived_visibility(tmp_path):
     from assistant import AssistantError
     from assistant.documents import files
-    from assistant.memory.forgetting import ForgottenFact, process_forget
+    from assistant.memory.forgetting import ForgottenFact, begin_forget
 
     leak = "上午9:00刷题"
     emb = SemanticEmbeddings()
@@ -885,10 +937,21 @@ async def test_review1_direct_and_derived_visibility(tmp_path):
                 ],
             )
 
-    with closing(files.open_db(tmp_path)) as db, db:
-        db.execute("INSERT INTO files VALUES('f','main',?,1,'docx','f',1,'')", (leak + ".docx",))
-    with closing(connect_tools(tmp_path / "tools.sqlite")) as db, db:
-        db.execute("INSERT INTO notes(title,body) VALUES('原件',?)", (leak,))
+    with session(tmp_path) as db:
+        db.add(
+            FileDO(
+                id="f",
+                cid="main",
+                name=leak + ".docx",
+                size=1,
+                kind="docx",
+                family="f",
+                version=1,
+                source="",
+                row_id=1,
+            )
+        )
+        save(db, "notes", title="原件", body=leak)
     with closing(Timeline(tmp_path)) as t:
         seq = t.add_exchange("direct", DAY, leak, "收到")
         t.add_exchange("derived", DAY, "我上次问了什么", "关联答复")
@@ -896,20 +959,24 @@ async def test_review1_direct_and_derived_visibility(tmp_path):
         t.add_exchange("reply", DAY, "请总结", leak)
         t.add_exchange("attachment", DAY, "查看附件", "收到")
         t.add_exchange("safe", DAY, "九月算法课表", "周三")
-        with t.db:
-            t.db.execute("INSERT INTO web_sources VALUES('derived','direct'),('both','origin')")
-            t.db.execute(
-                "UPDATE web_turns SET attachments=? WHERE source='attachment'",
-                (json.dumps([files.get(tmp_path, "main", "f")]),),
+        with session(tmp_path) as db:
+            db.add_all(
+                [
+                    WebSourceDO(source="derived", dependency="direct"),
+                    WebSourceDO(source="both", dependency="origin"),
+                ]
             )
-        await process_forget(
-            tmp_path,
-            "forget",
-            [ForgottenFact("时间", "通用", "早上九点复习算法", ())],
-            {"origin"},
-            client=emb,
-            require_verification=True,
-        )
+            db.scalars(
+                select(WebTurnDO).where(WebTurnDO.source == "attachment")
+            ).one().attachments = json.dumps([files.get(tmp_path, "main", "f")])
+        with session(tmp_path) as db:
+            begin_forget(
+                db,
+                "forget",
+                [ForgottenFact("时间", "通用", "早上九点复习算法", ())],
+                {"origin"},
+                stage=True,
+            )
         assert leak in str(t.history())
         assert locate(t, Location(seq=seq, role="user"), t.refresh(DAY)) is None
         tools = {}
@@ -928,7 +995,7 @@ async def test_review1_direct_and_derived_visibility(tmp_path):
         install_history(lambda fn: tools.setdefault(fn.__name__, fn), t)
         with pytest.raises(AssistantError, match="失效"):
             await tools["preview_read"]("f", 1, page=1)
-    server = make_server(tmp_path / "tools.sqlite", embedding=emb)
+    server = make_server(tmp_path, embedding=emb)
     tools = {t.name: t.fn for t in server._tool_manager.list_tools()}
     assert (await tools["note_get"](1))["body"] == leak
 

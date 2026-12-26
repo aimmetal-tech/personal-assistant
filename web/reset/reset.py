@@ -1,6 +1,5 @@
 import asyncio
 import shutil
-import sqlite3
 from contextlib import (
     suppress,
 )
@@ -9,7 +8,10 @@ from uuid import uuid4
 from fastapi import APIRouter, Request
 
 from assistant import AssistantError
-from assistant.conversations.timeline import Conflict, exclusive
+from assistant.conversations.timeline import Conflict
+from assistant.database import StorageError
+from assistant.database.dao import reset_account
+from assistant.database.session import exclusive
 from assistant.models.settings import (
     GROUPS,
     web_settings,
@@ -39,21 +41,11 @@ def reset_assistant(directory, account, instance, saved):
             if preserved_profile:
                 fresh["WEB_PROFILE"] = preserved_profile
             save({**fresh, "RESETTING": account.uid if account else str(directory.resolve())})
-            for name in (
-                "checkpoints",
-                "memory",
-                "dreams",
-                "tools",
-                "inspector",
-                "subscriptions",
-                "files",
-            ):
-                for suffix in ("-wal", "-shm", "-journal", ""):
-                    (directory / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
+            reset_account(directory)
             if (directory / "files").is_dir():
                 shutil.rmtree(directory / "files")
             save(fresh)
-    except (OSError, sqlite3.Error) as error:
+    except (OSError, StorageError) as error:
         raise AssistantError("重置未完成，请关闭占用资料的程序并刷新重试") from error
 
 

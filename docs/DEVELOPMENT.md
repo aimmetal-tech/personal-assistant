@@ -75,13 +75,15 @@ pnpm -C frontend run start
 
 ## 开发验收
 
+测试结束后，单独运行离线评测时用普通应用角色显式指定隔离库。PowerShell 示例为 `$env:DATABASE_URL = $env:TEST_DATABASE_URL`。避免和并行回归共用同一测试库。旧标签千轮对照需要本机已有 v0.0.5 / v0.0.6 及其锁定依赖。
+
 - `uv run --locked python -m pytest -q tests/test_always_on_bench.py` 离线核算[已发布的配对和长对话数据](results/always-on)。`uv run --locked python -m evals.timeline_probe` 可快速复现此前 160 轮的混合介质基线。
 
 - `uv run --locked python -m evals.always_on_bench --scale` 在相同磁盘介质上交替回放两次，无模型调用。`--live` 另测 8 组全新资料的 16 对提问，会产生真实用量。`--recheck <运行目录>` 从本地逐轮记录复核在线对照。
 
 - `uv run --locked python -m pytest -q tests/test_timeline.py tests/test_dreams.py tests/test_always_on.py` 在离线环境验证跨轮状态、整理与建议，使用模拟模型和独立数据库。
 - `uv run --locked python -m evals.always_on --live` 在全新的 `.local/runs/always-on-*` 目录演练 11 轮合成对话。使用日常模型和真实 MCP，会产生用量。脚本将整理时钟前移 301 秒验证空闲触发，不修改系统时间。
-- `uv run --locked python -m evals.always_on --recheck <运行目录>` 对已有合成快照和数据库执行离线复核。检查项未通过时退出码为 1，失败记录保留。
+- `uv run --locked python -m evals.always_on --recheck <运行目录>` 读取随批次保存的 assessment.json 离线复核。基准对照在各用例目录保存同名证据。旧批次只读 dreams.sqlite 和 memory.sqlite，证据缺失会停止复核。检查项未通过时退出码为 1，失败记录保留。
 
 ## 意图识别对比
 
@@ -98,7 +100,7 @@ pnpm -C frontend run start
 - **远程嵌入**。同时设置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`。使用兼容 OpenAI 的 HTTPS 服务，地址可填到 `/v1` 或完整的 `/embeddings` 端点。请求使用 Bearer 鉴权，每批最多 8 条。远程模式会发送待嵌入的用户输入、偏好事实或评测文本。配置缺项或请求失败时直接报错。
 - **本机嵌入**。不设置上述三个嵌入变量，启动 Ollama 并运行 `ollama pull qwen3-embedding:0.6b`。对话和记忆提取仍使用配置的聊天模型。
 
-切换嵌入服务或模型后，已有事实的索引不能复用。请恢复原配置，或在新工作目录使用独立的 `.local/profile/`。程序不会自动上传或覆盖旧库。只轮换密钥不影响索引。
+切换嵌入服务或模型后，已有事实的索引不能复用。CLI 需恢复原配置，或使用另一个已初始化的数据库与独立工作目录。共用数据库时仅切换工作目录仍会访问 local 账号。只轮换密钥不影响索引。
 
 ```powershell
 uv sync --locked
@@ -119,7 +121,7 @@ uv run --locked python -m assistant --deepseek
 
 若模型请求中断，终端会保留会话并列出本轮已确认的写入 ID。可先查日程或待办，只补缺失步骤。例如，已创建日程但关联待办失败时，可在原会话输入“只为刚才的日程补建复盘待办”。`/trace` 含本地工具参数和业务数据，请勿公开原文。
 
-当前项目目录对应一个本地用户。`.local/profile/` 下的 `checkpoints.sqlite` 保存网页时间线与终端检查点，`memory.sqlite` 保存长期偏好，`tools.sqlite` 保存业务记录。后台另写 `dreams.sqlite`，网页会复核其中的归纳来源。显式遗忘删除匹配的偏好版本与索引。网页隐藏已撤销原文及受影响的回复，保留独立记录。终端下次读取会话时会移除相关原文和遗忘指令，清空受影响的摘要。为避免间接复述，首次受影响的轮次及其后的已有助手回复和工具结果一并排除，保留其他用户输入、原始检查点和实际业务记录。
+本机网页、CLI 与 memory-worker 共享 PostgreSQL 中的 local 账号和 .local/profile/ 附件。检查点与网页时间线独立保存。站点以 user:<uid> 绑定登录账号。显式遗忘删除匹配的偏好版本与索引。网页隐藏已撤销原文及受影响的回复，保留独立记录。终端下次读取会话时会移除相关原文和遗忘指令，清空受影响的摘要。为避免间接复述，首次受影响的轮次及其后的已有助手回复和工具结果一并排除，保留其他用户输入、原始检查点和实际业务记录。
 
 代码调用 `Assistant.turn(..., source=...)` 时可为一次逻辑请求提供稳定消息 ID。记忆组在同一会话重放已完成的同一条消息时复用回执。不同内容、跨会话、已遗忘或没有完整回执的请求不能按该 ID 重放。交互终端的每次输入视为新请求。
 
@@ -140,7 +142,7 @@ uv run --locked python -m assistant --deepseek
 ## 本地 MCP 服务
 
 安装 Python 3.12 和 uv，在项目目录运行 `uv sync --locked`。
-通过客户端启动 `uv run --locked python -m assistant.mcp_server .local/tools.sqlite`，使用 stdio 通信。
+通过客户端启动 `uv run --locked python -m assistant.mcp_server .local/profile`，使用 stdio 通信。参数为资料目录，旧 tools.sqlite 参数仅用于定位其所在目录，不读取旧文件。
 时间按北京时间解释，日程限制在同一天。写操作须携带稳定的 `operation_id`，重复请求复用原回执。
 
 运行 `uv run --locked python -m pytest -q` 重放集成测试。

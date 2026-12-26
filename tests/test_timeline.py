@@ -3,12 +3,17 @@ from contextlib import closing
 
 import pytest
 from langchain_core.messages import AIMessage
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from sqlalchemy import func, select
 
 from assistant.agent.graph import Assistant, valid_history
-from assistant.conversations.timeline import Conflict, Timeline, exclusive
+from assistant.checkpoints.do import WebTurnDO
+from assistant.conversations.timeline import Conflict, Timeline
+from assistant.database.base import values
+from assistant.database.session import exclusive, session
+from assistant.mcp_server import dao
 from assistant.mcp_server.client import local_tools
-from assistant.mcp_server.server import connect
+from assistant.mcp_server.do import EventDO, OperationDO
+from assistant.memory.do import ExclusionDO
 from assistant.memory.facts import Fact, Memory, topic_keys
 from evals.timeline_probe import FixedReply, web_probe
 
@@ -44,7 +49,8 @@ CREATE = ("calendar_create", {"title": "算法复习", "day": DAY, "start": "09:
 
 
 async def test_interruption_and_two_callers(tmp_path, embeddings):
-    path = tmp_path / "tools.sqlite"
+    from assistant.checkpoints.saver import CheckpointSaver
+
     model = CalendarModel(
         [
             CREATE,
@@ -55,20 +61,23 @@ async def test_interruption_and_two_callers(tmp_path, embeddings):
             "done",
         ]
     )
-    async with local_tools(path) as tools, AsyncSqliteSaver.from_conn_string(":memory:") as cp:
-        with closing(Memory(":memory:", embeddings)) as memory, closing(connect(path)) as db:
+    cp = CheckpointSaver(tmp_path)
+    async with local_tools(tmp_path) as tools:
+        with closing(Memory(tmp_path, embeddings)) as memory:
             app = Assistant(model, memory, tools, cp)
             with pytest.raises(TimeoutError):
                 await app.turn("查询日程", "web:main", DAY, source="first")
-            assert db.execute("SELECT minutes FROM events").fetchone()[0] == 60
+            with session(tmp_path) as db:
+                assert db.scalar(select(EventDO.minutes)) == 60
             await asyncio.gather(
                 *(
                     app.turn(f"把这条日程改成{n}分钟", "web:main", DAY, source=str(n))
                     for n in (90, 45)
                 )
             )
-            assert [tuple(r) for r in db.execute("select id,minutes from events")] == [(1, 45)]
-            assert db.execute("select count(*) from operations").fetchone()[0] == 3
+            with session(tmp_path) as db:
+                assert db.execute(select(EventDO.id, EventDO.minutes)).all() == [(1, 45)]
+                assert db.scalar(select(func.count()).select_from(OperationDO)) == 3
             assert "90分钟" in str(model.prompts[-1])
             state = (await app.graph.aget_state({"configurable": {"thread_id": "web:main"}})).values
             clean = valid_history(state["messages"], state["dependencies"], {"first"})
@@ -83,10 +92,18 @@ def test_exclusive_writer_and_pagination(tmp_path):
         with exclusive(tmp_path, "memory"):
             pass
     with exclusive(tmp_path, "web"), closing(Timeline(tmp_path)) as timeline:
-        with timeline.db:
-            timeline.db.executemany(
-                "INSERT INTO web_turns(source,request,reply,status,day,updated) VALUES(?,?,?,'done',?,0)",
-                [(str(i), "test", "done", DAY) for i in range(103)],
+        with session(tmp_path) as db:
+            db.add_all(
+                WebTurnDO(
+                    seq=i + 1,
+                    source=str(i),
+                    request="test",
+                    reply="done",
+                    status="done",
+                    day=DAY,
+                    updated=0,
+                )
+                for i in range(103)
             )
         page = timeline.history()
         assert [t["seq"] for t in page["turns"]] == list(range(54, 104))
@@ -95,12 +112,11 @@ def test_exclusive_writer_and_pagination(tmp_path):
 
 
 async def test_web_turn_replay_and_interrupted_write(tmp_path, embeddings):
-    path = tmp_path / "tools.sqlite"
     model = CalendarModel(
         [CREATE, CREATE, "interrupt", ("calendar_update", {"event_id": 1, "minutes": 90}), "done"]
     )
-    async with local_tools(path) as tools:
-        with closing(Memory(tmp_path / "memory.sqlite", embeddings)) as memory:
+    async with local_tools(tmp_path) as tools:
+        with closing(Memory(tmp_path, embeddings)) as memory:
             with closing(Timeline(tmp_path)) as tl:
                 app = Assistant(model, memory, tools, None, timeline=tl)
                 with pytest.raises(TimeoutError):
@@ -118,15 +134,17 @@ async def test_web_turn_replay_and_interrupted_write(tmp_path, embeddings):
                 with pytest.raises(Conflict):
                     await app.turn("查询日程", "web:main", DAY, source="b")
                 assert len(tl.history()["turns"]) == 2
-                with closing(connect(path)) as db:
-                    assert db.execute("select count(*) from operations").fetchone()[0] == 2
-                    assert db.execute("select minutes from events").fetchone()[0] == 90
+                with session(tmp_path) as db:
+                    assert db.scalar(select(func.count()).select_from(OperationDO)) == 2
+                    assert db.scalar(select(EventDO.minutes)) == 90
                 tl.begin("crash", "查询日程", DAY)
                 with pytest.raises(Conflict):
                     tl.receipt("crash", "查询日程")
             with closing(Timeline(tmp_path)) as tl:
                 tl.recover()
-                assert tl.history()["turns"][-1]["status"] == "interrupted"
+                turns = tl.history(trace_ids={"b": 42, "crash": 43})["turns"]
+                assert turns[-2]["trace_id"] == 42
+                assert turns[-1]["status"] == "interrupted" and "trace_id" not in turns[-1]
 
 
 async def test_bounded_storage_and_summary(tmp_path):
@@ -137,17 +155,13 @@ async def test_bounded_storage_and_summary(tmp_path):
 
 
 def test_revocation_sources_and_stale_business(tmp_path):
-    with closing(Timeline(tmp_path)) as tl, closing(connect(tmp_path / "tools.sqlite")) as db:
-        with db:
-            db.execute("insert into todos(title) values('复盘')")
-            db.execute(
-                "insert into events(title,day,start,minutes) values('算法复习',?,'09:00',60),('英语练习',?,'12:00',60)",
-                (DAY, DAY),
-            )
+    with closing(Timeline(tmp_path)) as tl:
+        with session(tmp_path) as db:
+            todo = dao.save(db, "todos", title="复盘")
+            dao.save(db, "events", title="算法复习", day=DAY, start="09:00", minutes=60)
+            dao.save(db, "events", title="英语练习", day=DAY, start="12:00", minutes=60)
         state = tl.begin("s", "待办", DAY)
-        tl.observe_tool(
-            "todo_list", {}, {"todos": [dict(db.execute("SELECT * FROM todos").fetchone())]}
-        )
+        tl.observe_tool("todo_list", {}, {"todos": [todo]})
         tl.finish(
             {
                 **state,
@@ -157,17 +171,15 @@ def test_revocation_sources_and_stale_business(tmp_path):
                 "dependencies": {},
             }
         )
-        with db:
-            db.execute("UPDATE todos SET done=1")
+        with session(tmp_path) as db:
+            dao.save(db, "todos", todo["id"], done=1)
         data = tl.restore("把算法复习改成90分钟", DAY)
         assert "历史状态已变化" in data["messages"][0].text and data["summary"] == "未完成"
         assert "calendar" not in data["active"]
         tl.restore("把它改成90分钟", DAY)
         assert not tl.calendar_candidates
-        with db:
-            db.execute(
-                "INSERT INTO events(title,day,start,minutes) VALUES('算法复习','2026-12-21','08:00',60)"
-            )
+        with session(tmp_path) as db:
+            dao.save(db, "events", title="算法复习", day="2026-12-21", start="08:00", minutes=60)
         data = tl.restore("把2026-12-21的算法复习改成90分钟", DAY)
         assert "calendar" not in data["active"]
         tl.restore("把算法复习改到2026-12-21", DAY)
@@ -177,7 +189,7 @@ def test_revocation_sources_and_stale_business(tmp_path):
 
 async def test_web_forget_and_repetition_across_restart(tmp_path, embeddings):
     with (
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
         closing(Timeline(tmp_path)) as tl,
     ):
         pref = Fact(
@@ -218,8 +230,9 @@ async def test_web_forget_and_repetition_across_restart(tmp_path, embeddings):
             [pref.model_copy(update={"action": "forget", "evidence": "忘掉", "value": ""})],
         )
         assert mem.revoked_sources() == {"pref", "echo", "forget"}
-        rule = mem.db.execute("SELECT * FROM exclusions").fetchone()
-        assert "七点" not in str(tuple(rule)) and "练琴" not in rule["topics"]
+        with session(tmp_path) as db:
+            rule = values(db.scalars(select(ExclusionDO)).first())
+        assert "七点" not in str(rule) and "练琴" not in rule["topics"]
         assert next(iter(topic_keys("练琴"))) in rule["topics"]
     with closing(Timeline(tmp_path)) as tl:
         assert [r["reply"] for r in tl.history()["turns"]] == [None, None, "有课"]
@@ -230,7 +243,7 @@ async def test_web_forget_and_repetition_across_restart(tmp_path, embeddings):
 
 async def test_corrected_echo_not_restored(tmp_path, embeddings):
     with (
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
         closing(Timeline(tmp_path)) as tl,
     ):
         pref = Fact(
@@ -249,12 +262,13 @@ async def test_corrected_echo_not_restored(tmp_path, embeddings):
             "忘掉",
             [pref.model_copy(update={"action": "forget", "value": "", "evidence": "忘掉"})],
         )
-        assert "咖啡" not in str(tuple(mem.db.execute("SELECT * FROM exclusions").fetchone()))
+        with session(tmp_path) as db:
+            assert "咖啡" not in str(values(db.scalars(select(ExclusionDO)).first()))
 
 
 async def test_web_erasure_does_not_echo_old_time(tmp_path, embeddings):
     with (
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
         closing(Timeline(tmp_path)) as tl,
     ):
         fact = Fact(
@@ -292,14 +306,20 @@ async def test_web_erasure_does_not_echo_old_time(tmp_path, embeddings):
 def test_date_anchors(tmp_path, monkeypatch):
     from datetime import date, timedelta
 
-    with closing(Timeline(tmp_path)) as t, t.db:
-        t.db.executemany(
-            "INSERT INTO web_turns(source,request,reply,status,day,updated) VALUES(?,?,'答','done',?,0)",
-            [
-                (str(n), str(n), (date(2026, 1, 1) + timedelta(days=(n - 1) // 10)).isoformat())
+    with closing(Timeline(tmp_path)) as t:
+        with session(tmp_path) as db:
+            db.add_all(
+                WebTurnDO(
+                    seq=n,
+                    source=str(n),
+                    request=str(n),
+                    reply="答",
+                    status="done",
+                    day=(date(2026, 1, 1) + timedelta(days=(n - 1) // 10)).isoformat(),
+                    updated=0,
+                )
                 for n in range(1, 1001)
-            ],
-        )
+            )
         monkeypatch.setattr(t, "revoked", lambda: {"501"})
         window = t.history(anchor=502)
         assert window["turns"][50]["seq"] == 502 and len(window["turns"]) == 100
@@ -311,7 +331,7 @@ async def test_recall_after_side_update_during_compression(tmp_path, embeddings)
     with (
         closing(Timeline(tmp_path)) as main,
         closing(Timeline(tmp_path, main.create_side())) as side,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as memory,
+        closing(Memory(tmp_path, embeddings)) as memory,
     ):
         fact = Fact(
             action="add",
@@ -356,7 +376,7 @@ async def test_recall_after_side_update_during_compression(tmp_path, embeddings)
 async def test_web_discussion_policy(tmp_path, side):
     with (
         closing(Timeline(tmp_path)) as main,
-        closing(Memory(tmp_path / "memory.sqlite", None)) as memory,
+        closing(Memory(tmp_path, None)) as memory,
     ):
         cid = main.create_side() if side else "main"
         with closing(Timeline(tmp_path, cid)) as timeline:
@@ -379,7 +399,7 @@ async def test_image_prompt_without_base64_history(tmp_path):
     raw = base64.b64decode(challenge()[0][0]["source"]["data"])
     with (
         closing(Timeline(tmp_path)) as timeline,
-        closing(Memory(tmp_path / "memory.sqlite", None)) as memory,
+        closing(Memory(tmp_path, None)) as memory,
     ):
         timeline.attachments = [files.store(tmp_path, "main", "photo.png", raw)]
         model = CalendarModel(["done", "done"])

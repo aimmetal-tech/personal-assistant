@@ -4,7 +4,7 @@ import asyncio
 import json
 import subprocess
 import sys
-from contextlib import closing
+from contextlib import AsyncExitStack, closing
 from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
@@ -43,8 +43,10 @@ async def run(base, version, reports):
         from assistant.context.messages import estimate, render
         from assistant.conversations.page import PageContext
         from assistant.conversations.timeline import Timeline
+        from assistant.database.engine import pooled_connections
         from assistant.memory.facts import Memory
         from assistant.models.settings import UserSettings
+        from evals.timeline_probe import temporary_profile
     else:
         from assistant.graph import Assistant
         from assistant.settings import UserSettings
@@ -95,11 +97,16 @@ async def run(base, version, reports):
     tool = StructuredTool.from_function(coroutine=todo_list).model_copy(
         update={"args_schema": {"type": "object", "properties": {}}}
     )
-    with (
-        TemporaryDirectory() as tmp,
-        closing(TimedTimeline(Path(tmp))) as t,
-        closing(Memory(":memory:", None)) as memory,
-    ):
+    async with AsyncExitStack() as stack:
+        if version == "current":
+            await stack.enter_async_context(pooled_connections())
+        tmp = stack.enter_context(
+            temporary_profile() if version == "current" else TemporaryDirectory()
+        )
+        t = stack.enter_context(closing(TimedTimeline(Path(tmp))))
+        memory = stack.enter_context(
+            closing(Memory(Path(tmp) if version == "current" else ":memory:", None))
+        )
         t.on_activity = lambda _: None
         model = Script()
         app = TimedAssistant(
@@ -131,13 +138,23 @@ async def run(base, version, reports):
             await app.turn(text, "web:main", day, source="turn-" + str(i))
             latency.append(t.restore_ms + app.build_ms)
             inputs += sum(c["estimated"] for c in app.trace["contexts"])
-            seq = t.db.execute("SELECT max(seq) FROM web_turns").fetchone()[0]
+            seq = (
+                t.sequence_for("turn-" + str(i))
+                if version == "current"
+                else t.history()["turns"][-1]["seq"]
+            )
             visible = visible[-2:] + [{"seq": seq, "role": role} for role in ("user", "assistant")]
         calls = app.usage.calls
         assert sum(c["stage"] == "decision" for c in calls) == 1100
-        assert t.db.execute("SELECT count(*) FROM web_turns WHERE status='done'").fetchone()[0] == (
-            1050 if reports else 1000
-        )
+        done = 0
+        before = None
+        while True:
+            page = t.history(before)
+            done += sum(turn["status"] == "done" for turn in page["turns"])
+            before = page["next_before"]
+            if before is None:
+                break
+        assert done == (1050 if reports else 1000)
         print(
             json.dumps(
                 {
@@ -168,6 +185,8 @@ if __name__ == "__main__":
                     "-o",
                     str(archive),
                     "v0.0.6",
+                    "pyproject.toml",
+                    "uv.lock",
                     "assistant",
                     "web",
                     "evals",
@@ -178,4 +197,17 @@ if __name__ == "__main__":
                 z.extractall(temp)
             for scenario in ("reports", "plain"):
                 for version, root in [("v0.0.6", temp), ("current", str(Path.cwd()))]:
-                    subprocess.run([sys.executable, __file__, root, version, scenario], check=True)
+                    command = (
+                        [sys.executable]
+                        if version == "current"
+                        else [
+                            "uv",
+                            "run",
+                            "--project",
+                            root,
+                            "--locked",
+                            "--no-dev",
+                            "python",
+                        ]
+                    )
+                    subprocess.run([*command, __file__, root, version, scenario], check=True)

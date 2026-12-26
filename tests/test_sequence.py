@@ -3,8 +3,11 @@ from contextlib import closing
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
+from sqlalchemy import update
 
+from assistant.checkpoints.do import ConversationDO, WebStaleDO
 from assistant.conversations.timeline import Conflict, Timeline
+from assistant.database.session import session
 
 
 def test_sequence(tmp_path):
@@ -14,8 +17,6 @@ def test_sequence(tmp_path):
         call = AIMessage("调用", tool_calls=[{"name": "rss_read", "args": {}, "id": "a"}])
         t.record_batch("q", call, [ToolMessage("内容", name="rss_read", tool_call_id="a")])
         t.finish({**state, "source": "q", "messages": [AIMessage("回复")], "dependencies": {}})
-        t.db.execute("DELETE FROM web_migrations")
-        t.db.commit()
     with closing(Timeline(tmp_path)) as t:
         assert [m.type for m in t.sequence("digest:x")] == ["ai"]
         group = t.sequence("q")
@@ -63,21 +64,48 @@ async def test_proactive_sequence(tmp_path):
             assert len(turns(ctx.messages[1:])) == 4
 
 
-def test_forgotten_name_only_in_choices(tmp_path):
-    from assistant.memory.facts import Memory, topic_keys
+def legacy_profile(root, topic=None):
+    import sqlite3
 
-    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
-        t.add_exchange("greeting:1", "day", "", "你好", presentation={"choices": ["星星", "小满"]})
-        assert "星星" in t.restore("名字", "day")["messages"][0].text
-        with mem.db:
-            mem.db.execute(
-                "INSERT INTO exclusions(key,scope,topics,source,boundary) VALUES('k','s',?,'forget',1)",
-                (json.dumps(list(topic_keys("星星"))),),
+    from assistant.memory.facts import topic_keys
+
+    root.mkdir()
+    with closing(sqlite3.connect(root / "checkpoints.sqlite")) as db, db:
+        db.executescript("""
+        CREATE TABLE web_turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,conversation TEXT DEFAULT 'main',source TEXT UNIQUE,day TEXT,request TEXT,reply TEXT,status TEXT,updated REAL DEFAULT 0,operations TEXT DEFAULT '[]',sent_at REAL,attachments TEXT DEFAULT '[]',presentation TEXT DEFAULT '{}');
+        INSERT INTO web_turns(source,day,request,reply,status) VALUES('greeting:old','2026-12-23','','你好','done'),('digest:old','2026-12-23','','日报','done'),('chat','2026-12-23','展开第二条','好的','done');
+        """)
+        if topic:
+            db.execute(
+                "UPDATE web_turns SET presentation=? WHERE source='greeting:old'",
+                (json.dumps({"choices": ["星星", "小满"]}, ensure_ascii=False),),
             )
-        with t.db:
-            t.db.execute("DELETE FROM web_migrations WHERE name='legacy_exclusions_v1'")
-    with closing(Timeline(tmp_path)) as t:
-        assert not t.restore("名字", "day")["messages"]
+            db.executescript("""
+            CREATE TABLE conversations(id TEXT PRIMARY KEY,title TEXT,title_source TEXT,created REAL,updated REAL,revision INTEGER,summary TEXT,through_seq INTEGER,active TEXT);
+            INSERT INTO conversations VALUES('main','主聊','manual',0,0,0,'',0,'{}'),('side','练琴记录','manual',0,0,0,'',0,'{}');
+            """)
+    if topic:
+        with closing(sqlite3.connect(root / "memory.sqlite")) as db, db:
+            db.execute(
+                "CREATE TABLE exclusions(id INTEGER PRIMARY KEY,key TEXT,scope TEXT,topics TEXT,source TEXT,boundary INTEGER)"
+            )
+            db.execute(
+                "INSERT INTO exclusions VALUES(1,'k','s',?,'forget',1)",
+                (json.dumps(list(topic_keys(topic))),),
+            )
+
+
+def test_forgotten_name_only_in_choices(tmp_path):
+    from migrations.import_sqlite import import_profile
+
+    source = tmp_path / "legacy"
+    legacy_profile(source, "星星")
+    target = tmp_path / "imported"
+    import_profile(source, target)
+    with closing(Timeline(target)) as t:
+        messages = t.restore("名字", "day")["messages"]
+        assert "星星" not in str(messages)
+        assert "日报" in str(messages)
 
 
 async def test_read_compressed_tools(tmp_path):
@@ -94,8 +122,8 @@ async def test_read_compressed_tools(tmp_path):
             [ToolMessage("真实工具结果", name="rss_read", tool_call_id="x")],
         )
         t.finish({**state, "source": "q", "messages": [AIMessage("答")], "dependencies": {}})
-        with t.db:
-            t.db.execute("UPDATE conversations SET through_seq=1,summary='已压缩'")
+        with session(tmp_path) as db:
+            db.execute(update(ConversationDO).values(through_seq=1, summary="已压缩"))
         assert not t.restore("查询", "today")["messages"]
         tools = web_tools(t, {})
         hits = json.loads(await tools["history_search"].ainvoke({"query": "工具结果"}))
@@ -180,8 +208,8 @@ async def test_read_preview_is_scoped_and_versioned(tmp_path, monkeypatch):
             side.restore("同名文件", "day")
             with pytest.raises(ToolException):
                 await web_tools(side, {})["preview_read"].ainvoke(args)
-        with t.db:
-            t.db.execute("INSERT INTO web_stale VALUES('made')")
+        with session(tmp_path) as db:
+            db.add(WebStaleDO(source="made"))
         with pytest.raises(ToolException):
             await tools["preview_read"].ainvoke(args)
         with pytest.raises(ToolException):
@@ -212,8 +240,8 @@ async def test_document_images_require_published_source(tmp_path, monkeypatch):
             {"params": {"blocks": [{"type": "image", "id": img["id"]}]}}
         )
         assert t.links == {"photo"}
-        with t.db:
-            t.db.execute("INSERT INTO web_stale VALUES('photo')")
+        with session(tmp_path) as db:
+            db.add(WebStaleDO(source="photo"))
         await tools["load_skill"].ainvoke({"skill": "powerpoint"})
         with pytest.raises(ToolException):
             await tools["ppt_create"].ainvoke(
@@ -228,13 +256,15 @@ async def test_visible_locations_stay_scoped_after_compression(tmp_path):
     from assistant.memory.facts import Memory
     from tests.test_timeline import CalendarModel
 
-    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
+    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path, None)) as mem:
         with closing(Timeline(tmp_path, t.create_side())) as other:
             wrong = other.add_exchange("other", "day", "其他对话", "私密")
         seq = t.add_exchange("a", "day", "用户内容", "可见回答")
-        with t.db:
-            t.db.execute(
-                "UPDATE conversations SET through_seq=?,summary='略' WHERE id='main'", (seq,)
+        with session(tmp_path) as db:
+            db.execute(
+                update(ConversationDO)
+                .where(ConversationDO.id == "main")
+                .values(through_seq=seq, summary="略")
             )
         with pytest.raises(AssistantError):
             PageContext.parse(
@@ -261,24 +291,15 @@ async def test_visible_locations_stay_scoped_after_compression(tmp_path):
 
 
 def test_forgotten_side_title(tmp_path):
-    from assistant.conversations.page import PageContext
-    from assistant.memory.facts import Memory, topic_keys
+    from migrations.import_sqlite import import_profile
 
-    with (
-        closing(Timeline(tmp_path)) as main,
-        closing(Timeline(tmp_path, main.create_side())) as side,
-        closing(Memory(tmp_path / "memory.sqlite", None)) as mem,
-    ):
-        cid = side.cid
-        with side.db:
-            side.db.execute("UPDATE conversations SET title='练琴记录' WHERE id=?", (cid,))
-            side.db.execute("DELETE FROM web_migrations WHERE name='legacy_exclusions_v1'")
-        with mem.db:
-            mem.db.execute(
-                "INSERT INTO exclusions(key,scope,topics,source,boundary) VALUES('k','s',?,'forget',1)",
-                (json.dumps(list(topic_keys("练琴"))),),
-            )
-    with closing(Timeline(tmp_path, cid)) as side:
+    from assistant.conversations.page import PageContext
+
+    source = tmp_path / "legacy"
+    legacy_profile(source, "练琴")
+    target = tmp_path / "imported"
+    import_profile(source, target)
+    with closing(Timeline(target, "side")) as side:
         side.page_context = PageContext()
         side.begin("next", "继续", "day")
         assert not side.page_snapshot["title"]
@@ -309,8 +330,8 @@ def test_quoted_side_and_role_are_checked_and_replayed(tmp_path):
         assert "回复的原文" in t.restore("继续", "day")["messages"][-2].text
         assert "回复的原文" not in t.sequence("q")[0].text
         assert "q" in t.affected({"orig"})
-        with t.db:
-            t.db.execute("INSERT INTO web_stale VALUES('orig')")
+        with session(tmp_path) as db:
+            db.add(WebStaleDO(source="orig"))
         assert "quote" not in t.history()["turns"][-1]
 
 
@@ -381,23 +402,25 @@ def test_file_cards_stay_on_their_own_messages(tmp_path, monkeypatch):
 def test_migrate_legacy_then_continue_with_old_writer(tmp_path):
     import sqlite3
 
-    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as db:
-        db.executescript("""
-        CREATE TABLE web_turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,conversation TEXT DEFAULT 'main',source TEXT UNIQUE,day TEXT,request TEXT,reply TEXT,status TEXT,updated REAL,operations TEXT DEFAULT '[]',sent_at REAL,attachments TEXT DEFAULT '[]');
-        INSERT INTO web_turns(source,day,request,reply,status) VALUES('greeting:old','2026-12-23','','你好','done'),('digest:old','2026-12-23','','日报','done'),('chat','2026-12-23','展开第二条','好的','done');
-        """)
+    from migrations.import_sqlite import import_profile
+
+    source = tmp_path / "legacy"
+    legacy_profile(source)
+    target = tmp_path / "imported"
+    import_profile(source, target)
     for _ in range(2):
-        with closing(Timeline(tmp_path)) as t:
+        with closing(Timeline(target)) as t:
             assert [m.type for m in t.restore("继续", "2026-12-23")["messages"]] == [
                 "ai",
                 "ai",
                 "human",
                 "ai",
             ]
-    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as db, db:
+    with closing(sqlite3.connect(source / "checkpoints.sqlite")) as db, db:
         db.execute(
             "INSERT INTO web_turns(source,day,request,status) VALUES('rollback','2026-12-23','旧版请求','running')"
         )
         db.execute("UPDATE web_turns SET reply='旧版回复',status='done' WHERE source='rollback'")
-    with closing(Timeline(tmp_path)) as t:
+    import_profile(source, tmp_path / "reimport")
+    with closing(Timeline(tmp_path / "reimport")) as t:
         assert [m.text for m in t.sequence("rollback")] == ["旧版请求", "旧版回复"]

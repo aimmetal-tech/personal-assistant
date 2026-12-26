@@ -2,31 +2,24 @@
 
 import hashlib
 import json
-import sqlite3
 import time
 from pathlib import Path
-from typing import Literal
+from uuid import uuid4
 
 import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from assistant import AssistantError
-from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
-from assistant.memory.forgetting import ForgottenFact, enqueue_forget, process_forget
-from assistant.memory.visibility import load_redactions
+from assistant.database.session import async_session, lock, session
+from assistant.memory import dao
+from assistant.memory.dto import ExtractedFact, Extraction, Fact, ForgottenFact
+from assistant.memory.forgetting import begin_forget, process_forget
+from assistant.memory.visibility import visibility
 from assistant.models.embeddings import Embeddings
-from assistant.retrieval.indexing import (
-    account_lexicon,
-    delete_vec_rows,
-    get_meta,
-    migrate_memory_db,
-    set_meta,
-    text_version,
-    upsert_vec_row,
-)
+from assistant.retrieval import dao as indexes
 from assistant.retrieval.lexical import exact_identifiers, index_text
+from assistant.retrieval.projections import text_version
 from assistant.retrieval.ranking import (
     HybridResult,
     bm25_search,
@@ -53,33 +46,16 @@ def topic_keys(text):
     }
 
 
-class Fact(BaseModel):
-    action: Literal["add", "forget"]
-    key: str = Field(min_length=1)
-    scope: str
-    value: str
-    evidence: str
-    labels: list[str]
-    lifetime: Literal["persistent", "temporary", "bounded"] = "persistent"
-    valid_until: AwareDatetime | None = None
-
-    @model_validator(mode="after")
-    def check_expiry(self):
-        if (self.lifetime == "bounded") != (self.valid_until is not None):
-            raise ValueError("有期限的信息必须提供带时区的截止时间")
-        return self
-
-
-class ExtractedFact(Fact):
-    lifetime: Literal["persistent", "temporary", "bounded"]
-
-
-class Extraction(BaseModel):
-    facts: list[ExtractedFact]
-    clarify: str
-    task_only: bool = False
-    history_refs: list[int] = Field(default_factory=list)
-    source_until: AwareDatetime | None = None
+__all__ = [
+    "RECORD_FACTS",
+    "ExtractedFact",
+    "Extraction",
+    "Fact",
+    "Memory",
+    "UngroundedFact",
+    "extraction_schema",
+    "topic_keys",
+]
 
 
 def extraction_schema():
@@ -115,100 +91,57 @@ labels 是涉及的专名、课程或活动。明确要求忘记时仅返回 for
 
 
 class Memory:
-    def __init__(self, path: Path, client: Embeddings | None, *, allow_migration: bool = False):
+    def __init__(self, root: Path, client: Embeddings | None, *, allow_migration: bool = False):
         self.client = client
         self.allow_migration = allow_migration
-        self.root = Path(path).parent if str(path) != ":memory:" else None
-        self.db = sqlite3.connect(path)
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
-        CREATE TABLE IF NOT EXISTS facts(
-          id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, scope TEXT NOT NULL,
-          value TEXT NOT NULL, source TEXT NOT NULL, fingerprint TEXT NOT NULL,
-          labels TEXT NOT NULL, embedding BLOB NOT NULL, model TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS slot ON facts(key,scope,id);
-        CREATE VIRTUAL TABLE IF NOT EXISTS lexical USING fts5(tokens);
-        CREATE TABLE IF NOT EXISTS task_sources(source TEXT PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS source_expiry(source TEXT PRIMARY KEY,until REAL);
-        CREATE TABLE IF NOT EXISTS expiry(fact_id INTEGER PRIMARY KEY,until REAL);
-        CREATE TABLE IF NOT EXISTS processed(
-          source TEXT PRIMARY KEY, digest TEXT NOT NULL, revoked INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS exclusions(
-          id INTEGER PRIMARY KEY, key TEXT NOT NULL, scope TEXT NOT NULL,
-          topics TEXT NOT NULL, source TEXT NOT NULL, boundary INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS repetitions(
-          source TEXT NOT NULL, fact_id INTEGER NOT NULL, PRIMARY KEY(source,fact_id));
-        """)
-        migrate_memory_db(self.db, lexicon=account_lexicon(self.root))
-        if (
-            client is not None
-            and not allow_migration
-            and self.db.execute("SELECT 1 FROM facts LIMIT 1").fetchone()
-            and get_meta(self.db, "active_model") != client.identity
-        ):
-            self.db.close()
-            raise AssistantError("记忆库嵌入服务或模型已变更，请恢复原配置或使用独立数据目录")
+        self._ephemeral = str(root) == ":memory:"
+        self.root = Path(".local/runs") / uuid4().hex if self._ephemeral else Path(root)
+        if client is not None and not allow_migration and not self._ephemeral:
+            with session(self.root) as db:
+                if (
+                    dao.has_facts(db)
+                    and indexes.get_meta(db, "memory", "active_model") != client.identity
+                ):
+                    raise AssistantError(
+                        "记忆库嵌入服务或模型已变更，请恢复原配置或使用独立数据目录"
+                    )
 
     def close(self):
-        self.db.close()
+        if self._ephemeral:
+            with session(self.root) as db:
+                dao.drop_ephemeral(db)
 
     def revoked_sources(self):
-        return {r[0] for r in self.db.execute("SELECT source FROM processed WHERE revoked=1")}
+        with session(self.root) as db:
+            return dao.revoked_sources(db)
+
+    @staticmethod
+    def _active(db):
+        rows = dao.active_facts(db, time.time())
+        if not rows:
+            return {}
+        red = visibility(db)
+        blocked = red["pending_turns"] | red["redacted_turns"]
+        return {fid: row for fid, row in rows.items() if row["source"] not in blocked}
 
     def active(self):
-        blocked = set()
-        if self.root:
-            red = load_redactions(self.root)
-            blocked = red["pending_turns"] | red["redacted_turns"]
-        return {
-            row["id"]: row
-            for row in self.db.execute(
-                "SELECT * FROM facts WHERE id IN (SELECT MAX(id) FROM facts WHERE id NOT IN (SELECT fact_id FROM expiry WHERE until<=?) GROUP BY key,scope) ORDER BY id DESC",
-                (time.time(),),
-            )
-            if row["source"] not in blocked
-        }
+        with session(self.root) as db:
+            return self._active(db)
 
-    def _lexicon(self, rows: dict[int, sqlite3.Row]) -> set[str]:
-        lex = account_lexicon(self.root)
-        for r in rows.values():
-            for field in (r["key"], r["scope"]):
-                if field and len(field.strip()) >= 2:
-                    lex.add(field.strip().lower())
-            try:
-                for lbl in json.loads(r["labels"] or "[]"):
-                    if isinstance(lbl, str) and len(lbl.strip()) >= 2:
-                        lex.add(lbl.strip().lower())
-            except ValueError:
-                pass
-        return lex
+    def eligible_facts(self, db):
+        revoked = dao.revoked_sources(db)
+        return {fid: r for fid, r in self._active(db).items() if r["source"] not in revoked}
 
-    def _compatible_vectors(
-        self, rows: dict[int, sqlite3.Row], vector: np.ndarray | None
-    ) -> tuple[dict[int, np.ndarray], bool]:
-        """Return only vectors belonging to the current client's exact (model, dim) space."""
-        if vector is None or self.client is None:
-            return {}, False
+    def compatible_vectors(self, db, rows, vector):
         dim = int(vector.size)
-        model_id = self.client.identity
-        active_model = get_meta(self.db, "active_model")
-        active_dim = get_meta(self.db, "active_dim")
-        # Collect from fact_vectors first (supports lossless staged spaces without mixing).
-        found: dict[int, np.ndarray] = {}
-        for fid, blob in self.db.execute(
-            "SELECT fact_id, embedding FROM fact_vectors WHERE model=? AND dim=?",
-            (model_id, dim),
-        ):
-            if fid in rows and len(blob) == dim * 4:
-                found[int(fid)] = vec_unpack(blob)
-        # Fallback to facts.embedding only when row's own model and dim match exactly.
+        model = self.client.identity
+        found = indexes.vector_map(db, "facts_vec", model, dim, rows)
         for fid, row in rows.items():
-            if fid not in found and row["model"] == model_id and len(row["embedding"]) == dim * 4:
+            if fid not in found and row["model"] == model and len(row["embedding"]) == dim * 4:
                 found[fid] = vec_unpack(row["embedding"])
-        use_vec0 = active_model == model_id and active_dim == str(dim) and len(found) == len(rows)
-        return found, use_vec0
+        return found
 
-    def _exact_fact_ids(self, query: str, rows: dict[int, sqlite3.Row], lex: set[str]) -> set[int]:
+    def _exact_fact_ids(self, query: str, rows: dict[int, dict], lex: set[str]) -> set[int]:
         q_ids = exact_identifiers(query, lexicon=lex)
         if not q_ids:
             return set()
@@ -221,9 +154,10 @@ class Memory:
 
     def _dual_channels(
         self,
+        db,
         query: str,
         vector: np.ndarray | None,
-        rows: dict[int, sqlite3.Row],
+        rows: dict[int, dict],
         *,
         bm25_limit: int,
         vec_limit: int,
@@ -236,9 +170,9 @@ class Memory:
         str | None,
     ]:
         active_ids = list(rows)
-        lex = self._lexicon(rows)
+        lex = indexes.lexicon(db)
         bm25_hits = bm25_search(
-            self.db,
+            db,
             fts_table="facts_fts",
             query=query,
             eligible_ids=active_ids,
@@ -252,18 +186,19 @@ class Memory:
         if (
             not self.allow_migration
             and rows
-            and get_meta(self.db, "active_dim") != str(vector.size)
+            and indexes.get_meta(db, "memory", "active_dim") != str(vector.size)
         ):
             raise AssistantError("查询向量与记忆库维度不一致，请检查嵌入模型")
-        vec_map, use_vec0 = self._compatible_vectors(rows, vector)
+        vec_map = self.compatible_vectors(db, rows, vector)
         if not vec_map:
             return bm25_hits, [], {}, exact_ids, False, "index_backfilling"
 
         vec_hits, degraded = vec_search(
-            self.db,
+            db,
             query_vector=vector,
             eligible_ids=list(vec_map),
-            table="facts_vec" if use_vec0 else None,
+            table="facts_vec",
+            model=self.client.identity,
             vectors_fallback=vec_map,
             limit=vec_limit,
         )
@@ -284,19 +219,35 @@ class Memory:
 
     def search(self, query, vector):
         """Legacy search signature preserved for frozen tests/evals."""
-        rows = self.active()
-        if not rows:
-            return {}, []
-        if not self.allow_migration and get_meta(self.db, "active_dim") != str(vector.size):
-            raise AssistantError("查询向量与记忆库维度不一致，请检查嵌入模型")
-        compatible, _ = self._compatible_vectors(rows, vector)
+        with session(self.root) as db:
+            rows = self._active(db)
+            if not rows:
+                return {}, []
+            if not self.allow_migration and indexes.get_meta(db, "memory", "active_dim") != str(
+                vector.size
+            ):
+                raise AssistantError("查询向量与记忆库维度不一致，请检查嵌入模型")
+            compatible = self.compatible_vectors(db, rows, vector)
+            corpus = {
+                r["id"]: terms(f"{r['key']} {r['scope']} {r['value']}")
+                for r in indexes.source_facts(db)
+            }
         rows = {fid: r for fid, r in rows.items() if fid in compatible}
         if not rows:
             return {}, []
         vectors = np.stack([compatible[fid] for fid in rows])
         labels = {i: set(json.loads(r["labels"])) for i, r in rows.items()}
-        scores = candidates(self.db, query, vector, list(rows), vectors, labels)
+        scores = candidates(corpus, query, vector, list(rows), vectors, labels)
         return rows, scores
+
+    def _recall_snapshot(self, db, query, vector, bm25_limit, vec_limit):
+        rows = self._active(db)
+        result = (
+            self._dual_channels(db, query, vector, rows, bm25_limit=bm25_limit, vec_limit=vec_limit)
+            if rows
+            else None
+        )
+        return rows, result
 
     async def hybrid_recall(
         self,
@@ -310,14 +261,15 @@ class Memory:
         final_limit: int = 5,
         semantic_threshold: float = 0.45,
         rerank_threshold: float = 0.25,
-    ) -> tuple[dict[int, sqlite3.Row], HybridResult]:
+    ) -> tuple[dict[int, dict], HybridResult]:
         """Line 1 recall: BM25 Top-50 ∪ Vector Top-50 -> RRF Top-20 -> optional Reranker -> Top-5."""
-        rows = self.active()
+        async with async_session(self.root) as db:
+            rows, channels = await db.run_sync(
+                self._recall_snapshot, query, vector, bm25_limit, vec_limit
+            )
         if not rows:
             return {}, HybridResult([], [], "standard")
-        bm25_hits, vec_hits, all_vec_scores, exact_ids, vec_ok, degraded = self._dual_channels(
-            query, vector, rows, bm25_limit=bm25_limit, vec_limit=vec_limit
-        )
+        bm25_hits, vec_hits, all_vec_scores, exact_ids, vec_ok, degraded = channels
         texts = {fid: f"{r['key']} ({r['scope']}): {r['value']}" for fid, r in rows.items()}
         result = await hybrid_rank(
             query=query,
@@ -343,25 +295,23 @@ class Memory:
     def describe(row):
         return {k: row[k] for k in ("id", "key", "scope", "value", "source")}
 
-    def processed(self, source, text):
-        digest = hashlib.sha256(text.encode()).hexdigest()
-        prior = self.db.execute("SELECT digest FROM processed WHERE source=?", (source,)).fetchone()
-        if prior and prior[0] != digest:
+    @staticmethod
+    def _processed(db, source, text):
+        prior = dao.processed_digest(db, source)
+        if prior is not None and prior != tag_id(text):
             raise AssistantError("同一消息 ID 对应不同内容")
         return prior is not None
 
-    async def _vectors(self, facts):
-        # Only the current version controls deduplication. Exact repeats need no network call.
+    def processed(self, source, text):
+        with session(self.root) as db:
+            return self._processed(db, source, text)
+
+    def _vector_inputs(self, db, facts):
         vectors = {}
         pending = {}
         for fact in facts:
-            if fact.action != "add":
-                continue
             slot = (fact.key, fact.scope, fact.value.strip())
-            prior = self.db.execute(
-                "SELECT value,embedding,model FROM facts WHERE key=? AND scope=? ORDER BY id DESC LIMIT 1",
-                slot[:2],
-            ).fetchone()
+            prior = dao.last_fact(db, *slot[:2])
             if (
                 prior
                 and prior["value"].strip() == slot[2]
@@ -370,12 +320,108 @@ class Memory:
                 vectors[slot] = prior["embedding"]
             else:
                 pending[slot] = " ".join(slot)
-        if pending:
-            if self.client is None:
-                raise AssistantError("未配置嵌入服务，无法写入新记忆")
-            batch = await self.client.embed(list(pending.values()))
-            vectors.update({slot: v.tobytes() for slot, v in zip(pending, batch, strict=True)})
-        return vectors
+        return vectors, pending
+
+    def _write(self, db, source, text, facts, vectors, task_only, source_until, stage):
+        lock(db, "memory")
+        if self._processed(db, source, text):
+            return [], [], None
+        dao.mark_processed(
+            db,
+            source,
+            tag_id(text),
+            any(f.action == "forget" for f in facts),
+            task_only or any(f.lifetime == "temporary" for f in facts),
+            source_until,
+        )
+        if vectors and not self.allow_migration:
+            model = indexes.get_meta(db, "memory", "active_model")
+            if model:
+                width = int(indexes.get_meta(db, "memory", "active_dim")) * 4
+                if model != self.client.identity or any(
+                    len(blob) != width for blob in vectors.values()
+                ):
+                    raise AssistantError("新向量与记忆库的模型或维度不一致")
+        updates = []
+        forgotten = []
+        lex = indexes.lexicon(db) if vectors else set()
+        for fact in facts:
+            key, scope = fact.key, fact.scope
+            if fact.action == "forget":
+                old = dao.matched_facts(db, key, scope)
+                topics = {key, scope, *fact.labels}
+                for row in old:
+                    labels = json.loads(row["labels"])
+                    topics.update(labels)
+                    topics.update((row["scope"], row["value"]))
+                    forgotten.append(
+                        ForgottenFact(
+                            key=row["key"],
+                            scope=row["scope"],
+                            value=row["value"],
+                            labels=tuple(dict.fromkeys([*labels, *fact.labels])),
+                            fact_id=row["id"],
+                            source=row["source"],
+                        )
+                    )
+                if not old:
+                    forgotten.append(
+                        ForgottenFact(key=key, scope=scope, value="", labels=tuple(fact.labels))
+                    )
+                tags = topic_keys(" ".join(topics))
+                dao.erase_facts(
+                    db,
+                    source,
+                    tag_id(key),
+                    tag_id(scope),
+                    dump(sorted(tags)),
+                    [r["id"] for r in old],
+                )
+                updates.append({"action": "forget", "key": key, "count": len(old)})
+                continue
+            temporary = fact.lifetime == "temporary"
+            fingerprint = tag_id(fact.value.strip())
+            current = dao.last_fact(db, key, scope)
+            until = fact.valid_until.timestamp() if fact.valid_until else None
+            if (
+                current
+                and current["fingerprint"] == fingerprint
+                and (temporary or dao.expiration(db, current["id"]) == until)
+            ):
+                dao.repeat(db, source, current["id"])
+                continue
+            if temporary:
+                continue
+            names = entities(fact.value) | {x.strip().lower() for x in fact.labels if x.strip()}
+            blob = vectors[key, scope, fact.value.strip()]
+            model = self.client.identity
+            fid = dao.add_fact(
+                db,
+                key=key,
+                scope=scope,
+                value=fact.value,
+                source=source,
+                fingerprint=fingerprint,
+                labels=json.dumps(sorted(names)),
+                embedding=blob,
+                model=model,
+                until=until,
+            )
+            tokens = index_text(
+                f"{key} {scope} {fact.value} {' '.join(sorted(names))}",
+                lexicon=lex | names | {key.lower(), scope.lower()},
+            )
+            indexes.index_document(db, "facts_fts", fid, tokens)
+            indexes.store_fact_vector(
+                db, fid, model, vec_unpack(blob), text_version(key, scope, fact.value)
+            )
+            if not indexes.get_meta(db, "memory", "active_model"):
+                indexes.set_space(db, "memory", model, len(blob) // 4)
+            updates.append({"action": "add", "id": fid, "key": key})
+        task = None
+        if forgotten and not self._ephemeral:
+            task = begin_forget(db, source, forgotten, dao.revoked_sources(db), stage=stage)
+        return updates, forgotten, task
 
     async def apply(
         self,
@@ -396,185 +442,38 @@ class Memory:
                 raise UngroundedFact("记忆缺少用户原文依据")
             if fact.action == "add" and not fact.value.strip():
                 raise AssistantError("新记忆不能为空")
-        proposals = [(f, f.lifetime == "temporary") for f in facts]
-        vectors = await self._vectors([f for f, temporary in proposals if not temporary])
-        updates = []
-        forgotten_details: list[ForgottenFact] = []
-        lex = account_lexicon(self.root)
-        forget = any(f.action == "forget" for f in facts)
-        stage = forget and self.root and (require_verification or verifier is not None)
-        task_id = None
-        if stage and "privacy" not in {row[1] for row in self.db.execute("PRAGMA database_list")}:
-            open_checkpoints(self.root).close()
-            self.db.execute(
-                "ATTACH DATABASE ? AS privacy", (str(self.root / "checkpoints.sqlite"),)
+        additions = [f for f in facts if f.action == "add" and f.lifetime != "temporary"]
+        vectors = {}
+        if additions:
+            async with async_session(self.root) as db:
+                vectors, pending = await db.run_sync(self._vector_inputs, additions)
+            if pending:
+                if self.client is None:
+                    raise AssistantError("未配置嵌入服务，无法写入新记忆")
+                batch = await self.client.embed(list(pending.values()))
+                vectors.update({slot: v.tobytes() for slot, v in zip(pending, batch, strict=True)})
+        stage = (
+            not self._ephemeral
+            and any(f.action == "forget" for f in facts)
+            and (require_verification or verifier is not None)
+        )
+        async with async_session(self.root) as db:
+            updates, forgotten_details, task_id = await db.run_sync(
+                self._write, source, text, facts, vectors, task_only, source_until, stage
             )
-        with self.db:
-            # A forget request can itself quote the value. Exclude that turn from future prompts.
-            digest = hashlib.sha256(text.encode()).hexdigest()
-            self.db.execute("INSERT INTO processed VALUES(?,?,?)", (source, digest, forget))
-            if source_until:
-                self.db.execute(
-                    "INSERT INTO source_expiry VALUES(?,?)", (source, source_until.timestamp())
-                )
-            if task_only or any(t for _, t in proposals):
-                self.db.execute("INSERT INTO task_sources VALUES(?)", (source,))
-            if vectors and not self.allow_migration:
-                model = get_meta(self.db, "active_model")
-                width = int(get_meta(self.db, "active_dim")) * 4 if model else None
-                if model and (
-                    model != self.client.identity
-                    or any(len(blob) != width for blob in vectors.values())
-                ):
-                    raise AssistantError("新向量与记忆库的模型或维度不一致")
-            for fact, temporary in proposals:
-                key, scope = fact.key, fact.scope
-                if fact.action == "forget":
-                    topics = {key, scope, *fact.labels}
-                    old_rows = self.db.execute(
-                        "SELECT id,key,scope,value,source,labels FROM facts WHERE key=? AND (scope=? OR ?='*')",
-                        (key, scope, scope),
-                    ).fetchall()
-                    for old in old_rows:
-                        old_labels = json.loads(old["labels"])
-                        topics.update(old_labels)
-                        topics.update((old["scope"], old["value"]))
-                        forgotten_details.append(
-                            ForgottenFact(
-                                key=old["key"],
-                                scope=old["scope"],
-                                value=old["value"],
-                                labels=tuple(dict.fromkeys([*old_labels, *fact.labels])),
-                                fact_id=int(old["id"]),
-                                source=old["source"],
-                            )
-                        )
-                    if not old_rows:
-                        forgotten_details.append(
-                            ForgottenFact(
-                                key=key,
-                                scope=scope,
-                                value="",
-                                labels=tuple(fact.labels),
-                            )
-                        )
-                    tags = topic_keys(" ".join(topics))
-                    self.db.execute(
-                        """INSERT INTO exclusions(key,scope,topics,source,boundary)
-                           SELECT ?,?,?,?,coalesce(max(id),0) FROM facts""",
-                        (tag_id(key), tag_id(scope), dump(sorted(tags)), source),
-                    )
-                    self.db.execute(
-                        """UPDATE processed SET revoked=1 WHERE source IN
-                           (SELECT source FROM facts WHERE key=? AND (scope=? OR ?='*'))""",
-                        (key, scope, scope),
-                    )
-                    ids = [(r["id"],) for r in old_rows]
-                    id_ints = [int(r["id"]) for r in old_rows]
-                    self.db.executemany(
-                        "UPDATE processed SET revoked=1 WHERE source IN (SELECT source FROM repetitions WHERE fact_id=?)",
-                        ids,
-                    )
-                    self.db.executemany("DELETE FROM repetitions WHERE fact_id=?", ids)
-                    self.db.executemany("DELETE FROM lexical WHERE rowid=?", ids)
-                    self.db.executemany("DELETE FROM facts_fts WHERE rowid=?", ids)
-                    self.db.executemany("DELETE FROM fact_vectors WHERE fact_id=?", ids)
-                    delete_vec_rows(self.db, "facts_vec", id_ints)
-                    self.db.executemany("DELETE FROM expiry WHERE fact_id=?", ids)
-                    self.db.executemany("DELETE FROM facts WHERE id=?", ids)
-                    updates.append({"action": "forget", "key": key, "count": len(ids)})
-                    continue
-                fingerprint = hashlib.sha256(fact.value.strip().encode()).hexdigest()
-                current = self.db.execute(
-                    "SELECT fingerprint,id FROM facts WHERE key=? AND scope=? ORDER BY id DESC LIMIT 1",
-                    (key, scope),
-                ).fetchone()
-                until = fact.valid_until.timestamp() if fact.valid_until else None
-                if (
-                    current
-                    and current[0] == fingerprint
-                    and (
-                        temporary
-                        or self.db.execute(
-                            "SELECT (SELECT until FROM expiry WHERE fact_id=?)", (current[1],)
-                        ).fetchone()[0]
-                        == until
-                    )
-                ):
-                    self.db.execute(
-                        "INSERT OR IGNORE INTO repetitions VALUES(?,?)", (source, current[1])
-                    )
-                    continue
-                # A temporary instruction must not create a new version. An exact
-                # repetition above still needs its source revoked on later forgetting.
-                if temporary:
-                    continue
-                names = entities(fact.value) | {x.strip().lower() for x in fact.labels if x.strip()}
-                blob = vectors[key, scope, fact.value.strip()]
-                dim = len(blob) // 4
-                record = self.db.execute(
-                    "INSERT INTO facts(key,scope,value,source,fingerprint,labels,embedding,model) VALUES(?,?,?,?,?,?,?,?)",
-                    (
-                        key,
-                        scope,
-                        fact.value,
-                        source,
-                        fingerprint,
-                        json.dumps(sorted(names)),
-                        blob,
-                        self.client.identity,
-                    ),
-                )
-                fact_id = int(record.lastrowid)
-                if until is not None:
-                    self.db.execute("INSERT INTO expiry VALUES(?,?)", (fact_id, until))
-                self.db.execute(
-                    "INSERT INTO lexical(rowid,tokens) VALUES(?,?)",
-                    (fact_id, terms(f"{key} {scope} {fact.value}")),
-                )
-                lex_local = lex | names | {key.lower(), scope.lower()}
-                self.db.execute(
-                    "INSERT INTO facts_fts(rowid,tokens) VALUES(?,?)",
-                    (
-                        fact_id,
-                        index_text(
-                            f"{key} {scope} {fact.value} {' '.join(sorted(names))}",
-                            lexicon=lex_local,
-                        ),
-                    ),
-                )
-                ver = text_version(key, scope, fact.value)
-                self.db.execute(
-                    "INSERT OR REPLACE INTO fact_vectors(fact_id,model,dim,version,embedding) VALUES(?,?,?,?,?)",
-                    (fact_id, self.client.identity, dim, ver, blob),
-                )
-                active_model = get_meta(self.db, "active_model")
-                active_dim = get_meta(self.db, "active_dim")
-                if not active_model:
-                    set_meta(self.db, "active_model", self.client.identity)
-                    set_meta(self.db, "active_dim", str(dim))
-                    active_model, active_dim = self.client.identity, str(dim)
-                if active_model == self.client.identity and active_dim == str(dim):
-                    upsert_vec_row(self.db, "facts_vec", dim, fact_id, blob)
-                updates.append({"action": "add", "id": fact_id, "key": key})
-            if stage:
-                task_id = enqueue_forget(self.db, self.root, source, forgotten_details)
-        if forget and self.root:
-            revoked_now = self.revoked_sources()
-            forget_outcome = await process_forget(
+        if forgotten_details and not self._ephemeral:
+            pending_count = await process_forget(
                 self.root,
                 source,
                 forgotten_details,
-                revoked_now,
                 client=self.client,
                 task_id=task_id,
                 usage=verifier,
                 reranker=reranker,
-                require_verification=require_verification,
             )
             for op in updates:
                 if op["action"] == "forget":
-                    op["pending"] = forget_outcome["pending"]
+                    op["pending"] = pending_count
         return updates
 
     async def observe(
@@ -592,12 +491,11 @@ class Memory:
     ):
         if self.processed(source, text):
             return [], ""
-        rows = self.active()
+        async with async_session(self.root) as db:
+            rows, hits = await db.run_sync(self._recall_snapshot, text, vector, 30, 30)
         related = []
         if rows:
-            bm25_hits, vec_hits, _scores, exact_ids, vec_ok, _deg = self._dual_channels(
-                text, vector, rows, bm25_limit=30, vec_limit=30
-            )
+            bm25_hits, vec_hits, _scores, exact_ids, vec_ok, _deg = hits
             channels = {}
             if bm25_hits:
                 channels["bm25"] = bm25_hits

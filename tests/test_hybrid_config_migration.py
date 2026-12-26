@@ -1,10 +1,8 @@
-from web.accounts import account as account_config
-
 """Tests for mandatory Web Qianwen Embedding config, optional Reranker config, migrations, cross-account isolation, and resumable backfill."""
 
 import json
-import sqlite3
-from contextlib import closing
+from collections import Counter
+from contextlib import asynccontextmanager, closing
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -12,11 +10,14 @@ import httpx
 import numpy as np
 import pytest
 from cryptography.fernet import Fernet
+from sqlalchemy import select
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Timeline
-from assistant.mcp_server.server import connect as connect_tools
+from assistant.database.session import session
+from assistant.mcp_server.dao import save
 from assistant.memory.backfill import backfill_account, backfill_status
+from assistant.memory.do import ExpiryDO, FactDO, ProcessedDO
 from assistant.models import settings
 from assistant.models.embeddings import Embeddings
 from assistant.models.settings import (
@@ -26,16 +27,22 @@ from assistant.models.settings import (
     validate_qianwen_embedding_key,
     validate_qianwen_embedding_url,
 )
-from assistant.retrieval.indexing import (
-    account_lexicon,
-    get_meta,
-    migrate_checkpoints_db,
-    migrate_memory_db,
-    migrate_tools_db,
+from assistant.retrieval.dao import get_meta
+from assistant.retrieval.do import (
+    BM25DocumentDO,
+    FactVectorDO,
+    NoteChunkDO,
+    NoteChunkVectorDO,
+    WebTurnVectorDO,
 )
+from assistant.retrieval.projections import (
+    account_lexicon,
+    rebuild_indexes,
+)
+from web.accounts import account as account_config
 from web.accounts import account as accounts
 from web.application import app as server
-from web.auth import database as auth
+from web.auth.do import UserDO
 
 
 def test_qianwen_key_and_url_validation_rejects_token_plan_and_wrong_hosts():
@@ -283,68 +290,42 @@ async def test_web_mandatory_qianwen_embedding_onboarding_legacy_browsing_and_re
 
 
 async def test_zero_network_migration_lossless_space_switch_and_resumable_backfill(tmp_path):
-    # 1. Seed a legacy 2-dim Ollama memory.sqlite, checkpoints.sqlite, and tools.sqlite.
+    # Seed the pre-index records as they arrive from the legacy importer.
     root = tmp_path / "acct_a"
     root.mkdir()
     old_client = type(
         "OldEmb", (), {"identity": "qwen3-embedding:0.6b", "model": "qwen3-embedding:0.6b"}
     )()
-    with closing(sqlite3.connect(root / "memory.sqlite")) as db, db:
-        db.executescript("""
-        CREATE TABLE facts(
-          id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, scope TEXT NOT NULL,
-          value TEXT NOT NULL, source TEXT NOT NULL, fingerprint TEXT NOT NULL,
-          labels TEXT NOT NULL, embedding BLOB NOT NULL, model TEXT NOT NULL);
-        CREATE VIRTUAL TABLE lexical USING fts5(tokens);
-        CREATE TABLE task_sources(source TEXT PRIMARY KEY);
-        CREATE TABLE source_expiry(source TEXT PRIMARY KEY,until REAL);
-        CREATE TABLE expiry(fact_id INTEGER PRIMARY KEY,until REAL);
-        CREATE TABLE processed(source TEXT PRIMARY KEY, digest TEXT NOT NULL, revoked INTEGER NOT NULL);
-        CREATE TABLE exclusions(id INTEGER PRIMARY KEY, key TEXT NOT NULL, scope TEXT NOT NULL,
-          topics TEXT NOT NULL, source TEXT NOT NULL, boundary INTEGER NOT NULL);
-        CREATE TABLE repetitions(source TEXT NOT NULL, fact_id INTEGER NOT NULL, PRIMARY KEY(source,fact_id));
-        """)
+    with session(root) as db:
         for i in range(1, 5):
-            db.execute(
-                "INSERT INTO facts(key,scope,value,source,fingerprint,labels,embedding,model) VALUES(?,?,?,?,?,?,?,?)",
-                (
-                    f"习惯{i}",
-                    "通用",
-                    f"每天练习内容{i}",
-                    f"s{i}",
-                    f"fp{i}",
-                    json.dumps([f"标签{i}"]),
-                    np.array([1.0, 0.0], dtype=np.float32).tobytes(),
-                    old_client.identity,
-                ),
+            db.add(
+                FactDO(
+                    id=i,
+                    key=f"习惯{i}",
+                    scope="通用",
+                    value=f"每天练习内容{i}",
+                    source=f"s{i}",
+                    fingerprint=f"fp{i}",
+                    labels=json.dumps([f"标签{i}"]),
+                    embedding=np.array([1, 0], np.float32).tobytes(),
+                    model=old_client.identity,
+                )
             )
-            db.execute("INSERT INTO processed VALUES(?,?,0)", (f"s{i}", f"d{i}"))
+            db.add(ProcessedDO(source=f"s{i}", digest=f"d{i}", revoked=0))
 
     with closing(Timeline(root)) as tl:
         tl.add_exchange("web:1", "2026-12-20", "历史消息一", "历史回答一")
         tl.add_exchange("web:2", "2026-12-20", "历史消息二", "历史回答二")
-    with closing(connect_tools(root / "tools.sqlite")) as tdb, tdb:
-        tdb.execute("INSERT INTO notes(title,body) VALUES('旧笔记','动态规划状态转移说明')")
-
-    # 2. Structural migrations run with ZERO external requests and are idempotent!
-    with closing(sqlite3.connect(root / "memory.sqlite")) as db:
-        db.row_factory = sqlite3.Row
-        migrate_memory_db(db)
-        migrate_memory_db(db)  # idempotent repeat
-        assert db.execute("SELECT count(*) FROM facts_fts").fetchone()[0] == 4
-        assert db.execute("SELECT count(*) FROM fact_vectors").fetchone()[0] == 4
-        assert get_meta(db, "active_model") == "qwen3-embedding:0.6b"
-        assert get_meta(db, "active_dim") == "2"
-    with closing(sqlite3.connect(root / "checkpoints.sqlite")) as db:
-        db.row_factory = sqlite3.Row
-        migrate_checkpoints_db(db)
-        migrate_checkpoints_db(db)
-    with closing(sqlite3.connect(root / "tools.sqlite")) as db:
-        db.row_factory = sqlite3.Row
-        migrate_tools_db(db)
-        migrate_tools_db(db)
-        assert db.execute("SELECT count(*) FROM notes_fts").fetchone()[0] == 1
-        assert db.execute("SELECT count(*) FROM note_chunks").fetchone()[0] == 1
+    with session(root) as db:
+        save(db, "notes", title="旧笔记", body="动态规划状态转移说明")
+        rebuild_indexes(db)
+        rebuild_indexes(db)
+        docs = Counter(db.scalars(select(BM25DocumentDO.domain)))
+        assert docs["facts_fts"] == 4 and docs["notes_fts"] == 1
+        assert len(db.scalars(select(NoteChunkDO)).all()) == 1
+        assert len(db.scalars(select(FactVectorDO)).all()) == 4
+        assert get_meta(db, "memory", "active_model") == old_client.identity
+        assert get_meta(db, "memory", "active_dim") == "2"
 
     # 3. Lossless space switch to new 1024-dim Qianwen space with pause/resume checkpointing!
     new_id = "openai:qianwen_beijing:qwen3.7-text-embedding-flash"
@@ -371,23 +352,13 @@ async def test_zero_network_migration_lossless_space_switch_and_resumable_backfi
         should_pause=lambda: len(embed_batches) >= pause_after[0],
     )
     assert res1["paused"] is True
-    with closing(sqlite3.connect(root / "memory.sqlite")) as db:
-        # Old space still active, zero mixing!
-        assert get_meta(db, "active_model") == "qwen3-embedding:0.6b"
-        assert (
-            db.execute("SELECT count(*) FROM fact_vectors WHERE model=?", (new_id,)).fetchone()[0]
-            == 2
-        )
-        assert (
-            db.execute(
-                "SELECT count(*) FROM fact_vectors WHERE model='qwen3-embedding:0.6b'"
-            ).fetchone()[0]
-            == 4
-        )
-
-    # Revoke s4 before resuming: backfill MUST skip revoked source!
-    with closing(sqlite3.connect(root / "memory.sqlite")) as db, db:
-        db.execute("UPDATE processed SET revoked=1 WHERE source='s4'")
+    with session(root) as db:
+        assert get_meta(db, "memory", "active_model") == old_client.identity
+        assert Counter(db.scalars(select(FactVectorDO.model))) == {
+            old_client.identity: 4,
+            new_id: 2,
+        }
+        db.scalars(select(ProcessedDO).where(ProcessedDO.source == "s4")).one().revoked = 1
 
     # Second run: resumes from checkpoint, NEVER re-embeds first 2 facts, skips revoked s4, atomically switches!
     before_calls = len(embed_batches)
@@ -401,16 +372,10 @@ async def test_zero_network_migration_lossless_space_switch_and_resumable_backfi
     )
     assert any("每天练习内容3" in t for t in all_embedded_texts)
 
-    with closing(sqlite3.connect(root / "memory.sqlite")) as db:
-        assert get_meta(db, "active_model") == new_id
-        assert get_meta(db, "active_dim") == "1024"
-        # Old space vectors preserved in fact_vectors
-        assert (
-            db.execute(
-                "SELECT count(*) FROM fact_vectors WHERE model='qwen3-embedding:0.6b'"
-            ).fetchone()[0]
-            == 4
-        )
+    with session(root) as db:
+        assert get_meta(db, "memory", "active_model") == new_id
+        assert get_meta(db, "memory", "active_dim") == "1024"
+        assert Counter(db.scalars(select(FactVectorDO.model)))[old_client.identity] == 4
 
     status = backfill_status(root, new_id, 1024)
     assert status["ready"] is True and status["pending"] == 0
@@ -423,33 +388,60 @@ async def test_zero_network_migration_lossless_space_switch_and_resumable_backfi
 
 def test_cross_account_lexicon_and_settings_isolation(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_ENCRYPTION_KEY", Fernet.generate_key().decode())
-    with closing(auth.database(tmp_path)) as db, db:
-        db.execute(
-            "INSERT INTO users(id,email) VALUES('u1','a@example.com'),('u2','b@example.com')"
-        )
-        a1 = accounts.Account(tmp_path, db, "u1")
-        a2 = accounts.Account(tmp_path, db, "u2")
-        a1.save({"EMBEDDING_API_KEY": "key-u1", "EMBEDDING_BASE_URL": QIANWEN_EMBEDDING_URL})
-        a2.save({"EMBEDDING_API_KEY": "key-u2", "EMBEDDING_BASE_URL": QIANWEN_EMBEDDING_URL})
-        assert a1.load()["EMBEDDING_API_KEY"] == "key-u1"
-        assert a2.load()["EMBEDDING_API_KEY"] == "key-u2"
-    with closing(connect_tools(a1.root / "tools.sqlite")) as db1, db1:
-        db1.execute("INSERT INTO notes(title,body) VALUES('机密代号Alpha','私有内容')")
-    with closing(connect_tools(a2.root / "tools.sqlite")) as db2, db2:
-        db2.execute("INSERT INTO notes(title,body) VALUES('普通笔记Beta','另一账号')")
+    uid1, uid2 = uuid4().hex, uuid4().hex
+    with session(None) as db:
+        db.add_all([UserDO(id=uid, email=f"{uid}@example.com") for uid in (uid1, uid2)])
+    a1 = accounts.Account(tmp_path, uid1)
+    a2 = accounts.Account(tmp_path, uid2)
+    for a, key, title in [(a1, "key-u1", "机密代号Alpha"), (a2, "key-u2", "普通笔记Beta")]:
+        a.save({"EMBEDDING_API_KEY": key, "EMBEDDING_BASE_URL": QIANWEN_EMBEDDING_URL})
+        with session(a.root) as db:
+            save(db, "notes", title=title, body="另一账号")
+    assert a1.load()["EMBEDDING_API_KEY"] == "key-u1"
+    assert a2.load()["EMBEDDING_API_KEY"] == "key-u2"
     assert "机密代号alpha" in account_lexicon(a1.root)
     assert "机密代号alpha" not in account_lexicon(a2.root)
+
+
+async def test_backfill_rechecks_permission_after_waiting_for_batch(tmp_path, monkeypatch):
+    from assistant.memory import backfill
+
+    with session(tmp_path) as db:
+        save(db, "notes", title="test", body="private")
+    revoked = False
+    read = backfill._next_batch
+    original = backfill.async_session
+    has_batch = False
+
+    def observe(*args):
+        nonlocal has_batch
+        batch, switched = read(*args)
+        has_batch = bool(batch)
+        return batch, switched
+
+    @asynccontextmanager
+    async def completing(root):
+        nonlocal revoked
+        async with original(root) as db:
+            yield db
+        revoked |= has_batch
+
+    client = AsyncMock(identity="synthetic")
+    client.embed.return_value = np.array([[1, 0]], dtype=np.float32)
+    monkeypatch.setattr(backfill, "_next_batch", observe)
+    monkeypatch.setattr(backfill, "async_session", completing)
+    result = await backfill_account(tmp_path, client, expected_dim=2, should_pause=lambda: revoked)
+    assert revoked and result["paused"]
+    client.embed.assert_not_called()
 
 
 async def test_same_dimension_switch_keeps_history_and_notes_in_old_space_until_complete(tmp_path):
     with closing(Timeline(tmp_path)) as timeline:
         for i in range(3):
             timeline.add_exchange(f"turn:{i}", "2026-12-24", f"问题{i}", f"回答{i}")
-    with closing(connect_tools(tmp_path / "tools.sqlite")) as db, db:
-        db.executemany(
-            "INSERT INTO notes(title,body) VALUES(?,?)",
-            [(f"标题{i}", f"正文{i}") for i in range(3)],
-        )
+    with session(tmp_path) as db:
+        for i in range(3):
+            save(db, "notes", title=f"标题{i}", body=f"正文{i}")
 
     class Model:
         def __init__(self, identity):
@@ -466,7 +458,7 @@ async def test_same_dimension_switch_keeps_history_and_notes_in_old_space_until_
     old = Model("old")
     new = Model("new")
     await backfill_account(tmp_path, old, expected_dim=2, batch_size=1)
-    for path, limit in (("checkpoints.sqlite", 1), ("tools.sqlite", 4)):
+    for domain, limit in (("checkpoints", 1), ("tools", 4)):
         result = await backfill_account(
             tmp_path,
             new,
@@ -475,20 +467,14 @@ async def test_same_dimension_switch_keeps_history_and_notes_in_old_space_until_
             should_pause=lambda cutoff=limit: len(new.texts) >= cutoff,
         )
         assert result["paused"]
-        with closing(sqlite3.connect(tmp_path / path)) as db:
-            assert get_meta(db, "active_model") == "old"
+        with session(tmp_path) as db:
+            assert get_meta(db, domain, "active_model") == "old"
     await backfill_account(tmp_path, new, expected_dim=2, batch_size=1)
     assert len(new.texts) == len(set(new.texts)) == 6
-    for path, table in (
-        ("checkpoints.sqlite", "web_turn_vectors"),
-        ("tools.sqlite", "note_chunk_vectors"),
-    ):
-        with closing(sqlite3.connect(tmp_path / path)) as db:
-            assert get_meta(db, "active_model") == "new"
-            assert dict(db.execute(f"SELECT model,count(*) FROM {table} GROUP BY model")) == {
-                "old": 3,
-                "new": 3,
-            }
+    with session(tmp_path) as db:
+        for domain, table in (("checkpoints", WebTurnVectorDO), ("tools", NoteChunkVectorDO)):
+            assert get_meta(db, domain, "active_model") == "new"
+            assert Counter(db.scalars(select(table.model))) == {"old": 3, "new": 3}
 
 
 async def test_review1_cli_active_space_after_expiry(tmp_path):
@@ -504,7 +490,7 @@ async def test_review1_cli_active_space_after_expiry(tmp_path):
                 (len(texts), 1),
             )
 
-    path = tmp_path / "memory.sqlite"
+    path = tmp_path
     old, new = Model("old"), Model("new")
 
     def fact(value, key="习惯"):
@@ -514,8 +500,8 @@ async def test_review1_cli_active_space_after_expiry(tmp_path):
         await m.apply("one", "晨练", [fact("晨练")])
         await m.apply("two", "晚练", [fact("晚练")])
         await m.apply("expired", "过期", [fact("过期", "其他")])
-        with m.db:
-            m.db.execute("INSERT INTO expiry VALUES(3,0)")
+        with session(path) as db:
+            db.add(ExpiryDO(fact_id=3, until=0))
     with pytest.raises(AssistantError, match="已变更"):
         Memory(path, new)
     await backfill_account(tmp_path, new, expected_dim=2)
@@ -523,42 +509,36 @@ async def test_review1_cli_active_space_after_expiry(tmp_path):
         Memory(path, old)
     with closing(Memory(path, new)) as m:
         await m.apply("three", "喝水", [fact("喝水", "饮食")])
-        with m.db:
-            m.db.execute("INSERT INTO expiry VALUES(2,0)")
+        with session(path) as db:
+            db.add(ExpiryDO(fact_id=2, until=0))
     with closing(Memory(path, new)) as m:
         rows = m.active()
         assert rows[1]["value"] == "晨练"
-        compatible, _ = m._compatible_vectors(rows, np.array([0, 1], dtype=np.float32))
+        with session(path) as db:
+            compatible = m.compatible_vectors(db, rows, np.array([0, 1], dtype=np.float32))
         assert 1 not in compatible
         await m.apply("four", "游泳", [fact("游泳", "运动")])
     await backfill_account(tmp_path, new, expected_dim=2)
     with closing(Memory(path, new)) as m:
         assert m.active()[1]["model"] == "new"
-        assert m.db.execute("SELECT count(*) FROM fact_vectors WHERE fact_id=1").fetchone()[0] == 2
+        with session(path) as db:
+            assert len(db.scalars(select(FactVectorDO).where(FactVectorDO.fact_id == 1)).all()) == 2
 
 
-def test_backfill_status_handles_legacy_memory_without_expiry_table(tmp_path):
-    mem = tmp_path / "memory.sqlite"
-    with closing(sqlite3.connect(mem)) as db, db:
-        db.executescript("""
-        CREATE TABLE facts(
-          id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, scope TEXT NOT NULL,
-          value TEXT NOT NULL, source TEXT NOT NULL, fingerprint TEXT NOT NULL,
-          labels TEXT NOT NULL, embedding BLOB NOT NULL, model TEXT NOT NULL);
-        CREATE TABLE processed(source TEXT PRIMARY KEY, digest TEXT NOT NULL, revoked INTEGER NOT NULL);
-        """)
-        db.execute(
-            "INSERT INTO facts(key,scope,value,source,fingerprint,labels,embedding,model) VALUES(?,?,?,?,?,?,?,?)",
-            (
-                "习惯",
-                "通用",
-                "早起",
-                "s1",
-                "fp1",
-                "[]",
-                np.array([1.0, 0.0], dtype=np.float32).tobytes(),
-                "old",
-            ),
+def test_backfill_status_handles_imported_memory_without_expiry(tmp_path):
+    with session(tmp_path) as db:
+        db.add(
+            FactDO(
+                id=1,
+                key="习惯",
+                scope="通用",
+                value="早起",
+                source="s1",
+                fingerprint="fp1",
+                labels="[]",
+                embedding=np.array([1, 0], np.float32).tobytes(),
+                model="old",
+            )
         )
     status = backfill_status(tmp_path, "new", 1024)
     assert status["total"] == 1 and status["done"] == 0 and status["ready"] is False

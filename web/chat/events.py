@@ -1,11 +1,12 @@
 import asyncio
 import json
+import time
 from contextlib import (
     closing,
 )
 
 from assistant.conversations.timeline import Timeline
-from web.auth.database import session_active
+from web.auth.dao import session_active
 
 
 class Events:
@@ -49,12 +50,14 @@ class Events:
                 try:
                     event = await asyncio.wait_for(queue.get(), 15)
                 except TimeoutError:
-                    yield ": heartbeat\n\n"
-                    continue
-                if request.state.account is not None and not session_active(
-                    request.state.accounts, request.state.session, uid
+                    event = None
+                if request.state.account is not None and not await session_active(
+                    request.state.session, uid, int(time.time())
                 ):
                     return
+                if event is None:
+                    yield ": heartbeat\n\n"
+                    continue
                 if event["type"] == "sync":
                     with closing(Timeline(directory)) as timeline:
                         event = {

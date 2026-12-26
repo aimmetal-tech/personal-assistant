@@ -6,7 +6,8 @@ from contextlib import (
 )
 from weakref import WeakValueDictionary
 
-from assistant.conversations.timeline import Timeline, exclusive
+from assistant.conversations.timeline import Timeline
+from assistant.database.session import exclusive
 
 
 class ChatRuntime:

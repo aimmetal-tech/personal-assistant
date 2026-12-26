@@ -2,14 +2,16 @@ import csv
 import json
 import math
 import statistics
-from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+from assistant.database.session import session
+from assistant.insights.do import InsightDO, RunDO
 from assistant.insights.evidence import snapshot
-from assistant.insights.worker import Worker, select_batch
+from assistant.insights.worker import select_batch
 from evals import always_on_bench as bench
+from evals.always_on import worker_state
 
 
 def test_paired_inputs_are_independent_and_both_topics_eligible(tmp_path):
@@ -28,6 +30,26 @@ def test_paired_inputs_are_independent_and_both_topics_eligible(tmp_path):
         bench.seed(root.parent / "completed", c, target, True)
         remain = snapshot(root.parent / "completed", 0)
         assert set(remain) == set(sources) - {f"todos:{target}"}
+
+
+def test_copy_published_insights_keeps_control_arm_empty(tmp_path):
+    source = tmp_path / "source"
+    with session(source) as db:
+        db.add(
+            InsightDO(
+                row_id=2,
+                signature="key",
+                conclusion="ok",
+                refs='["todos:1"]',
+                inferred=0,
+                model="fixed",
+                embedding=b"vector",
+            )
+        )
+        db.add(RunDO(started=1, status="done", usage="{}"))
+    bench.copy_insights(source, tmp_path / "on")
+    assert worker_state(tmp_path / "on") == worker_state(source)
+    assert worker_state(tmp_path / "off") == ({}, None)
 
 
 def test_score_rejects_wrong_status_unrelated_detail_and_writes():
@@ -65,8 +87,6 @@ def test_recount_checks_matching_input_and_counts_missing_batch(tmp_path, monkey
     monkeypatch.setattr(bench, "cases", lambda: [case])
     folder = tmp_path / case["id"]
     folder.mkdir()
-    with closing(Worker(folder)):
-        pass
     bench.save(tmp_path / "manifest.json", {"cases_sha256": bench.case_hash(), "embedding": "test"})
     for state in bench.STATES:
         for arm in bench.ARMS:
@@ -88,9 +108,47 @@ def test_recount_checks_matching_input_and_counts_missing_batch(tmp_path, monkey
                     "trace": {"tools": [], "calls": [], "embeddings": []},
                 },
             )
+    with pytest.raises(ValueError, match="缺少"):
+        bench.recount(tmp_path)
+    bench.save_assessment(folder)
     result = bench.recount(tmp_path)
     assert result["summary"]["on"]["errors"] == 2
     assert result["workers"][0]["status"] == "not_started"
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    engine = create_engine("sqlite:///" + str(folder / "dreams.sqlite"))
+    for cls in (InsightDO, RunDO):
+        cls.__table__.create(engine)
+    with Session(engine) as db:
+        db.add(
+            InsightDO(
+                account_id="test",
+                signature="sig",
+                row_id=1,
+                conclusion="ignored",
+                refs='{"todos:1":[],"notes:1:0":[]}',
+                inferred=1,
+                model="test",
+                embedding=b"",
+            )
+        )
+        db.add(
+            RunDO(
+                account_id="test",
+                started=1.0,
+                status="done",
+                usage='{"elapsed":2,"chat":[],"embedding":[]}',
+            )
+        )
+        db.commit()
+    engine.dispose()
+    assert bench.recount(tmp_path) == result
+    (folder / "assessment.json").unlink()
+    before = (folder / "dreams.sqlite").read_bytes()
+    worker = bench.recount(tmp_path)["workers"][0]
+    assert worker["status"] == "done" and worker["linked"] and worker["elapsed_ms"] == 2000
+    assert (folder / "dreams.sqlite").read_bytes() == before
     row = json.loads(turn.read_text(encoding="utf-8"))
     turn.write_text(json.dumps({**row, "before": "wrong"}), encoding="utf-8")
     with pytest.raises(ValueError, match="快照"):

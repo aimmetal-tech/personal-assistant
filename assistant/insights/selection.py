@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
-from contextlib import closing
 from dataclasses import dataclass
 
 import numpy as np
 
-from assistant.conversations.timeline import reader
+from assistant.database import StorageError
+from assistant.insights import dao
 from assistant.insights.evidence import snapshot
 from assistant.inspection import traces as inspector
-from assistant.retrieval.indexing import account_lexicon
 from assistant.retrieval.lexical import index_text, tokenize
+from assistant.retrieval.projections import account_lexicon
 from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_unpack
 
 
@@ -36,21 +35,11 @@ class Support:
         }
 
 
-CURRENT = "model=? AND (until IS NULL OR until>?)"
-
-
 def has_candidates(timeline, model, trace):
-    path = timeline.root / "dreams.sqlite"
-    if not path.exists():
-        trace["dreams"] = "offline"
-        return False
     try:
-        with closing(reader(path)) as db:
-            if db.execute(
-                f"SELECT 1 FROM insights WHERE {CURRENT} LIMIT 1", (model, time.time())
-            ).fetchone():
-                return True
-    except sqlite3.Error:
+        if dao.available(timeline.root, model, time.time()):
+            return True
+    except StorageError:
         trace["dreams"] = "unavailable"
         return False
     trace["dreams"] = "empty"
@@ -212,23 +201,13 @@ def _distinctive_target_filter(
 
 
 def _prepare_live_insights(timeline, vector, model, trace, *, previous=None, now=None):
-    path = timeline.root / "dreams.sqlite"
-    if not path.exists():
-        trace["dreams"] = "offline"
-        return None, {}, []
     now = time.time() if now is None else now
     try:
-        with closing(reader(path)) as db:
-            db.row_factory = sqlite3.Row
-            rows = db.execute(
-                f"SELECT rowid, * FROM insights WHERE {CURRENT} ORDER BY rowid DESC",
-                (model, now),
-            ).fetchall()
-            last = db.execute("SELECT status FROM runs ORDER BY started DESC LIMIT 1").fetchone()
-    except sqlite3.Error:
+        rows, last = dao.candidates(timeline.root, model, now)
+    except StorageError:
         trace["dreams"] = "unavailable"
         return None, {}, []
-    trace["dreams"] = last[0] if last else "empty"
+    trace["dreams"] = last or "empty"
     if not rows:
         return [], {}, []
 
@@ -258,7 +237,7 @@ def _prepare_live_insights(timeline, vector, model, trace, *, previous=None, now
         obj_titles = list(dict.fromkeys(titles.get(item.origin, item.label) for item in items))
         valid.append(
             {
-                "id": int(row["rowid"]),
+                "id": row["row_id"],
                 "signature": signature,
                 "conclusion": row["conclusion"],
                 "inferred": bool(row["inferred"]),
@@ -305,16 +284,11 @@ def _select_dual_rrf(timeline, query, vector, valid, titles, *, previous=None):
 
     by_id = {e["id"]: e for e in filtered}
     # Channel 1: BM25 Top-20 over conclusion + associated source titles
-    mem_db = sqlite3.connect(":memory:")
-    mem_db.execute("CREATE VIRTUAL TABLE ins_fts USING fts5(tokens)")
+    mem_db = {}
     for e in filtered:
         bm25_doc = e["conclusion"] + " " + " ".join(e["titles"])
-        mem_db.execute(
-            "INSERT INTO ins_fts(rowid, tokens) VALUES(?, ?)",
-            (e["id"], index_text(bm25_doc, lexicon=lex)),
-        )
+        mem_db[e["id"]] = index_text(bm25_doc, lexicon=lex)
     bm25_hits = bm25_search(mem_db, fts_table="ins_fts", query=query, limit=20, lexicon=lex)
-    mem_db.close()
 
     # Channel 2: Insight vector Top-20 (NumPy cosine over pre-filtered live valid insights)
     vec_map = {e["id"]: e["vector"] for e in filtered}

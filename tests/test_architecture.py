@@ -41,7 +41,7 @@ async def test_routes_and_tool_schemas(tmp_path):
             if "HEAD" in methods:
                 url = path.replace("{trace_id:int}", "1").replace("{fid}", "file")
                 assert (await client.head(url)).status_code == 403, path
-    tools = await make_server(tmp_path / "tools.sqlite", settings={}).list_tools()
+    tools = await make_server(tmp_path, settings={}).list_tools()
     with closing(Timeline(tmp_path)) as t:
         specs = {k: v.args for k, v in web_tools(t, {"TAVILY_DISABLED": True}).items()}
     assert (
@@ -55,19 +55,90 @@ async def test_routes_and_tool_schemas(tmp_path):
     )
 
 
+def check_storage(path, source):
+    prohibited = {"sqlite3", "aiosqlite", "sqlite_vec", "asyncpg", "psycopg"}
+    sql_fragments = {"text", "literal_column", "Table", "TextClause", "table"}
+    execution = {"execute", "executemany", "executescript", "scalars", "scalar"}
+    mutations = {"add", "add_all", "merge", "flush", "delete", "commit", "rollback", "query"}
+    infrastructure = path.parent == ROOT / "assistant/database"
+    storage = path.name in {"do.py", "dao.py"} or infrastructure
+    tree = ast.parse(source)
+    aliases = set()
+    sessions = {"db", "session"}
+    openers = {"session", "async_session"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            imports = [node.module or ""]
+            if (node.module or "").startswith("sqlalchemy"):
+                assert not sql_fragments.intersection(a.name for a in node.names), path
+                aliases.update(a.asname or a.name for a in node.names)
+            if node.module == "assistant.database.session":
+                openers.update(a.asname or a.name for a in node.names if a.name in openers)
+        elif isinstance(node, ast.Import):
+            imports = [a.name for a in node.names]
+            aliases.update(
+                a.asname or "sqlalchemy" for a in node.names if a.name.startswith("sqlalchemy")
+            )
+        else:
+            continue
+        for name in imports:
+            assert name.partition(".")[0] not in prohibited, path
+            assert not name.startswith(
+                ("langgraph.checkpoint.sqlite", "sqlalchemy.dialects.sqlite")
+            ), path
+            if name.startswith(("sqlalchemy", "pgvector")):
+                assert storage, path
+            if path.name == "do.py" and name.startswith(("assistant.", "web.")):
+                assert name == "assistant.database.base", path
+    for node in ast.walk(tree):
+        if isinstance(node, ast.withitem) and isinstance(node.optional_vars, ast.Name):
+            call = node.context_expr
+            if isinstance(call, ast.Call) and ast.unparse(call.func).split(".")[-1] in openers:
+                sessions.add(node.optional_vars.id)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            assert node.attr not in {
+                "__table__",
+                "exec_driver_sql",
+                "raw_connection",
+                "driver_connection",
+            }, path
+            if node.attr in sql_fragments:
+                assert ast.unparse(node.value).split(".")[0] not in aliases, path
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        method = node.func.attr
+        if method in execution:
+            assert not node.args or not isinstance(node.args[0], (ast.Constant, ast.JoinedStr)), (
+                path
+            )
+        if method in execution or method in mutations and ast.unparse(node.func.value) in sessions:
+            assert path.name == "dao.py" or infrastructure, path
+
+
 def test_storage_scope():
-    for package in ("assistant", "web"):
+    for package in ("assistant", "web", "evals"):
         for path in (ROOT / package).rglob("*.py"):
-            if (
-                path.name in {"do.py", "dao.py", "_storage.py"}
-                or path.parent == ROOT / "assistant/database"
-            ):
-                continue
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
-                if isinstance(node, ast.ImportFrom):
-                    assert not (node.module or "").startswith("sqlalchemy"), path
-                elif isinstance(node, ast.Import):
-                    assert not any(n.name.startswith("sqlalchemy") for n in node.names), path
+            check_storage(path, path.read_text(encoding="utf8"))
+
+
+def test_storage_scope_rejects_aliases_and_direct_writes():
+    import pytest
+
+    for name, source in [
+        ("dao.py", "import sqlalchemy as sa\ndb.execute(sa.text('SELECT 1'))"),
+        ("dao.py", "from sqlalchemy import sql as s\ns.literal_column('count(*)')"),
+        ("dao.py", "from sqlalchemy.sql import expression as ex\ndb.execute(ex.text('SELECT 1'))"),
+        ("dao.py", "db.execute('DELETE FROM notes')"),
+        ("routes.py", "db.add(row)"),
+        ("facts.py", "with session(root) as tx: tx.flush()"),
+        (
+            "facts.py",
+            "from assistant.database.session import session as open_db\nwith open_db(root) as tx: tx.add(row)",
+        ),
+    ]:
+        with pytest.raises(AssertionError):
+            check_storage(ROOT / "assistant/memory" / name, source)
 
 
 async def test_event_queue_is_per_instance_and_resyncs_after_overflow(tmp_path, monkeypatch):
@@ -150,12 +221,6 @@ def test_feature_dependencies():
                     if top not in roots:
                         continue
                     assert not (package == "assistant" and top == "web"), (path, target)
-                    if feature != "assistant.subscriptions":
-                        assert target.split(".")[:3] != [
-                            "assistant",
-                            "subscriptions",
-                            "_storage",
-                        ], (path, target)
                     if not rest or target in {"assistant.AssistantError"}:
                         continue
                     dep = rest.split(".")[0]
@@ -165,9 +230,11 @@ def test_feature_dependencies():
                     if (
                         len(target.split(".")) > 2
                         and target.split(".")[2] == "do"
-                        and dest != feature
+                        and path.name != "do.py"
                     ):
-                        assert path.name == "dao.py", (path, target)
+                        assert (
+                            path.name == "dao.py" or path == ROOT / "assistant/database/session.py"
+                        ), (path, target)
                         graph.add(feature, dest + ".do")
                         continue
                     if dest == feature:

@@ -176,7 +176,7 @@ async def test_service_change_isolates_memory_and_cache(remote, monkeypatch, tmp
         return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1, 0]}]})
 
     transport = httpx.MockTransport(service)
-    path = tmp_path / "memory.sqlite"
+    path = tmp_path
     cache = tmp_path / "cache"
     async with embedding_client(transport=transport) as client:
         original = client.identity
@@ -208,7 +208,7 @@ async def test_dimension_change_rolls_back_memory_and_cache(remote, tmp_path):
     def service(request):
         return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1] * width}]})
 
-    path = tmp_path / "memory.sqlite"
+    path = tmp_path
     fact = Fact(action="add", key="时间", scope="通用", value="早上", evidence="早上", labels=[])
     cache = tmp_path / "cache"
     async with embedding_client(transport=httpx.MockTransport(service)) as client:

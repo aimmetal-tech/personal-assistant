@@ -2,10 +2,9 @@
 
 import asyncio
 import json
-import sqlite3
 import subprocess
 import sys
-from contextlib import closing, nullcontext
+from contextlib import AsyncExitStack, closing, nullcontext
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -19,14 +18,20 @@ async def run(mode, base):
     from langchain_core.tools import StructuredTool
 
     if mode == "baseline":
+        # Only the snapshot reader is shared with the old tag's isolated environment.
+        sys.path.append(str(Path(__file__).resolve().parents[1]))
         from assistant.graph import Assistant
         from assistant.timeline import Timeline
 
         from assistant.memory import Memory
+        from migrations.snapshot import logical_kib
     else:
         from assistant.agent.graph import Assistant
         from assistant.conversations.timeline import Timeline
+        from assistant.database.engine import pooled_connections
         from assistant.memory.facts import Memory
+        from evals.dao import storage_kib
+        from evals.timeline_probe import temporary_profile
     from evals.timeline_probe import FixedEmbedding, FixedReply
 
     class Model(FixedReply):
@@ -50,7 +55,12 @@ async def run(mode, base):
     tool = StructuredTool.from_function(coroutine=todo_list).model_copy(
         update={"args_schema": {"type": "object", "properties": {}}}
     )
-    with TemporaryDirectory() as tmp:
+    async with AsyncExitStack() as stack:
+        if mode != "baseline":
+            await stack.enter_async_context(pooled_connections())
+        tmp = stack.enter_context(
+            temporary_profile() if mode != "baseline" else TemporaryDirectory()
+        )
         root = Path(tmp)
         if mode == "on":
             from assistant.inspection import traces as inspector
@@ -58,7 +68,9 @@ async def run(mode, base):
             inspector.configure(root, True)
         with (
             closing(Timeline(root)) as tl,
-            closing(Memory(root / "memory.sqlite", FixedEmbedding())) as mem,
+            closing(
+                Memory(root / "memory.sqlite" if mode == "baseline" else root, FixedEmbedding())
+            ) as mem,
         ):
             app = Assistant(Model(), mem, {"todo_list": tool}, None, timeline=tl)
             results = []
@@ -77,16 +89,17 @@ async def run(mode, base):
                     await app.turn("列出我的待办事项", "web:main", "2026-12-20", source=str(n))
                 latencies.append(1000 * (perf_counter() - start))
                 if n in (100, 500, 1000):
-                    sizes = {}
-                    for path in root.glob("*.sqlite"):
-                        with closing(sqlite3.connect(path)) as db:
-                            sizes[path.stem] = db.execute(
-                                "SELECT page_count*page_size/1024 FROM pragma_page_count(),pragma_page_size()"
-                            ).fetchone()[0]
+                    if mode == "baseline":
+                        sizes = {path.stem: logical_kib(path) for path in root.glob("*.sqlite")}
+                    else:
+                        sizes = storage_kib(root)
                     results.append(
                         {
                             "turns": n,
                             "storage_KiB": sizes,
+                            "storage_basis": "sqlite-pages"
+                            if mode == "baseline"
+                            else "postgresql-row",
                             "median_ms": round(median(latencies), 2),
                             "restore_ms": round(median(restore), 2),
                             "estimated": app.trace["contexts"][-1]["estimated"],
@@ -111,6 +124,8 @@ if __name__ == "__main__":
                     "-o",
                     str(archive),
                     "v0.0.5",
+                    "pyproject.toml",
+                    "uv.lock",
                     "assistant",
                     "web",
                     "evals",
@@ -120,12 +135,21 @@ if __name__ == "__main__":
             with ZipFile(archive) as z:
                 z.extractall(tmp)
             for mode in ("baseline", "off", "on"):
-                subprocess.run(
-                    [
-                        sys.executable,
-                        __file__,
-                        mode,
-                        tmp if mode == "baseline" else str(Path.cwd()),
-                    ],
-                    check=True,
-                )
+                if mode == "baseline":
+                    subprocess.run(
+                        [
+                            "uv",
+                            "run",
+                            "--project",
+                            tmp,
+                            "--locked",
+                            "--no-dev",
+                            "python",
+                            __file__,
+                            mode,
+                            tmp,
+                        ],
+                        check=True,
+                    )
+                else:
+                    subprocess.run([sys.executable, __file__, mode, str(Path.cwd())], check=True)

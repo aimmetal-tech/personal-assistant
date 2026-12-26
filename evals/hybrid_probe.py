@@ -9,29 +9,20 @@ import argparse
 import asyncio
 import hashlib
 import json
-import sqlite3
 import time
-from contextlib import closing
 from dataclasses import dataclass
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 from langchain_core.messages import AIMessage
 
-from assistant.conversations.timeline import Timeline
-from assistant.insights.evidence import Evidence, build_evidence_graph
-from assistant.memory.forgetting import ForgottenFact, process_forget
-from assistant.memory.visibility import load_redactions
+from assistant.memory.forgetting import ForgottenFact, classify_candidates, scan_candidates
 from assistant.models.rerank import RerankResult
 from assistant.retrieval.lexical import chunk_text, exact_identifiers, index_text
 from assistant.retrieval.ranking import (
     bm25_search,
-    ensure_vec_table,
     hybrid_rank,
     rrf_merge,
     terms,
-    vec_pack,
     vec_search,
 )
 
@@ -124,7 +115,7 @@ def _recall_at(ranks: list[int | None], k: int) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Frozen synthetic benchmarks (5 groups + vec0/NumPy + chunking)
+# Frozen synthetic benchmarks (5 groups + NumPy + chunking)
 # ---------------------------------------------------------------------------
 
 
@@ -143,12 +134,11 @@ async def probe_synonym() -> dict:
         ("上午9:00刷题", 2),
         ("Rust 异步分布式", 3),
     ]
-    db = sqlite3.connect(":memory:")
-    db.execute("CREATE VIRTUAL TABLE d_fts USING fts5(tokens)")
+    db = {}
     vecs = {}
     texts = {}
     for did, txt in docs:
-        db.execute("INSERT INTO d_fts(rowid, tokens) VALUES(?, ?)", (did, index_text(txt)))
+        db[did] = index_text(txt)
         vecs[did] = _synth_vec(txt)
         texts[did] = txt
 
@@ -206,7 +196,6 @@ async def probe_synonym() -> dict:
                 "enhanced_rerank_rank": enh_r,
             }
         )
-    db.close()
     return {
         "group": "synonym",
         "cases": details,
@@ -259,27 +248,18 @@ def probe_pseudo_words() -> dict:
         ("动态规划", 4),
     ]
     t0 = time.perf_counter()
-    legacy_db = sqlite3.connect(":memory:")
-    legacy_db.execute("CREATE VIRTUAL TABLE leg_fts USING fts5(tokens)")
-    new_db = sqlite3.connect(":memory:")
-    new_db.execute("CREATE VIRTUAL TABLE new_fts USING fts5(tokens)")
+    from assistant.retrieval.bm25 import Corpus, phrase
+
     lex = {"星港海报", "月白棉纸"}
-    for did, txt in corpus:
-        legacy_db.execute("INSERT INTO leg_fts(rowid, tokens) VALUES(?, ?)", (did, terms(txt)))
-        new_db.execute(
-            "INSERT INTO new_fts(rowid, tokens) VALUES(?, ?)", (did, index_text(txt, lexicon=lex))
-        )
+    legacy = Corpus.from_texts({did: terms(txt) for did, txt in corpus})
+    new_db = {did: index_text(txt, lexicon=lex) for did, txt in corpus}
 
     legacy_fp = 0
     new_fp = 0
     fp_details = []
     for q, trap_id in pseudo_queries:
-        l_match = " OR ".join(f'"{w}"' for w in terms(q).split())
         l_ids = [
-            r[0]
-            for r in legacy_db.execute(
-                "SELECT rowid FROM leg_fts WHERE leg_fts MATCH ?", (l_match,)
-            )
+            rid for rid, _ in legacy.rank([phrase(w) for w in terms(q).split()], None, len(corpus))
         ]
         n_hits = bm25_search(new_db, fts_table="new_fts", query=q, limit=10, lexicon=lex)
         n_ids = [rid for rid, _ in n_hits]
@@ -296,8 +276,6 @@ def probe_pseudo_words() -> dict:
         hits = bm25_search(new_db, fts_table="new_fts", query=q, limit=10, lexicon=lex)
         pos_ranks.append(next((i for i, (rid, _) in enumerate(hits, 1) if rid == target), None))
 
-    legacy_db.close()
-    new_db.close()
     return {
         "group": "pseudo_word",
         "cases": fp_details,
@@ -312,7 +290,7 @@ def probe_pseudo_words() -> dict:
 
 
 async def probe_exact_code_61() -> dict:
-    """Group 3: Known 61-item CS4417 exact-code reproduction + vec0 vs NumPy + chunking MaxSim."""
+    """Group 3: Known 61-item CS4417 exact-code reproduction + NumPy + chunking MaxSim."""
     t0 = time.perf_counter()
     dim = 16
     # Construct 61 items: target #61 has "CS4417 复习" at vector rank #61 (lowest similarity among 61),
@@ -320,9 +298,7 @@ async def probe_exact_code_61() -> dict:
     q_vec = np.zeros(dim, dtype=np.float32)
     q_vec[0] = 1.0
 
-    db = sqlite3.connect(":memory:")
-    db.execute("CREATE VIRTUAL TABLE f_fts USING fts5(tokens)")
-    vec0_ready = ensure_vec_table(db, "f_vec", dim)
+    db = {}
 
     texts: dict[int, str] = {}
     vecs: dict[int, np.ndarray] = {}
@@ -335,9 +311,7 @@ async def probe_exact_code_61() -> dict:
         v[1 + (i % (dim - 1))] = float(np.sqrt(max(1e-6, 1.0 - sim * sim)))
         v = v / np.linalg.norm(v)
         vecs[i] = v
-        db.execute("INSERT INTO f_fts(rowid, tokens) VALUES(?, ?)", (i, index_text(txt)))
-        if vec0_ready:
-            db.execute("INSERT INTO f_vec(rowid, embedding) VALUES(?, ?)", (i, vec_pack(v)))
+        db[i] = index_text(txt)
 
     target_id = 61
     target_txt = "CS4417 复习 偏好安排在周三晚上"
@@ -348,25 +322,12 @@ async def probe_exact_code_61() -> dict:
     tv[dim - 1] = float(np.sqrt(1.0 - target_sim * target_sim))
     tv = tv / np.linalg.norm(tv)
     vecs[target_id] = tv
-    db.execute("INSERT INTO f_fts(rowid, tokens) VALUES(?, ?)", (target_id, index_text(target_txt)))
-    if vec0_ready:
-        db.execute("INSERT INTO f_vec(rowid, embedding) VALUES(?, ?)", (target_id, vec_pack(tv)))
+    db[target_id] = index_text(target_txt)
 
     query = "CS4417 复习"
     eligible = list(texts)
     bm25_hits = bm25_search(db, fts_table="f_fts", query=query, eligible_ids=eligible, limit=50)
-
-    t_vec0 = time.perf_counter()
-    vec0_hits, vec0_deg = vec_search(
-        db,
-        query_vector=q_vec,
-        eligible_ids=eligible,
-        table="f_vec" if vec0_ready else None,
-        vectors_fallback=vecs,
-        limit=50,
-    )
-    vec0_ms = round((time.perf_counter() - t_vec0) * 1000, 3)
-
+    reference = sorted(eligible, key=lambda rid: -float(vecs[rid] @ q_vec))[:50]
     t_np = time.perf_counter()
     np_hits, _ = vec_search(
         db,
@@ -382,10 +343,10 @@ async def probe_exact_code_61() -> dict:
     bm25_target_rank = next(
         (i for i, (rid, _) in enumerate(bm25_hits, 1) if rid == target_id), None
     )
-    vec_target_in_top50 = any(rid == target_id for rid, _ in vec0_hits)
+    vec_target_in_top50 = any(rid == target_id for rid, _ in np_hits)
 
     # Full RRF (untruncated) to confirm standard RRF drops target from BM25 #1 to fused #50.
-    full_rrf = rrf_merge({"bm25": bm25_hits, "vector": vec0_hits}, k=60, limit=None)
+    full_rrf = rrf_merge({"bm25": bm25_hits, "vector": np_hits}, k=60, limit=None)
     std_rrf_rank = next((i for i, c in enumerate(full_rrf, 1) if c.item_id == target_id), None)
 
     q_codes = exact_identifiers(query)
@@ -397,7 +358,7 @@ async def probe_exact_code_61() -> dict:
     std_no_reserve = await hybrid_rank(
         query=query,
         bm25_hits=bm25_hits,
-        vector_hits=vec0_hits,
+        vector_hits=np_hits,
         texts=texts,
         rrf_limit=20,
         final_limit=5,
@@ -409,7 +370,7 @@ async def probe_exact_code_61() -> dict:
     with_reserve_std = await hybrid_rank(
         query=query,
         bm25_hits=bm25_hits,
-        vector_hits=vec0_hits,
+        vector_hits=np_hits,
         texts=texts,
         rrf_limit=20,
         final_limit=5,
@@ -421,7 +382,7 @@ async def probe_exact_code_61() -> dict:
     with_reserve_enh = await hybrid_rank(
         query=query,
         bm25_hits=bm25_hits,
-        vector_hits=vec0_hits,
+        vector_hits=np_hits,
         texts=texts,
         rrf_limit=20,
         final_limit=5,
@@ -441,7 +402,7 @@ async def probe_exact_code_61() -> dict:
     absent_res = await hybrid_rank(
         query=absent_query,
         bm25_hits=bm25_hits,
-        vector_hits=vec0_hits,
+        vector_hits=np_hits,
         texts=texts,
         rrf_limit=20,
         final_limit=5,
@@ -462,7 +423,6 @@ async def probe_exact_code_61() -> dict:
         in max(chunks, key=lambda ch: float(_synth_vec(ch.text) @ _synth_vec("CS4417"))).text
     )
 
-    db.close()
     return {
         "group": "exact_code_61",
         "reproduction": {
@@ -513,13 +473,7 @@ async def probe_exact_code_61() -> dict:
             },
             "absent_code_false_reservations": sum(1 for c in absent_res.fused if c.exact_reserved),
         },
-        "vec0_vs_numpy": {
-            "vec0_loaded": vec0_ready,
-            "vec0_degraded": vec0_deg,
-            "top50_id_parity": [r[0] for r in vec0_hits] == [r[0] for r in np_hits],
-            "vec0_ms": vec0_ms,
-            "numpy_ms": np_ms,
-        },
+        "numpy": {"top50_id_parity": reference == [r[0] for r in np_hits], "numpy_ms": np_ms},
         "chunking_check": {
             "note_len": len(long_note),
             "chunk_count": len(chunks),
@@ -562,12 +516,8 @@ async def probe_adjacent_entity() -> dict:
             [(did, max(0.0, float(q_vec @ _synth_vec(txt)))) for did, txt in docs.items()],
             key=lambda x: -x[1],
         )
-        mem = sqlite3.connect(":memory:")
-        mem.execute("CREATE VIRTUAL TABLE e_fts USING fts5(tokens)")
-        for did, txt in docs.items():
-            mem.execute("INSERT INTO e_fts(rowid, tokens) VALUES(?, ?)", (did, index_text(txt)))
+        mem = {did: index_text(txt) for did, txt in docs.items()}
         bm25_hits = bm25_search(mem, fts_table="e_fts", query=p["query"], limit=20)
-        mem.close()
         res = await hybrid_rank(
             query=p["query"],
             bm25_hits=bm25_hits,
@@ -585,6 +535,8 @@ async def probe_adjacent_entity() -> dict:
         ranks.append(sel_ids.index(1) + 1 if 1 in sel_ids else None)
 
     # Dreams graph check: zero-lexical-overlap vector kNN aggregation + adjacent course non-linking.
+    from assistant.insights.evidence import Evidence, build_evidence_graph
+
     sources = {
         "n1": Evidence("n1", "notes:1", "r1", "刷 LeetCode 背包题记录", "笔记1"),
         "t1": Evidence("t1", "todos:1", "r2", "动态规划复盘", "待办1"),
@@ -631,12 +583,11 @@ async def probe_synonym_forgetting() -> dict:
     legacy_false = sum(1 for rid, _, is_leak in records if not is_leak and rid in legacy_blocked)
 
     # New Line 5: High-recall union (BM25 Top-50 ∪ Vector Top-50, NO RRF truncation) + binary semantic verification
-    mem = sqlite3.connect(":memory:")
-    mem.execute("CREATE VIRTUAL TABLE fg_fts USING fts5(tokens)")
+    mem = {}
     vecs = {}
     id_map = {i: r for i, r in enumerate(records, 1)}
     for i, (_rid, txt, _) in id_map.items():
-        mem.execute("INSERT INTO fg_fts(rowid, tokens) VALUES(?, ?)", (i, index_text(txt)))
+        mem[i] = index_text(txt)
         vecs[i] = _synth_vec(txt)
     bm25_hits = bm25_search(mem, fts_table="fg_fts", query=forgotten, limit=50)
     vec_hits, _ = vec_search(
@@ -647,7 +598,6 @@ async def probe_synonym_forgetting() -> dict:
         limit=50,
         force_numpy=True,
     )
-    mem.close()
 
     class Embeddings:
         identity = "synthetic"
@@ -674,23 +624,18 @@ async def probe_synonym_forgetting() -> dict:
     seen = set()
     client = Embeddings()
     verifier = Verifier()
-    with TemporaryDirectory() as temp:
-        root = Path(temp)
-        with closing(Timeline(root)) as timeline:
-            for rid, txt, _ in records:
-                timeline.add_exchange(rid, "2026-12-24", txt, "")
-        outcome = await process_forget(
-            root,
-            "forget",
-            [ForgottenFact("", "", forgotten, ())],
-            set(),
-            client=client,
-            usage=verifier,
-            require_verification=True,
-        )
-        if outcome["pending"]:
-            raise RuntimeError("遗忘探针未完成核验")
-        new_blocked = load_redactions(root)["redacted_turns"]
+    turns = [
+        {"seq": idx, "source": rid, "payload": text, "request": text, "response": ""}
+        for idx, (rid, text, _) in id_map.items()
+    ]
+    q_vec = (await client.embed([forgotten]))[0]
+    candidates, complete = await scan_candidates(forgotten, q_vec, client, set(), turns, [], [], {})
+    if not complete:
+        raise RuntimeError("遗忘探针未完成向量扫描")
+    decisions = await classify_candidates(
+        [ForgottenFact("", "", forgotten, ())], candidates, usage=verifier
+    )
+    new_blocked = {c.source for c in candidates if decisions[c.cid]}
     union_ids = {i for i, (rid, _, _) in id_map.items() if f"turn:{rid}" in seen}
     union_recall = sum(1 for i in union_ids if id_map[i][2]) / sum(
         1 for _, _, leak in records if leak
@@ -745,7 +690,7 @@ async def run_all() -> dict:
         "groups": {g["group"]: g for g in groups},
         "limitations": [
             "全部五组对照均使用离线合成向量与确定性模拟重排/二分类器，不产生付费模型调用。",
-            "合成实验用于验证分词无伪词、精确专名保留位对抗标准 RRF 跌落、vec0/NumPy 一致性、切块 MaxSim 与遗忘高召回并集架构；真实语义召回率与阈值标定仍需在线接通千问 qwen3.7-text-embedding-flash 与真实重排/聊天模型后复验。",
+            "合成实验用于验证分词无伪词、精确专名保留位对抗标准 RRF 跌落、NumPy 一致性、切块 MaxSim 与遗忘高召回并集架构；真实语义召回率与阈值标定仍需在线接通千问 qwen3.7-text-embedding-flash 与真实重排/聊天模型后复验。",
         ],
     }
 
@@ -766,7 +711,7 @@ def main() -> int:
         if "reproduction" in data:
             print("  reproduction:", json.dumps(data["reproduction"], ensure_ascii=False))
             print("  comparison:", json.dumps(data["comparison"], ensure_ascii=False))
-            print("  vec0_vs_numpy:", json.dumps(data["vec0_vs_numpy"], ensure_ascii=False))
+            print("  numpy:", json.dumps(data["numpy"], ensure_ascii=False))
             print("  chunking:", json.dumps(data["chunking_check"], ensure_ascii=False))
     print("\n[局限说明]")
     for line in report["limitations"]:

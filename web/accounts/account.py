@@ -12,6 +12,7 @@ from assistant.models.settings import (
     UserSettings,
     web_settings,
 )
+from web.accounts import dao
 
 ROOT = Path("/data")
 ENDPOINTS = {
@@ -26,34 +27,29 @@ ENDPOINTS = {
 
 
 class Account:
-    def __init__(self, root, db, uid):
+    def __init__(self, root, uid):
         self.root = root / "users" / uid
-        self.db = db
         self.uid = uid
         self.cipher = Fernet(os.environ["APP_ENCRYPTION_KEY"])
 
     def load(self):
-        blob, enabled = self.db.execute(
-            "SELECT settings,enabled FROM users WHERE id=?", (self.uid,)
-        ).fetchone()
+        blob, enabled = dao.read_settings(self.uid)
         if not blob:
-            return UserSettings()
+            return UserSettings(enabled=bool(enabled))
         record = json.loads(self.cipher.decrypt(blob))
         if record["uid"] != self.uid:
             raise InvalidToken()
         return UserSettings(record["settings"], enabled=bool(enabled))
 
     def enable_worker(self, enabled):
-        with self.db:
-            self.db.execute("UPDATE users SET enabled=? WHERE id=?", (enabled, self.uid))
+        dao.set_enabled(self.uid, enabled)
 
     def runtime(self):
         return web_settings(self.load())
 
     def save(self, settings):
         blob = self.cipher.encrypt(json.dumps({"uid": self.uid, "settings": settings}).encode())
-        with self.db:
-            self.db.execute("UPDATE users SET settings=? WHERE id=?", (blob, self.uid))
+        dao.save_settings(self.uid, blob)
 
 
 class AccountRequests:
@@ -67,9 +63,3 @@ class AccountRequests:
 
 
 PROFILE = Path(".local/profile")
-
-
-def configured_users(db):
-    return [
-        uid for (uid,) in db.execute("SELECT id FROM users WHERE settings IS NOT NULL").fetchall()
-    ]

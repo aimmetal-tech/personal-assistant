@@ -1,14 +1,14 @@
-"""Tests for pure-Python Chinese lexical segmentation, sqlite-vec/NumPy pre-filtering, RRF, and Reranker protocols."""
+"""Tests for Chinese segmentation, pgvector and NumPy pre-filtering, RRF, and reranking."""
 
 import asyncio
 import json
-import sqlite3
 
 import httpx
 import numpy as np
 import pytest
 
 from assistant import AssistantError
+from assistant.database.session import session
 from assistant.inspection import traces as inspector
 from assistant.models.rerank import (
     RerankError,
@@ -18,18 +18,17 @@ from assistant.models.rerank import (
 )
 from assistant.models.settings import UserSettings
 from assistant.network.outbound import PublicTransport
+from assistant.retrieval.dao import store_fact_vector
 from assistant.retrieval.lexical import (
     chunk_text,
     exact_identifiers,
-    fts_match,
     index_text,
     tokenize,
 )
 from assistant.retrieval.ranking import (
-    ensure_vec_table,
+    bm25_search,
     hybrid_rank,
     rrf_merge,
-    vec_pack,
     vec_search,
 )
 
@@ -53,10 +52,8 @@ def test_lexical_eliminates_pseudo_words_and_isolates_account_lexicon():
     assert "t0900" in tokenize("上午9:00刷题") and "t0900" in tokenize("09:00 复习")
 
 
-def test_fts_match_safe_on_hostile_syntax():
-    db = sqlite3.connect(":memory:")
-    db.execute("CREATE VIRTUAL TABLE t USING fts5(tokens)")
-    db.execute("INSERT INTO t(rowid, tokens) VALUES(1, ?)", (index_text("CS4417 算法复习"),))
+def test_hostile_syntax_is_tokenized_as_text():
+    db = {1: index_text("CS4417 算法复习")}
     for hostile in (
         'AND OR NOT NEAR "CS4417" (算法) : * ^ - +',
         '"""',
@@ -64,10 +61,8 @@ def test_fts_match_safe_on_hostile_syntax():
         "SELECT * FROM t; --",
         "!!!???()[]{}",
     ):
-        expr = fts_match(hostile)
-        if expr:
-            db.execute("SELECT rowid FROM t WHERE t MATCH ?", (expr,)).fetchall()
-    db.close()
+        hits = bm25_search(db, fts_table="test", query=hostile)
+        assert bool(hits) == ("CS4417" in hostile)
 
 
 def test_chunk_text_overlap_and_tail_preservation():
@@ -79,44 +74,33 @@ def test_chunk_text_overlap_and_tail_preservation():
     assert "CS4417" not in body[:90]
 
 
-def test_vec_search_prefilters_before_topk_and_numpy_fallback():
-    db = sqlite3.connect(":memory:")
-    dim = 4
-    vec0_ok = ensure_vec_table(db, "v", dim)
+def test_vec_search_prefilters_before_topk_and_numpy_fallback(tmp_path):
     vecs = {
         1: np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),  # closest, will be excluded
         2: np.array([0.9, 0.4359, 0.0, 0.0], dtype=np.float32),
         3: np.array([0.7, 0.7141, 0.0, 0.0], dtype=np.float32),
         4: np.array([0.1, 0.995, 0.0, 0.0], dtype=np.float32),
     }
-    if vec0_ok:
-        for rid, v in vecs.items():
-            db.execute("INSERT INTO v(rowid, embedding) VALUES(?, ?)", (rid, vec_pack(v)))
     q = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
 
     # Pre-filter excludes row 1; Top-2 MUST return [2, 3], NOT just [2] (which global-then-filter would yield).
-    hits_vec0, deg0 = vec_search(
-        db,
-        query_vector=q,
-        eligible_ids=[2, 3, 4],
-        table="v" if vec0_ok else None,
-        vectors_fallback=vecs,
-        limit=2,
-    )
+    with session(tmp_path) as db:
+        for rid, v in vecs.items():
+            store_fact_vector(db, rid, "test", v, "v")
+        hits_pg, deg = vec_search(
+            db, query_vector=q, eligible_ids=[2, 3, 4], table="facts_vec", model="test", limit=2
+        )
     hits_np, _ = vec_search(
-        db,
+        None,
         query_vector=q,
         eligible_ids=[2, 3, 4],
-        table="v",
         vectors_fallback=vecs,
         limit=2,
         force_numpy=True,
     )
-    assert [r[0] for r in hits_vec0] == [2, 3]
-    assert [r[0] for r in hits_np] == [2, 3]
-    if vec0_ok:
-        assert deg0 is None
-    db.close()
+    assert [r[0] for r in hits_pg] == [2, 3]
+    assert deg is None
+    np.testing.assert_allclose(hits_pg, hits_np, atol=1e-6)
 
 
 async def test_cs4417_61_item_exact_reservation_beats_standard_rrf():

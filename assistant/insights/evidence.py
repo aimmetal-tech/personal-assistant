@@ -6,19 +6,20 @@ a 3-way purified evidence graph (structured event_id + cross-origin vector kNN +
 
 from __future__ import annotations
 
-import sqlite3
 from collections import Counter
-from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
 
-from assistant.conversations.timeline import reader, version
-from assistant.memory.visibility import load_redactions
-from assistant.retrieval.indexing import account_lexicon
+from assistant.database.session import session
+from assistant.insights import dao
+from assistant.memory.dao import object_rows
+from assistant.memory.visibility import version, visibility
+from assistant.retrieval.bm25 import Corpus
 from assistant.retrieval.lexical import tokenize
+from assistant.retrieval.projections import account_lexicon
 from assistant.retrieval.ranking import bm25_search
 
 BEIJING = timezone(timedelta(hours=8))
@@ -104,13 +105,6 @@ def connected(left: Evidence, right: Evidence) -> bool:
     return bool(lw & rw)
 
 
-def available(db, table):
-    return (
-        db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
-        is not None
-    )
-
-
 def _object_redacted(redactions: dict, obj_id: str, rev: str) -> bool:
     for bucket in ("redacted_objects", "pending_objects"):
         vers = redactions[bucket].get(obj_id)
@@ -190,8 +184,7 @@ def build_evidence_graph(
             text = text.replace(prefix, "")
         return text
 
-    mem_db = sqlite3.connect(":memory:")
-    mem_db.execute("CREATE VIRTUAL TABLE ev_fts USING fts5(tokens)")
+    documents = {}
     id_to_key = {i: k for i, k in enumerate(keys, 1)}
     doc_tokens: dict[str, set[str]] = {}
     df: Counter[str] = Counter()
@@ -203,7 +196,8 @@ def build_evidence_graph(
         ]
         doc_tokens[k] = set(toks)
         df.update(doc_tokens[k])
-        mem_db.execute("INSERT INTO ev_fts(rowid, tokens) VALUES(?, ?)", (rid, " ".join(toks)))
+        documents[rid] = " ".join(toks)
+    mem_db = Corpus.from_texts(documents)
 
     for rid, u in id_to_key.items():
         q_body = _bm25_body(sources[u])
@@ -220,7 +214,6 @@ def build_evidence_graph(
             added += 1
             if added >= knn:
                 break
-    mem_db.close()
 
     # 4. Purify edges: keep all strong edges; prune conflicting adjacent entities from candidate edges.
     for u, v in strong_edges:
@@ -295,10 +288,13 @@ async def build_evidence_graph_async(
 
 
 def snapshot(root, now, *, titles=None):
+    with session(root) as db:
+        return _snapshot(db, now, titles)
+
+
+def _snapshot(db, now, titles):
     result = {}
-    deadlines = {}
-    origins = set()
-    redactions = load_redactions(root)
+    redactions = visibility(db)
     blocked_turns = redactions["redacted_turns"] | redactions["pending_turns"]
 
     def put(e):
@@ -310,118 +306,81 @@ def snapshot(root, now, *, titles=None):
                     part = replace(e, key=f"{e.key}/{offset}", text=e.text[offset : offset + 700])
                     result[part.key] = part
 
-    path = root / "memory.sqlite"
-    if path.exists():
-        with closing(reader(path)) as db:
-            db.row_factory = sqlite3.Row
-            if available(db, "facts"):
-                origins = {
-                    r[0]
-                    for r in db.execute("""SELECT source FROM processed WHERE revoked=1
-                    UNION SELECT source FROM facts UNION SELECT source FROM repetitions""")
-                }
-                if available(db, "source_expiry"):
-                    deadlines = dict(db.execute("SELECT source,until FROM source_expiry"))
-                if available(db, "task_sources"):
-                    origins.update(row[0] for row in db.execute("SELECT source FROM task_sources"))
-                expiry = (
-                    dict(db.execute("SELECT fact_id,until FROM expiry"))
-                    if available(db, "expiry")
-                    else {}
-                )
-                keys = set()
-                for r in db.execute("""SELECT id,key,scope,value,source FROM facts
-                      WHERE source NOT IN (SELECT source FROM processed WHERE revoked=1) ORDER BY id DESC"""):
-                    key = r["key"], r["scope"]
-                    if key in keys or (r["id"] in expiry and expiry[r["id"]] <= now):
-                        continue
-                    keys.add(key)
-                    # A newly learned explicit value has its own independent evidence.
-                    text, until = " ".join((r["key"], r["scope"], r["value"])), expiry.get(r["id"])
-                    if text and r["source"] not in blocked_turns:
-                        put(
-                            Evidence(
-                                f"fact:{r['id']}",
-                                r["source"],
-                                version(dict(r)),
-                                text,
-                                "偏好「" + r["key"] + "」",
-                                until,
-                            )
-                        )
-    path = root / "checkpoints.sqlite"
-    if path.exists():
-        with closing(reader(path)) as db:
-            db.row_factory = sqlite3.Row
-            if available(db, "web_turns"):
-                rows = db.execute("""SELECT seq,source,request,day FROM web_turns WHERE status='done'
-                    AND source NOT IN (SELECT source FROM web_stale)
-                    AND source NOT IN (SELECT source FROM web_objects)
-                    AND operations='[]' ORDER BY seq""")
-                for r in rows:
-                    raw = r["request"]
-                    if r["source"] in origins or r["source"] in blocked_turns or not raw:
-                        continue
-                    text, until = f"记录日期 {r['day']}。{raw}", deadlines.get(r["source"])
-                    if text and r["source"] not in blocked_turns:
-                        put(
-                            Evidence(
-                                f"web:{r['seq']}",
-                                r["source"],
-                                version(dict(r)),
-                                text,
-                                r["day"] + " 对话",
-                                until,
-                            )
-                        )
-    path = root / "tools.sqlite"
-    if not path.exists():
-        return result
-    with closing(reader(path)) as db:
-        db.row_factory = sqlite3.Row
-        if not available(db, "events"):
-            return result
-        for r in db.execute("SELECT * FROM events ORDER BY id"):
-            key = f"events:{r['id']}"
-            rev = version(dict(r))
-            if titles is not None:
-                titles[key] = r["title"]
-            if _object_redacted(redactions, key, rev):
-                continue
-            start = datetime.fromisoformat(r["day"] + "T" + r["start"]).replace(tzinfo=BEIJING)
-            label = f"{r['day']} 日程「{r['title']}」"
+    origins, deadlines, expiry, facts = dao.fact_sources(db)
+    keys = set()
+    for r in facts:
+        key = r["key"], r["scope"]
+        if key in keys or (r["id"] in expiry and expiry[r["id"]] <= now):
+            continue
+        keys.add(key)
+        # A newly learned explicit value has its own independent evidence.
+        text, until = " ".join((r["key"], r["scope"], r["value"])), expiry.get(r["id"])
+        if text and r["source"] not in blocked_turns:
             put(
                 Evidence(
-                    key,
-                    key,
-                    rev,
-                    f"{label} {r['start']}，{r['minutes']} 分钟",
-                    label,
-                    (start + timedelta(minutes=r["minutes"])).timestamp(),
-                    r["id"],
+                    f"fact:{r['id']}",
+                    r["source"],
+                    version(dict(r)),
+                    text,
+                    "偏好「" + r["key"] + "」",
+                    until,
                 )
             )
-        for r in db.execute(
-            "SELECT * FROM todos WHERE done=0 OR ? ORDER BY id", (titles is not None,)
-        ):
-            key = f"todos:{r['id']}"
-            rev = version(dict(r))
-            if titles is not None:
-                titles[key] = r["title"]
-            if r["done"] or _object_redacted(redactions, key, rev):
-                continue
-            label = f"待办「{r['title']}」"
-            put(Evidence(key, key, rev, f"{label} 尚未完成", label, event=r["event_id"]))
-        for r in db.execute("SELECT * FROM notes ORDER BY id"):
-            origin = f"notes:{r['id']}"
-            rev = version(dict(r))
-            if titles is not None:
-                titles[origin] = r["title"]
-            if _object_redacted(redactions, origin, rev):
-                continue
-            label = f"笔记「{r['title']}」"
-            for offset in range(0, len(r["body"]), 450):
-                text, until = label + " " + r["body"][offset : offset + 450], None
-                if text:
-                    put(Evidence(f"{origin}:{offset}", origin, rev, text, label, until))
+    for r in dao.exchanges(db):
+        raw = r["request"]
+        if r["source"] in origins or r["source"] in blocked_turns or not raw:
+            continue
+        text, until = f"记录日期 {r['day']}。{raw}", deadlines.get(r["source"])
+        if text and r["source"] not in blocked_turns:
+            put(
+                Evidence(
+                    f"web:{r['seq']}",
+                    r["source"],
+                    version(dict(r)),
+                    text,
+                    r["day"] + " 对话",
+                    until,
+                )
+            )
+    for r in object_rows(db, "events"):
+        key = f"events:{r['id']}"
+        rev = version(dict(r))
+        if titles is not None:
+            titles[key] = r["title"]
+        if _object_redacted(redactions, key, rev):
+            continue
+        start = datetime.fromisoformat(r["day"] + "T" + r["start"]).replace(tzinfo=BEIJING)
+        label = f"{r['day']} 日程「{r['title']}」"
+        put(
+            Evidence(
+                key,
+                key,
+                rev,
+                f"{label} {r['start']}，{r['minutes']} 分钟",
+                label,
+                (start + timedelta(minutes=r["minutes"])).timestamp(),
+                r["id"],
+            )
+        )
+    for r in object_rows(db, "todos"):
+        key = f"todos:{r['id']}"
+        rev = version(dict(r))
+        if titles is not None:
+            titles[key] = r["title"]
+        if r["done"] or _object_redacted(redactions, key, rev):
+            continue
+        label = f"待办「{r['title']}」"
+        put(Evidence(key, key, rev, f"{label} 尚未完成", label, event=r["event_id"]))
+    for r in object_rows(db, "notes"):
+        origin = f"notes:{r['id']}"
+        rev = version(dict(r))
+        if titles is not None:
+            titles[origin] = r["title"]
+        if _object_redacted(redactions, origin, rev):
+            continue
+        label = f"笔记「{r['title']}」"
+        for offset in range(0, len(r["body"]), 450):
+            text, until = label + " " + r["body"][offset : offset + 450], None
+            if text:
+                put(Evidence(f"{origin}:{offset}", origin, rev, text, label, until))
     return result

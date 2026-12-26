@@ -657,7 +657,7 @@ def exact_identifiers(text: str, lexicon: Iterable[str] | None = None) -> set[st
 
 
 def tokenize(text: str, lexicon: Iterable[str] | None = None) -> list[str]:
-    """Tokenize Chinese + English + codes + times into clean lexical tokens for FTS5."""
+    """Tokenize Chinese + English + codes + times into clean lexical tokens for BM25."""
     if not text:
         return []
     acct_lex, max_acct = _clean_lexicon(lexicon)
@@ -722,33 +722,8 @@ def tokenize(text: str, lexicon: Iterable[str] | None = None) -> list[str]:
 
 
 def index_text(text: str, lexicon: Iterable[str] | None = None) -> str:
-    """Format tokenized text for storage in an FTS5 column."""
+    """Format tokenized text for storage in a BM25 field."""
     return " ".join(tokenize(text, lexicon=lexicon))
-
-
-def fts_match(
-    query: str,
-    lexicon: Iterable[str] | None = None,
-    *,
-    limit: int = 64,
-    operator: str = "OR",
-) -> str:
-    """Build a safe FTS5 MATCH expression immune to syntax errors and reserved operators."""
-    if not query or not query.strip():
-        return ""
-    tokens = list(dict.fromkeys(tokenize(query, lexicon=lexicon)))[:limit]
-    if not tokens:
-        return ""
-    op = " AND " if operator.upper() == "AND" else " OR "
-    quoted = []
-    for tok in tokens:
-        # Remove control chars and escape quotes for FTS5 literal phrase tokens.
-        clean = "".join(ch for ch in tok if ch.isprintable() and ch not in "\r\n\t")
-        if not clean:
-            continue
-        escaped = clean.replace('"', '""')
-        quoted.append(f'"{escaped}"')
-    return op.join(quoted)
 
 
 @dataclass(frozen=True)

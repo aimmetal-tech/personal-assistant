@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant import AssistantError
 from assistant.context.messages import dump
+from assistant.conversations import dao
 from assistant.conversations.presentation import digest_ref, file_ref
 
 Index = Annotated[int, Field(gt=0, le=2**63 - 1)]
@@ -49,10 +50,7 @@ class PageContext(BaseModel):
 
 
 def locate(t, location, invalid):
-    row = t.db.execute(
-        """SELECT * FROM web_turns WHERE conversation=? AND seq=? AND status='done'""",
-        (t.cid, location.seq),
-    ).fetchone()
+    row = dao.by_seq(t.root, t.cid, location.seq)
     if not row or row["source"] in invalid or (location.role == "user" and not row["request"]):
         return None
     blocked_att = getattr(t, "redacted_attachments", set()) | getattr(
@@ -69,13 +67,10 @@ def locate(t, location, invalid):
 
 def describe(t, location, row, outputs):
     user = location.role == "user"
-    msg = t.db.execute(
-        "SELECT id FROM web_messages WHERE source=? AND role=? ORDER BY position DESC LIMIT 1",
-        (row["source"], "human" if user else "ai"),
-    ).fetchone()
-    ref = {**location.model_dump(), "message_id": msg["id"], "date": row["day"]}
+    mid = dao.message_id(t.root, row["source"], "human" if user else "ai")
+    ref = {**location.model_dump(), "message_id": mid, "date": row["day"]}
     if row["source"].startswith("digest:"):
-        ref.update(digest_ref(row, msg["id"]))
+        ref.update(digest_ref(row, mid))
     else:
         ref.update(tool_name="history_read", excerpt=row["request" if user else "reply"][:80])
         cards = json.loads(row["attachments"]) if user else outputs.get(row["source"], [])
@@ -127,12 +122,9 @@ def snapshot(t, invalid, outputs):
         actions += ["选择名字", "自己取名"]
     if not page.at_latest:
         actions.append("回到最新")
-    first_turn = t.db.execute(
-        "SELECT source FROM web_turns WHERE conversation=? ORDER BY seq ASC LIMIT 1",
-        (t.cid,),
-    ).fetchone()
+    first_turn = dao.first_source(t.root, t.cid)
     blocked_titles = getattr(t, "redacted_titles", set()) | getattr(t, "pending_titles", set())
-    title_hidden = t.cid in blocked_titles or (first_turn is not None and first_turn[0] in invalid)
+    title_hidden = t.cid in blocked_titles or (first_turn is not None and first_turn in invalid)
     result = {
         "conversation_id": t.cid,
         "title": None if title_hidden else t.page_title,

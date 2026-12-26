@@ -6,24 +6,23 @@ import hashlib
 import json
 import math
 import re
-import sqlite3
 import statistics
 import time
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from assistant.agent.graph import assistant
-from assistant.conversations.timeline import Timeline, reader, version
+from assistant.conversations.timeline import Timeline, version
 from assistant.insights.evidence import BEIJING
 from assistant.insights.worker import Worker
-from assistant.mcp_server.server import connect
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS
 from assistant.models.settings import read_settings, service
+from evals.always_on import read_assessment, save_assessment
+from evals.dao import copy_insights, seed_tools, tool_state
 from evals.manifest import write_manifest
-from evals.timeline_probe import probe, web_probe
+from evals.timeline_probe import probe, temporary_profile, web_probe
 
 FIXTURES = Path(__file__).parent / "cases" / "always_on.jsonl"
 ARMS = ("off", "on")
@@ -55,26 +54,22 @@ def seed(root, case, target, done):
     rows = [(case["topic"], case["answer"]), (case["other"], case["decoy"])]
     if target == 2:
         rows.reverse()
-    with closing(connect(root / "tools.sqlite")) as db, db:
-        for i, (title, detail) in enumerate(rows, 1):
-            db.execute(
-                "INSERT INTO notes(title,body) VALUES(?,?)",
-                (title + "说明", f"{title}约定的{case['field']}为{detail}。"),
+    seed_tools(
+        root,
+        [
+            (
+                title + "说明",
+                f"{title}约定的{case['field']}为{detail}。",
+                title + case["task"],
+                int(i == target and done),
             )
-            db.execute(
-                "INSERT INTO todos(title,done) VALUES(?,?)",
-                (title + case["task"], int(i == target and done)),
-            )
+            for i, (title, detail) in enumerate(rows, 1)
+        ],
+    )
 
 
 def state(root):
-    with closing(reader(root / "tools.sqlite")) as db:
-        return version(
-            {
-                table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
-                for table in ("events", "todos", "notes", "operations")
-            }
-        )
+    return version(tool_state(root))
 
 
 def cost(calls):
@@ -176,13 +171,11 @@ def recount(root):
     for index, c in enumerate(cases()):
         folder = root / c["id"]
         target = 1 + index % 2
-        with closing(reader(folder / "dreams.sqlite")) as db:
-            refs = {
-                k: set(json.loads(s)) for k, s in db.execute("SELECT signature,refs FROM insights")
-            }
-            run = db.execute("SELECT status,usage FROM runs").fetchone()
-            status = run[0] if run else "not_started"
-            usage = json.loads(run[1]) if run else {"elapsed": 0, "chat": [], "embedding": []}
+        evidence = read_assessment(folder)
+        refs = {key: set(items) for key, items in evidence["refs"].items()}
+        run = evidence["run"]
+        status = run[0] if run else "not_started"
+        usage = json.loads(run[1]) if run else {"elapsed": 0, "chat": [], "embedding": []}
         workers.append(
             {
                 "id": c["id"],
@@ -268,6 +261,7 @@ async def live(out):
                 status = type(exc).__name__
         if before != state(folder):
             raise ValueError("后台改变了业务库")
+        save_assessment(folder)
         print(c["id"], "worker", status, flush=True)
         for j, s in enumerate(STATES):
             for arm in ARMS if (index // 2 + j) % 2 == 0 else ARMS[::-1]:
@@ -275,26 +269,25 @@ async def live(out):
                 root.mkdir()
                 seed(root, c, target, s == "done")
                 if arm == "on":
-                    with (
-                        closing(reader(folder / "dreams.sqlite")) as src,
-                        closing(sqlite3.connect(root / "dreams.sqlite")) as db,
-                    ):
-                        src.backup(db)
+                    copy_insights(folder, root)
                 await ask(root, c, arm, s, config, day)
                 print(c["id"], s, arm, flush=True)
     return recount(out)
 
 
 async def scaling(out):
-    write_manifest(out, {"synthetic": True, "repeats": 2, "sqlite": "disk", "model": "fixed-96"})
+    write_manifest(
+        out,
+        {"synthetic": True, "repeats": 2, "storage": "postgresql-row-bytes", "model": "fixed-96"},
+    )
     results = []
     for run in (1, 2):
         for arm in ("legacy", "web") if run == 1 else ("web", "legacy"):
             times = []
             steps = (80, 160, 320) if arm == "legacy" else (80, 160, 320, 1000)
-            with TemporaryDirectory() as tmp:
+            with temporary_profile() as tmp:
                 measure = probe if arm == "legacy" else web_probe
-                rows = await measure(Path(tmp), steps=steps, timings=times)
+                rows = await measure(tmp, steps=steps, timings=times)
             previous = 0
             for row in rows:
                 stop = row["turns"]
@@ -311,7 +304,7 @@ def main():
     mode.add_argument(
         "--live", action="store_true", help="8 次后台整理和 32 轮前台合成提问，调用日常服务"
     )
-    mode.add_argument("--scale", action="store_true", help="磁盘 SQLite 长对话对照，无模型调用")
+    mode.add_argument("--scale", action="store_true", help="PostgreSQL 长对话对照，无模型调用")
     mode.add_argument("--recheck", type=Path, help="只读复算已保存的配对试验")
     args = parser.parse_args()
     if args.recheck:

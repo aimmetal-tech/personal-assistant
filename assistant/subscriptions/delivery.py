@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import sqlite3
 from contextlib import AsyncExitStack, closing, suppress
 from datetime import datetime, timedelta
 from uuid import uuid4
@@ -13,13 +12,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from assistant import AssistantError
 from assistant.conversations.timeline import Timeline
 from assistant.database import StorageError
+from assistant.database.session import async_session, session
 from assistant.inspection import traces as inspector
 from assistant.memory.facts import Memory
-from assistant.memory.visibility import load_redactions
 from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
-from assistant.retrieval.indexing import account_lexicon, get_meta
-from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_search, vec_unpack
+from assistant.retrieval import dao as indexes
+from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_search
 from assistant.subscriptions import catalog as feeds
 from assistant.subscriptions import dao
 
@@ -143,144 +142,107 @@ def _interest_query(fields, focus):
     return " ".join(p.strip() for p in parts if p and p.strip())
 
 
+def _interest_hits(db, memory, query):
+    rows = memory.eligible_facts(db)
+    if not rows:
+        return {}, []
+    hits = bm25_search(
+        db,
+        fts_table="facts_fts",
+        query=query,
+        eligible_ids=list(rows),
+        limit=15,
+        lexicon=indexes.lexicon(db),
+    )
+    return rows, hits
+
+
 def interests(root, fields, focus):
-    """Synchronous BM25-only interest lookup over active key + scope + value (Top-4, no Reranker)."""
-    path = root / "memory.sqlite"
-    if not path.exists():
-        return fields
-    query = _interest_query(fields, focus)
-    red = load_redactions(root)
-    blocked = red["redacted_turns"] | red["pending_turns"]
-    with closing(Memory(path, None, allow_migration=True)) as memory:
-        revoked = memory.revoked_sources() | blocked
-        active = {fid: row for fid, row in memory.active().items() if row["source"] not in revoked}
-        if not active:
-            return fields
-        lex = account_lexicon(root)
-        bm25_hits = bm25_search(
-            memory.db,
-            fts_table="facts_fts",
-            query=query,
-            eligible_ids=list(active),
-            limit=15,
-            lexicon=lex,
+    """Synchronous lexical interest lookup used by offline projections."""
+    with session(root) as db:
+        active, hits = _interest_hits(
+            db, Memory(root, None, allow_migration=True), _interest_query(fields, focus)
         )
-        matches = [active[fid]["value"][:180] for fid, _ in bm25_hits[:4]]
+        matches = [active[fid]["value"][:180] for fid, _ in hits[:4]]
     return {**fields, "interests": matches} if matches else fields
 
 
 async def interests_async(root, fields, focus, *, client=None):
-    """Line 7: Dual-channel (BM25 Top-15 ∪ Vector Top-15 -> RRF Top-4) over active key+scope+value; BM25 Top-4 on outage, no Reranker."""
-    path = root / "memory.sqlite"
-    if not path.exists():
-        return fields
+    """Line 7: BM25 and vector Top-15, RRF Top-4; fall back to lexical results on model outage."""
     query = _interest_query(fields, focus)
-    red = load_redactions(root)
-    blocked = red["redacted_turns"] | red["pending_turns"]
-    with closing(Memory(path, client, allow_migration=True)) as memory:
-        revoked = memory.revoked_sources() | blocked
-        active = {fid: row for fid, row in memory.active().items() if row["source"] not in revoked}
-        if not active:
-            return fields
-        lex = account_lexicon(root)
-        bm25_hits = bm25_search(
-            memory.db,
-            fts_table="facts_fts",
-            query=query,
-            eligible_ids=list(active),
-            limit=15,
-            lexicon=lex,
-        )
-        vec_hits = []
-        vec_ok = False
-        degraded = None
-        if client is not None:
-            try:
-                q_vec = (await client.embed([query]))[0]
-                dim = int(q_vec.size)
-                vec_map = {}
-                for fid, blob in memory.db.execute(
-                    "SELECT fact_id, embedding FROM fact_vectors WHERE model=? AND dim=?",
-                    (client.identity, dim),
-                ):
-                    if int(fid) in active and len(blob) == dim * 4:
-                        vec_map[int(fid)] = vec_unpack(blob)
-                for fid, row in active.items():
-                    if (
-                        fid not in vec_map
-                        and row["model"] == client.identity
-                        and len(row["embedding"]) == dim * 4
-                    ):
-                        vec_map[fid] = vec_unpack(row["embedding"])
+    memory = Memory(root, client, allow_migration=True)
+    async with async_session(root) as db:
+        active, bm25_hits = await db.run_sync(_interest_hits, memory, query)
+    if not active:
+        return fields
+    vec_hits = []
+    vec_ok = False
+    degraded = "embedding_unavailable"
+    if client is not None:
+        try:
+            q_vec = (await client.embed([query]))[0]
+            async with async_session(root) as db:
+                vec_map = await db.run_sync(memory.compatible_vectors, active, q_vec)
                 if vec_map:
-                    active_model = get_meta(memory.db, "active_model")
-                    active_dim = get_meta(memory.db, "active_dim")
-                    use_vec0 = (
-                        active_model == client.identity
-                        and active_dim == str(dim)
-                        and len(vec_map) == len(active)
-                    )
-                    vec_hits, degraded = vec_search(
-                        memory.db,
+                    vec_hits, degraded = await db.run_sync(
+                        vec_search,
                         query_vector=q_vec,
                         eligible_ids=list(vec_map),
-                        table="facts_vec" if use_vec0 else None,
+                        table="facts_vec",
+                        model=client.identity,
                         vectors_fallback=vec_map,
                         limit=15,
                     )
-                    # Filter very low-similarity noise so unrelated facts aren't pulled into digests.
                     vec_hits = [(fid, sim) for fid, sim in vec_hits if sim >= 0.35]
                     vec_ok = True
                 else:
                     degraded = "index_backfilling"
-            except (
-                AssistantError,
-                ValueError,
-                TypeError,
-                RuntimeError,
-                sqlite3.Error,
-                httpx.HTTPError,
-                OSError,
-            ):
-                degraded = "embedding_unavailable"
-        else:
+        except (
+            AssistantError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+            StorageError,
+            httpx.HTTPError,
+            OSError,
+        ):
             degraded = "embedding_unavailable"
+    if vec_ok:
+        channels = {}
+        if bm25_hits:
+            channels["bm25"] = bm25_hits
+        if vec_hits:
+            channels["vector"] = vec_hits
+        fused = rrf_merge(channels, k=60, limit=4)
+        selected_ids = [c.item_id for c in fused]
+    else:
+        fused = rrf_merge({"bm25": bm25_hits}, k=60, limit=4) if bm25_hits else []
+        selected_ids = [fid for fid, _ in bm25_hits[:4]]
 
-        if vec_ok:
-            channels = {}
-            if bm25_hits:
-                channels["bm25"] = bm25_hits
-            if vec_hits:
-                channels["vector"] = vec_hits
-            fused = rrf_merge(channels, k=60, limit=4)
-            selected_ids = [c.item_id for c in fused]
-        else:
-            fused = rrf_merge({"bm25": bm25_hits}, k=60, limit=4) if bm25_hits else []
-            selected_ids = [fid for fid, _ in bm25_hits[:4]]
-
-        inspector.record(
-            {
-                "stage": "retrieval",
-                "lane": "digests_interests",
-                "mode": "standard" if vec_ok else "lexical_fallback",
-                "degraded": degraded,
-                "selected_count": len(selected_ids),
-                "candidates": [
-                    {
-                        "id": c.item_id,
-                        "bm25_rank": c.bm25_rank,
-                        "vector_rank": c.vector_rank,
-                        "rrf": round(c.rrf_score, 6),
-                        "vector": round(c.vector_score, 4),
-                        "rerank": None,
-                        "selected": c.item_id in selected_ids,
-                    }
-                    for c in fused
-                ],
-            }
-        )
-        live = memory.active()
-        matches = [live[fid]["value"][:180] for fid in selected_ids if fid in live]
+    inspector.record(
+        {
+            "stage": "retrieval",
+            "lane": "digests_interests",
+            "mode": "standard" if vec_ok else "lexical_fallback",
+            "degraded": degraded,
+            "selected_count": len(selected_ids),
+            "candidates": [
+                {
+                    "id": c.item_id,
+                    "bm25_rank": c.bm25_rank,
+                    "vector_rank": c.vector_rank,
+                    "rrf": round(c.rrf_score, 6),
+                    "vector": round(c.vector_score, 4),
+                    "rerank": None,
+                    "selected": c.item_id in selected_ids,
+                }
+                for c in fused
+            ],
+        }
+    )
+    async with async_session(root) as db:
+        live = await db.run_sync(memory.eligible_facts)
+    matches = [live[fid]["value"][:180] for fid in selected_ids if fid in live]
     return {**fields, "interests": matches} if matches else fields
 
 

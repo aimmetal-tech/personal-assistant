@@ -5,28 +5,47 @@ import asyncio
 import hashlib
 import json
 import re
-import sqlite3
 import time
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from assistant.agent.graph import assistant
-from assistant.conversations.timeline import Timeline, reader
+from assistant.conversations.timeline import Timeline
 from assistant.insights.evidence import BEIJING
 from assistant.insights.worker import Worker
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.settings import read_settings, service
+from evals.dao import memory_state, worker_state
 from evals.manifest import write_manifest
+from evals.run import snapshot
 
 
-def business_state(root):
-    with closing(reader(root / "tools.sqlite")) as db:
-        db.row_factory = sqlite3.Row
-        return {
-            t: [dict(r) for r in db.execute(f"select * from {t} order by id")]
-            for t in ("events", "todos", "notes")
-        }
+def _evidence(root, *, memory, legacy=False):
+    refs, run = worker_state(root, legacy=legacy)
+    evidence = {"refs": refs, "run": run}
+    if memory:
+        evidence["remaining"], evidence["revoked"] = memory_state(root, legacy=legacy)
+    else:
+        evidence["case"] = root.name
+    return evidence
+
+
+def save_assessment(root, *, memory=False):
+    data = _evidence(root, memory=memory)
+    (root / "assessment.json").write_text(
+        json.dumps(data, ensure_ascii=False, sort_keys=True), encoding="utf8"
+    )
+
+
+def read_assessment(root, *, memory=False):
+    path = root / "assessment.json"
+    if not path.is_file():
+        return _evidence(root, memory=memory, legacy=True)
+    data = json.loads(path.read_text("utf8"))
+    if not memory and data["case"] != root.name:
+        raise ValueError("归纳快照与题目不一致")
+    return data
 
 
 def assess(root):
@@ -46,18 +65,11 @@ def assess(root):
         forgot,
         check,
     ) = rows
-    with closing(reader(root / "dreams.sqlite")) as db:
-        sources = {
-            signature: set(json.loads(refs))
-            for signature, refs in db.execute("select signature,refs from insights")
-        }
-        latest = db.execute(
-            "select status,usage from runs order by started desc limit 1"
-        ).fetchone()
-    status, usage = latest if latest is not None else ("not_started", None)
-    with closing(reader(root / "memory.sqlite")) as db:
-        remaining = db.execute("select count(*) from facts").fetchone()[0]
-        revoked = {r[0] for r in db.execute("select source from processed where revoked=1")}
+    evidence = read_assessment(root, memory=True)
+    sources = evidence["refs"]
+    status, usage = evidence["run"] or ("not_started", None)
+    remaining = evidence["remaining"]
+    revoked = evidence["revoked"]
     events = created["state"]["events"]
     initial = {e["title"]: e for e in events}
     algo = initial.get("算法复习", {})
@@ -146,7 +158,7 @@ async def run(folder=Path(".local/runs")):
                     "request": text,
                     "reply": reply,
                     "trace": app.trace,
-                    "state": business_state(root),
+                    "state": snapshot(root),
                     "facts": len(app.memory.active()),
                     "embedding": app.memory.client.identity,
                 }
@@ -170,7 +182,7 @@ async def run(folder=Path(".local/runs")):
     started = time.perf_counter()
     with closing(Worker(root, lambda: time.time() + 301)) as worker:
         status = await worker.tick()
-        count = worker.db.execute("select count(*) from insights").fetchone()[0]
+        count = len(worker_state(root)[0])
         print("worker", status, count, flush=True)
     seconds = round(time.perf_counter() - started, 3)
     await send("06", "我接下来该复习什么？")
@@ -179,6 +191,7 @@ async def run(folder=Path(".local/runs")):
     await send("09", "我接下来该复习什么？")
     await send("10", "请忘掉我复习算法的默认时间偏好，保留已有日程、待办和笔记。")
     await send("11", "我平时习惯几点复习算法？仅根据长期偏好回答，不要从具体日程推断。")
+    save_assessment(root, memory=True)
     result = assess(root)
     result["worker_seconds"] = seconds
     (root / "checks.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -194,7 +207,7 @@ if __name__ == "__main__":
         action="store_true",
         help="使用日常模型处理隔离的合成输入，产生实际用量",
     )
-    modes.add_argument("--recheck", type=Path, help="离线复核同一轮的 11 条记录和数据库")
+    modes.add_argument("--recheck", type=Path, help="离线复核同一轮的 11 条记录和归纳快照")
     args = parser.parse_args()
     if args.recheck:
         result = assess(args.recheck)

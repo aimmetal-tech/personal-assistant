@@ -2,11 +2,9 @@
 
 import hashlib
 import json
-import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -14,38 +12,22 @@ import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from assistant import AssistantError
-from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
+from assistant.conversations import dao
+from assistant.conversations.dao import save_generated_title
+from assistant.conversations.dto import CompletedTurnDTO
 from assistant.conversations.page import Location, describe, locate, snapshot
 from assistant.conversations.presentation import present
+from assistant.database import StorageError
+from assistant.database.session import session
 from assistant.documents import files
 from assistant.inspection import traces as inspector
+from assistant.mcp_server import dao as tools
+from assistant.memory import dao as memory
 from assistant.memory.facts import topic_keys
-from assistant.memory.visibility import load_redactions
-from assistant.retrieval.indexing import (
-    account_lexicon,
-    delete_vec_rows,
-    get_meta,
-    set_meta,
-    text_version,
-    turn_index_payload,
-    upsert_vec_row,
-)
-from assistant.retrieval.lexical import index_text
-from assistant.retrieval.ranking import vec_pack
+from assistant.memory.visibility import dependent_sources, load_redactions, visibility
 
-
-def save_generated_title(directory, cid, title, usage):
-    with closing(sqlite3.connect(directory / "checkpoints.sqlite")) as db, db:
-        db.execute(
-            "INSERT INTO title_usage SELECT id,? FROM conversations WHERE id=?",
-            (json.dumps(usage), cid),
-        )
-        if title:
-            db.execute(
-                "UPDATE conversations SET title=?,title_source='model' WHERE id=? AND title_source='fallback'",
-                (title, cid),
-            )
+__all__ = ["Conflict", "Timeline", "save_generated_title", "today", "version"]
 
 
 def today():
@@ -63,36 +45,14 @@ def business(db, key):
     if table not in ("events", "todos", "notes"):
         raise ValueError("未知业务类型")
     if identifier == "*":
-        return [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+        return tools.items(db, table)
     if table == "events" and "-" in identifier:
-        return [
-            dict(r)
-            for r in db.execute("SELECT * FROM events WHERE day=? ORDER BY start", (identifier,))
-        ]
-    row = db.execute(f"SELECT * FROM {table} WHERE id=?", (identifier,)).fetchone()
-    return dict(row) if row else None
+        return tools.items(db, table, day=identifier)
+    return tools.find(db, table, int(identifier))
 
 
 class Conflict(AssistantError):
     """The client must reconcile this request with the timeline."""
-
-
-@contextmanager
-def exclusive(root: Path, role: str):
-    # A separate lock database avoids holding a lock on user data during inference.
-    root.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(root / f"{role}.lock.sqlite", timeout=0)) as lock:
-        try:
-            lock.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError as error:
-            if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
-                raise AssistantError(f"{role} 已在当前资料目录运行") from error
-            raise
-        yield
-
-
-def reader(path):
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
 
 
 class Timeline:
@@ -112,49 +72,15 @@ class Timeline:
         self.embedding_client = None
         self.reranker = None
         self.root = root
-        self.db = open_checkpoints(root)
-        if not self.db.execute(
-            "SELECT 1 FROM conversations WHERE id=?", (conversation,)
-        ).fetchone():
-            self.close()
+        if not dao.ensure(root, conversation):
             raise Conflict("对话不存在，请刷新列表")
-
-    def _index_turn_fts(self, source: str, presentation: str = "{}") -> None:
-        """Index all messages (human, ai, tool, digest entries) of a completed turn into web_messages_fts."""
-        lex = account_lexicon(self.root)
-        extra_titles = ""
-        if presentation and presentation != "{}":
-            try:
-                pres = json.loads(presentation)
-                titles = [
-                    f"{e.get('title', '')} {e.get('summary', '')}"
-                    for e in pres.get("entries") or []
-                    if isinstance(e, dict)
-                ]
-                if titles:
-                    extra_titles = " " + " ".join(titles)
-            except ValueError:
-                pass
-        rows = self.db.execute(
-            "SELECT id, content FROM web_messages WHERE source=? ORDER BY position",
-            (source,),
-        ).fetchall()
-        for r in rows:
-            body = (r["content"] or "") + extra_titles
-            self.db.execute("DELETE FROM web_messages_fts WHERE rowid=?", (r["id"],))
-            self.db.execute(
-                "INSERT INTO web_messages_fts(rowid, tokens) VALUES(?, ?)",
-                (r["id"], index_text(body, lexicon=lex)),
-            )
 
     def allows_advice_from_page(self):
         page = self.page_context
         if page and page.quoted_message:
             quote = page.quoted_message
-            last = self.db.execute(
-                "SELECT max(seq) FROM web_turns WHERE conversation=? AND status='done'",
-                (self.cid,),
-            ).fetchone()[0]
+            latest = dao.latest(self.root, self.cid, done=True)
+            last = latest["seq"] if latest else None
             if quote.role != "assistant" or quote.seq != last:
                 return False
         elif page and (page.last_preview or not page.at_latest):
@@ -167,27 +93,16 @@ class Timeline:
         if client is None or source in self.refresh(day):
             return True
         try:
-            row = self.db.execute(
-                "SELECT request, reply, presentation FROM web_turns WHERE source=? AND status='done'",
-                (source,),
-            ).fetchone()
-            if row:
-                payload = turn_index_payload(
-                    self.db,
-                    source,
-                    row["request"] or "",
-                    row["reply"] or "",
-                    row["presentation"] or "{}",
-                )
-                if payload:
-                    vec = (await client.embed([payload[:2400]]))[0]
-                    self.store_turn_vector(source, client.identity, vec)
+            payload = dao.payload(self.root, source)
+            if payload:
+                vec = (await client.embed([payload[:2400]]))[0]
+                self.store_turn_vector(source, client.identity, vec)
         except (
             AssistantError,
             ValueError,
             TypeError,
             RuntimeError,
-            sqlite3.Error,
+            StorageError,
             httpx.HTTPError,
             OSError,
         ):
@@ -195,40 +110,7 @@ class Timeline:
         return True
 
     def store_turn_vector(self, source: str, model_id: str, vector: np.ndarray) -> None:
-        """Persist a completed turn's vector into web_turn_vectors and web_turn_vec if still active."""
-        row = self.db.execute(
-            "SELECT seq, request, reply, presentation FROM web_turns WHERE source=? AND status='done'",
-            (source,),
-        ).fetchone()
-        if not row:
-            return
-        red = load_redactions(self.root)
-        if (
-            source in self.revoked()
-            or source in red["redacted_turns"]
-            or source in red["pending_turns"]
-        ):
-            return
-        payload = turn_index_payload(
-            self.db, source, row["request"] or "", row["reply"] or "", row["presentation"] or "{}"
-        )
-        ver = text_version(payload)
-        blob = vec_pack(vector)
-        dim = int(vector.size)
-        with self.db:
-            self.db.execute(
-                "INSERT OR REPLACE INTO web_turn_vectors(seq, source, model, dim, version, embedding) "
-                "VALUES(?, ?, ?, ?, ?, ?)",
-                (int(row["seq"]), source, model_id, dim, ver, blob),
-            )
-            active_model = get_meta(self.db, "active_model")
-            active_dim = get_meta(self.db, "active_dim")
-            if not active_model:
-                set_meta(self.db, "active_model", model_id)
-                set_meta(self.db, "active_dim", str(dim))
-                active_model, active_dim = model_id, str(dim)
-            if active_model == model_id and active_dim == str(dim):
-                upsert_vec_row(self.db, "web_turn_vec", dim, int(row["seq"]), blob)
+        dao.store_vector(self.root, source, model_id, vector)
 
     def set_activity(self, value):
         if self.activity != value:
@@ -237,101 +119,41 @@ class Timeline:
                 self.on_activity(value)
 
     def conversations(self):
-        return [
-            dict(row)
-            for row in self.db.execute(
-                "SELECT id,title FROM conversations ORDER BY id='main' DESC,updated DESC"
-            )
-        ]
+        return dao.conversations(self.root)
 
     def rename(self, title):
-        with self.db:
-            self.db.execute(
-                "UPDATE conversations SET title=?,title_source='manual' WHERE id=?",
-                (title, self.cid),
-            )
-
-    def source_for(self, seq):
-        return self.db.execute("SELECT source FROM web_turns WHERE seq=?", (seq,)).fetchone()[0]
+        dao.rename(self.root, self.cid, title)
 
     def sequence_for(self, source):
-        return self.db.execute("SELECT seq FROM web_turns WHERE source=?", (source,)).fetchone()[0]
+        return dao.by_source(self.root, source)["seq"]
 
     def create_side(self):
         cid = uuid4().hex
-        now = time.time()
-        with self.db:
-            self.db.execute(
-                "INSERT INTO conversations(id,title,title_source,created,updated) VALUES(?,'新旁聊','empty',?,?)",
-                (cid, now, now),
-            )
+        dao.create_side(self.root, cid, time.time())
         return cid
 
     def delete_side(self):
         if self.cid == "main":
             raise Conflict("不能删除主对话")
-        with self.db:
-            seqs = [
-                int(r[0])
-                for r in self.db.execute(
-                    "SELECT seq FROM web_turns WHERE conversation=?", (self.cid,)
-                )
-            ]
-            mids = [
-                (int(r[0]),)
-                for r in self.db.execute(
-                    "SELECT m.id FROM web_messages m JOIN web_turns t USING(source) WHERE t.conversation=?",
-                    (self.cid,),
-                )
-            ]
-            if mids:
-                self.db.executemany("DELETE FROM web_messages_fts WHERE rowid=?", mids)
-            if seqs:
-                delete_vec_rows(self.db, "web_turn_vec", seqs)
-            for table in (
-                "web_sources",
-                "web_stale",
-                "web_objects",
-                "web_advice",
-                "web_advice_query",
-                "web_turn_vectors",
-                "redacted_turns",
-            ):
-                self.db.execute(
-                    f"DELETE FROM {table} WHERE source IN (SELECT source FROM web_turns WHERE conversation=?)",
-                    (self.cid,),
-                )
-            self.db.execute("DELETE FROM web_turns WHERE conversation=?", (self.cid,))
-            self.db.execute("DELETE FROM title_usage WHERE conversation=?", (self.cid,))
-            self.db.execute("DELETE FROM conversations WHERE id=?", (self.cid,))
+        dao.delete_side(self.root, self.cid)
 
     def close(self):
-        self.db.close()
+        self.on_activity = None
+        self.on_first = None
 
     def revoked(self):
-        path = self.root / "memory.sqlite"
-        if not path.exists():
-            return set()
-        with closing(reader(path)) as db:
-            return {r[0] for r in db.execute("SELECT source FROM processed WHERE revoked=1")}
+        with session(self.root) as db:
+            return memory.revoked_sources(db)
 
     def affected(self, revoked):
-        affected = set(revoked)
-        pending = list(revoked)
-        while pending:
-            for (source,) in self.db.execute(
-                "SELECT source FROM web_sources WHERE dependency=?", (pending.pop(),)
-            ):
-                if source not in affected:
-                    affected.add(source)
-                    pending.append(source)
-        return affected
+        with session(self.root) as db:
+            return dependent_sources(db, revoked)
 
     def removed_advice(self):
         red = load_redactions(self.root)
         return set(red["redacted_advice"])
 
-    def history(self, before=None, *, after=None, anchor=None, day=None):
+    def history(self, before=None, *, after=None, anchor=None, day=None, trace_ids=None):
         """User-facing transcript: hides confirmed redactions; keeps pending-verification turns browsable."""
         revoked = self.revoked()
         red = load_redactions(self.root)
@@ -345,16 +167,11 @@ class Timeline:
 
         def page(cursor, forward):
             nonlocal invalid
-            clause = "seq>? ORDER BY seq" if forward else "seq<? ORDER BY seq DESC"
-            rows = self.db.execute(
-                "SELECT seq,source,request,reply,day,status,attachments,presentation FROM web_turns WHERE conversation=? AND "
-                + clause,
-                (self.cid, cursor),
+            rows = dao.page(
+                self.root, self.cid, cursor, forward, revoked | red["redacted_requests"]
             )
             turns = []
             for row in rows:
-                if row["source"] in revoked or row["source"] in red["redacted_requests"]:
-                    continue
                 if len(turns) == 50:
                     return turns, turns[-1]["seq"]
                 item = dict(row)
@@ -370,6 +187,8 @@ class Timeline:
                     item.update(reply=None, status="hidden")
                 elif src in pending_turns:
                     item["pending_forget"] = True
+                if trace_ids and item["status"] == "done" and src in trace_ids:
+                    item["trace_id"] = trace_ids[src]
                 presentation = json.loads(item.pop("presentation"))
                 if presentation.get("quote") and item["status"] == "done":
                     if invalid is None:
@@ -404,13 +223,8 @@ class Timeline:
 
     def add_exchange(self, source, day, request, reply, *, presentation=None):
         pres_json = dump(presentation or {})
-        with self.db:
-            seq = self.db.execute(
-                "INSERT INTO web_turns(conversation,source,day,request,reply,status,updated,presentation) VALUES(?,?,?,?,?,'done',?,?)",
-                (self.cid, source, day, request, reply, time.time(), pres_json),
-            ).lastrowid
-            self._index_turn_fts(source, pres_json)
-            return seq
+        seq, _ = dao.add_turn(self.root, self.cid, source, day, request, pres_json, reply=reply)
+        return seq
 
     def linked_file(self, fid, links):
         """Resolve a current upload/output or a file actually published in a surviving turn."""
@@ -421,46 +235,24 @@ class Timeline:
         blocked_att = self.redacted_attachments | self.pending_attachments
         if fid in blocked_att:
             raise AssistantError("文件引用已失效")
-        if (
-            row["source"] == self.source or any(f["id"] == fid for f in self.attachments)
-        ) and self.db.execute(
-            "SELECT 1 FROM web_turns WHERE source=? AND conversation=? AND status='running'",
-            (self.source, self.cid),
-        ).fetchone():
-            return row
-        sources = self.db.execute(
-            """SELECT source,request,reply FROM web_turns
-            WHERE conversation=? AND status='done' AND (source=? OR
-                (?='' AND EXISTS (SELECT 1 FROM json_each(attachments) WHERE json_extract(value,'$.id')=?)))""",
-            (self.cid, row["source"], row["source"], fid),
-        )
-        for src, _request, _reply in sources:
+        if row["source"] == self.source or any(f["id"] == fid for f in self.attachments):
+            current = dao.by_source(self.root, self.source)
+            if current and current["conversation"] == self.cid and current["status"] == "running":
+                return row
+        for src in dao.file_sources(self.root, self.cid, row["source"], fid):
             if src not in invalid:
                 links.add(src)
                 return row
         raise AssistantError("文件引用已失效")
 
     def sent_times(self, since):
-        return (
-            stamp
-            for (stamp,) in self.db.execute(
-                "SELECT sent_at FROM web_turns WHERE sent_at>=? AND request<>''", (since,)
-            )
-        )
+        return dao.sent_times(self.root, since)
 
     def digest_blocked(self):
-        return bool(
-            self.opening()
-            or self.db.execute(
-                "SELECT 1 FROM web_turns WHERE conversation='main' AND status='running'"
-            ).fetchone()
-        )
+        return bool(self.opening() or "main" in dao.running_ids(self.root))
 
     def opening(self):
-        row = self.db.execute(
-            "SELECT seq,source,reply FROM web_turns WHERE conversation=? ORDER BY seq DESC LIMIT 1",
-            (self.cid,),
-        ).fetchone()
+        row = dao.latest(self.root, self.cid)
         if row and row["source"].startswith("greeting:"):
             return row
 
@@ -469,7 +261,7 @@ class Timeline:
         return self.page_context.quoted_message if self.page_context else None
 
     def receipt(self, source, text):
-        row = self.db.execute("SELECT * FROM web_turns WHERE source=?", (source,)).fetchone()
+        row = dao.by_source(self.root, source)
         if row is None:
             return None
         if (
@@ -495,9 +287,7 @@ class Timeline:
     def begin(self, source, text, day):
         self.source = source
         if self.page_context:
-            self.page_title = self.db.execute(
-                "SELECT title FROM conversations WHERE id=?", (self.cid,)
-            ).fetchone()[0]
+            self.page_title = dao.title(self.root, self.cid)
         presentation = {}
         if self.quote:
             if not locate(self, self.quote, self.refresh(day)):
@@ -505,48 +295,28 @@ class Timeline:
             presentation["quote"] = self.quote.model_dump()
         self.advice = {}
         self.objects = {}
-        with self.db:
-            self.db.execute(
-                "INSERT INTO web_turns(conversation,source,day,request,status,updated,sent_at,attachments,presentation) VALUES(?,?,?,?,'running',?,?,?,?)",
-                (
-                    self.cid,
-                    source,
-                    day,
-                    text,
-                    time.time(),
-                    self.sent_at,
-                    dump(self.attachments),
-                    dump(presentation),
-                ),
-            )
-            first = self.db.execute(
-                "UPDATE conversations SET title=?,title_source='fallback',updated=? WHERE id=? AND title_source='empty'",
-                (" ".join(text.split())[:20], time.time(), self.cid),
-            ).rowcount
+        _, first = dao.add_turn(
+            self.root,
+            self.cid,
+            source,
+            day,
+            text,
+            dump(presentation),
+            attachments=dump(self.attachments),
+            sent_at=self.sent_at,
+        )
         if first and self.on_first:
             self.on_first(text)
         return self.restore(text, day)
 
     def last_advice(self):
-        return {
-            r[0]
-            for r in self.db.execute(
-                """SELECT signature FROM web_advice WHERE source=(
-               SELECT source FROM web_turns WHERE conversation=? AND status='done' ORDER BY seq DESC LIMIT 1)""",
-                (self.cid,),
-            )
-        }
+        return dao.advice(self.root, self.cid)
 
     def last_advice_vector(self, model, shape):
-        row = self.db.execute(
-            """SELECT vector FROM web_advice_query WHERE model=? AND source=(
-               SELECT source FROM web_turns WHERE conversation=? AND status='done' ORDER BY seq DESC LIMIT 1)
-               AND source NOT IN (SELECT source FROM web_stale)""",
-            (model, self.cid),
-        ).fetchone()
-        if row is None or not isinstance(row[0], bytes) or len(row[0]) != shape[0] * 4:
+        raw = dao.advice(self.root, self.cid, model)
+        if raw is None or len(raw) != shape[0] * 4:
             return None
-        vector = np.frombuffer(row[0], dtype=np.float32)
+        vector = np.frombuffer(raw, dtype=np.float32)
         return vector if np.isfinite(vector).all() else None
 
     def use_advice(self, item, model, vector):
@@ -590,95 +360,45 @@ class Timeline:
 
     def refresh(self, day):
         """Compute assistant-side blocked turns via persisted tombstones & provenance (zero online topic_keys scans)."""
-        revoked = self.revoked()
-        red = load_redactions(self.root)
-        self.redacted_turns = set(red["redacted_turns"])
-        self.pending_turns = set(red["pending_turns"])
-        self.redacted_attachments = set(red["redacted_attachments"])
-        self.pending_attachments = set(red["pending_attachments"])
-        self.redacted_titles = set(red["redacted_titles"])
-        self.pending_titles = set(red["pending_titles"])
-        self.redacted_objects = dict(red["redacted_objects"])
-        self.pending_objects = dict(red["pending_objects"])
-        # Keep boundary attribute for web_advice inserts.
-        self.boundary = 0
-        outdated = set()
-        self.changed = set()
-        path = self.root / "memory.sqlite"
-        if path.exists():
-            with closing(reader(path)) as db:
-                row = db.execute("SELECT coalesce(max(id),0) FROM exclusions").fetchone()
-                self.boundary = int(row[0]) if row else 0
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name='expiry'").fetchone():
-                    outdated.update(
-                        row[0]
-                        for row in db.execute(
-                            "SELECT source FROM facts JOIN expiry ON id=fact_id WHERE until<=?1 UNION SELECT source FROM repetitions JOIN expiry USING(fact_id) WHERE until<=?1",
-                            (time.time(),),
-                        )
-                    )
-                outdated.update(
-                    s
-                    for (s,) in db.execute(
-                        """WITH old AS (SELECT id,source FROM facts WHERE id NOT IN
-                        (SELECT max(id) FROM facts GROUP BY key,scope))
-                        SELECT source FROM old UNION SELECT source FROM repetitions WHERE fact_id IN (SELECT id FROM old)"""
-                    )
+        with session(self.root) as db:
+            revoked = memory.revoked_sources(db)
+            red = visibility(db)
+            self.redacted_turns = set(red["redacted_turns"])
+            self.pending_turns = set(red["pending_turns"])
+            self.redacted_attachments = set(red["redacted_attachments"])
+            self.pending_attachments = set(red["pending_attachments"])
+            self.redacted_titles = set(red["redacted_titles"])
+            self.pending_titles = set(red["pending_titles"])
+            self.redacted_objects = dict(red["redacted_objects"])
+            self.pending_objects = dict(red["pending_objects"])
+            self.boundary, outdated = dao.outdated(db, time.time())
+            self.changed = set()
+            values = {}
+            for source, key, fingerprint in dao.current_objects(db):
+                if key not in values:
+                    values[key] = business(db, key)
+                current = values[key]
+                expired = key.startswith("events:") and (
+                    key.split(":")[1] < day
+                    if isinstance(current, list)
+                    else current and current["day"] < day
                 )
-        path = self.root / "tools.sqlite"
-        if path.exists():
-            with closing(reader(path)) as db:
-                db.row_factory = sqlite3.Row
-                values = {}
-                for source, key, fingerprint in self.db.execute(
-                    "SELECT source,object,version FROM web_objects WHERE source NOT IN (SELECT source FROM web_stale)"
-                ):
-                    if key not in values:
-                        values[key] = business(db, key)
-                    current = values[key]
-                    expired = key.startswith("events:") and (
-                        key.split(":")[1] < day
-                        if isinstance(current, list)
-                        else current and current["day"] < day
-                    )
-                    if self._object_blocked(key, current):
-                        if current is not None and version(current) in self.pending_objects.get(
-                            key, set()
-                        ):
-                            self.pending_turns.add(source)
-                        else:
-                            outdated.add(source)
-                    elif expired or (fingerprint and version(current) != fingerprint):
-                        self.changed.add(source)
-        if self.changed:
-            outdated.update(
-                s for (s,) in self.db.execute("SELECT source FROM web_advice") if s in self.changed
+                if self._object_blocked(key, current):
+                    if current is not None and version(current) in self.pending_objects.get(
+                        key, set()
+                    ):
+                        self.pending_turns.add(source)
+                    else:
+                        outdated.add(source)
+                elif expired or (fingerprint and version(current) != fingerprint):
+                    self.changed.add(source)
+            if self.changed:
+                outdated.update(memory.advice_sources(db, self.changed))
+            confirmed = dependent_sources(
+                db, revoked | outdated | self.redacted_turns | red["redacted_advice"]
             )
-        # Confirmed tombstones become permanently stale in web_stale.
-        confirmed_invalid = self.affected(
-            revoked | outdated | self.redacted_turns | red["redacted_advice"]
-        )
-        already = {r[0] for r in self.db.execute("SELECT source FROM web_stale")}
-        if confirmed_invalid - already:
-            with self.db:
-                self.db.executemany(
-                    "INSERT OR IGNORE INTO web_stale VALUES(?)",
-                    [(s,) for s in confirmed_invalid - already],
-                )
-                self.db.executemany(
-                    "UPDATE conversations SET summary='',revision=revision+1 WHERE id IN (SELECT conversation FROM web_turns WHERE source=?)",
-                    [(v,) for v in confirmed_invalid - already],
-                )
-        # Pending tombstones block assistant references dynamically (WITHOUT writing to web_stale so
-        # unrelated items can be cleanly restored once semantic verification finishes!).
-        pending_blocked = self.affected(self.pending_turns | red["pending_advice"])
-        if pending_blocked:
-            with self.db:
-                self.db.executemany(
-                    "UPDATE conversations SET summary='',revision=revision+1 WHERE summary<>'' AND id IN (SELECT conversation FROM web_turns WHERE source=?)",
-                    [(v,) for v in pending_blocked],
-                )
-        return already | confirmed_invalid | pending_blocked
+            pending = dependent_sources(db, self.pending_turns | red["pending_advice"])
+            return dao.invalidate(db, confirmed, pending)
 
     def restore(self, text, day):
         invalid = self.refresh(day)
@@ -688,16 +408,12 @@ class Timeline:
         outputs = files.outputs(self.root, self.cid)
         self.links = set()
         self.calendar_candidates = {}
-        state = self.db.execute("SELECT * FROM conversations WHERE id=?", (self.cid,)).fetchone()
+        state, rows, groups = dao.restore(self.root, self.cid)
         self.revision = state["revision"]
         self.through = state["through_seq"]
         self.window = []
         messages = []
         blocked_att = self.redacted_attachments | self.pending_attachments
-        rows = self.db.execute(
-            """SELECT * FROM web_turns WHERE conversation=? AND seq>? AND status='done' ORDER BY seq""",
-            (self.cid, self.through),
-        ).fetchall()
         for row in rows:
             source = row["source"]
             if source in invalid:
@@ -706,7 +422,7 @@ class Timeline:
             if any(f.get("id") in blocked_att for f in uploads):
                 continue
             self.window.append(row["seq"])
-            group = self.sequence(source)
+            group = self._decode_sequence(source, groups[source])
             present(group, row, outputs.get(source), day)
             if row["presentation"] != "{}" and (
                 quoted := json.loads(row["presentation"]).get("quote")
@@ -747,12 +463,10 @@ class Timeline:
         }
 
     def live_objects(self, day, stored):
-        path = self.root / "tools.sqlite"
-        if not path.exists():
-            return {}
         active = {}
-        with closing(reader(path)) as db:
-            db.row_factory = sqlite3.Row
+        if not stored:
+            return active
+        with session(self.root) as db:
             for kind, table in (("calendar", "events"), ("todo", "todos"), ("note", "notes")):
                 if kind not in stored:
                     continue
@@ -769,11 +483,8 @@ class Timeline:
         return active
 
     def record_operation(self, source, name, op):
-        with self.db:
-            self.db.execute(
-                "UPDATE web_turns SET operations=json_insert(operations,'$[#]',json_array(?,?)) WHERE source=?",
-                (name, op, source),
-            )
+        if not dao.append_operation(self.root, self.cid, source, name, op):
+            raise Conflict("找不到当前对话的运行中请求")
 
     def record_batch(self, source, reply, results):
         if [c["id"] for c in reply.tool_calls] != [m.tool_call_id for m in results]:
@@ -789,27 +500,21 @@ class Timeline:
             )
             for r in results
         )
-        with self.db:
-            pos = self.db.execute(
-                "SELECT max(position) FROM web_messages JOIN web_turns USING(source) WHERE source=? AND conversation=? AND status='running'",
-                (source, self.cid),
-            ).fetchone()[0]
-            if pos is None:
-                raise Conflict("找不到当前对话的运行中请求")
-            self.db.executemany(
-                "INSERT INTO web_messages VALUES(NULL,?,?,?,?,?)",
-                [
-                    (source, pos + i, role, content, dump(meta))
-                    for i, (role, content, meta) in enumerate(values, 1)
-                ],
-            )
+        if not dao.append_batch(
+            self.root,
+            self.cid,
+            source,
+            [(role, content, dump(meta)) for role, content, meta in values],
+        ):
+            raise Conflict("找不到当前对话的运行中请求")
 
     def sequence(self, source):
+        return self._decode_sequence(source, dao.messages(self.root, self.cid, source))
+
+    @staticmethod
+    def _decode_sequence(source, rows):
         result = []
-        for r in self.db.execute(
-            "SELECT m.* FROM web_messages m JOIN web_turns USING(source) WHERE source=? AND conversation=? AND status='done' ORDER BY position",
-            (source, self.cid),
-        ):
+        for r in rows:
             cls = {"human": HumanMessage, "ai": AIMessage, "tool": ToolMessage}[r["role"]]
             result.append(
                 cls(
@@ -825,88 +530,39 @@ class Timeline:
         source = result["source"]
         through = result["through"]
         last = self.window[through - 1] if through else self.through
-        with self.db:
-            self.db.execute(
-                "UPDATE web_turns SET reply=?,status='done',updated=? WHERE source=?",
-                (result["messages"][-1].text, time.time(), source),
-            )
-            row = self.db.execute(
-                "SELECT presentation FROM web_turns WHERE source=?", (source,)
-            ).fetchone()
-            self._index_turn_fts(source, row[0] if row else "{}")
-            self.db.execute(
-                "UPDATE conversations SET summary=CASE WHEN revision=? THEN ? ELSE '' END,through_seq=?,active=?,updated=? WHERE id=?",
-                (
-                    self.revision,
-                    result["summary"],
-                    last,
-                    dump(result["active"]),
-                    time.time(),
-                    self.cid,
-                ),
-            )
-            self.db.executemany(
-                "INSERT OR IGNORE INTO web_sources VALUES(?,?)",
-                [
-                    (source, s)
-                    for s in self.links.union(result["dependencies"].get(source, []))
-                    if s != source
-                ],
-            )
-            self.db.executemany(
-                "INSERT INTO web_advice VALUES(?,?,?,?)",
-                [(source, key, tags, self.boundary) for key, tags in self.advice.items()],
-            )
-            # Only the last completed turn can be the target of a follow-up.
-            self.db.execute(
-                "DELETE FROM web_advice_query WHERE source IN (SELECT source FROM web_turns WHERE conversation=?)",
-                (self.cid,),
-            )
-            if self.advice:
-                self.db.execute(
-                    "INSERT INTO web_advice_query VALUES(?,?,?)", (source, *self.advice_query)
-                )
-            self.db.executemany(
-                "INSERT INTO web_objects VALUES(?,?,?)",
-                [(source, key, v) for key, v in self.objects.items()],
-            )
+        data = CompletedTurnDTO(
+            source=source,
+            reply=result["messages"][-1].text,
+            revision=self.revision,
+            summary=result["summary"],
+            through_seq=last,
+            active=dump(result["active"]),
+            dependencies=self.links.union(result["dependencies"].get(source, [])) - {source},
+            advice=self.advice,
+            boundary=self.boundary,
+            query=self.advice_query if self.advice else None,
+            objects=self.objects,
+        )
+        if not dao.finish(self.root, self.cid, data):
+            raise Conflict("找不到当前对话的运行中请求")
 
     def recover_all(self):
-        for (cid,) in self.db.execute(
-            "SELECT DISTINCT conversation FROM web_turns WHERE status='running'"
-        ).fetchall():
+        for cid in dao.running_ids(self.root):
             with closing(Timeline(self.root, cid)) as t:
                 t.recover()
 
     def recover(self):
-        for row in self.db.execute(
-            "SELECT * FROM web_turns WHERE conversation=? AND status='running'", (self.cid,)
-        ).fetchall():
-            active = json.loads(
-                self.db.execute(
-                    "SELECT active FROM conversations WHERE id=?", (self.cid,)
-                ).fetchone()[0]
-            )
-            done = []
-            ops = json.loads(row["operations"])
-            if ops:
-                with closing(reader(self.root / "tools.sqlite")) as db:
-                    for name, key in dict.fromkeys(map(tuple, ops)):
-                        receipt = db.execute(
-                            "SELECT result FROM operations WHERE operation_id=?", (key,)
-                        ).fetchone()
-                        if receipt:
-                            record = json.loads(receipt[0])
-                            done.append(f"{name} #{record['id']}")
-                            active[name.split("_")[0]] = record
-            reply = "本轮已中断，请核对记录后再继续。"
-            if done:
-                reply += "已确认写入 " + "、".join(done) + "。请只补未完成的步骤。"
-            with self.db:
-                self.db.execute(
-                    "UPDATE web_turns SET reply=?,status='interrupted',updated=? WHERE seq=?",
-                    (reply, time.time(), row["seq"]),
-                )
-                self.db.execute(
-                    "UPDATE conversations SET active=? WHERE id=?", (dump(active), self.cid)
-                )
+        with session(self.root) as db:
+            for row in dao.interrupted(db, self.cid):
+                active = dao.active(db, self.cid)
+                done = []
+                for name, key in dict.fromkeys(map(tuple, json.loads(row["operations"]))):
+                    receipt = tools.receipt(db, key)
+                    if receipt:
+                        record = json.loads(receipt["result"])
+                        done.append(f"{name} #{record['id']}")
+                        active[name.split("_")[0]] = record
+                reply = "本轮已中断，请核对记录后再继续。"
+                if done:
+                    reply += "已确认写入 " + "、".join(done) + "。请只补未完成的步骤。"
+                dao.interrupt(db, self.cid, row["seq"], reply, dump(active))

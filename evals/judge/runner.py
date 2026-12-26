@@ -5,14 +5,14 @@ import json
 import math
 import random
 import re
-import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
 
 from assistant import AssistantError
+from assistant.database.session import exclusive
 from assistant.models.settings import judge_panel
 from evals.judge.calibration import calibration
 from evals.judge.client import MAX_ATTEMPTS, RETRYABLE, submit
@@ -26,12 +26,7 @@ CONFIG_ERRORS = {"configuration", "http_401", "http_402", "http_403", "http_404"
 
 @contextmanager
 def batch_lock(folder):
-    # A process crash releases SQLite's lock. An overlapping CLI must not bill the batch twice.
-    with closing(sqlite3.connect(folder / "runner.sqlite", timeout=0)) as db:
-        try:
-            db.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError:
-            raise AssistantError("该批次正在运行或无法取得独占锁") from None
+    with exclusive(folder, "judge-batch"):
         yield
 
 

@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 
 import pytest
 from langchain_core.tools import ToolException
@@ -11,8 +12,17 @@ async def call(tools, name, **kwargs):
     return json.loads(result[0]["text"])
 
 
+async def test_mcp_preserves_account_directories_with_sqlite_suffix(tmp_path):
+    users = tmp_path / "users"
+    first, second = (users / f"{uuid4().hex}.sqlite" for _ in range(2))
+    async with local_tools(first) as tools:
+        await call(tools, "todo_create", title="first", operation_id="add")
+    async with local_tools(second) as tools:
+        assert (await call(tools, "todo_list"))["todos"] == []
+
+
 async def test_tools_survive_reconnection(tmp_path):
-    db = tmp_path / "tools.sqlite"
+    db = tmp_path
     data = {
         "title": "算法",
         "day": "2026-12-20",

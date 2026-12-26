@@ -9,7 +9,8 @@ from uuid import uuid4
 from assistant import AssistantError
 from assistant.agent.graph import assistant
 from assistant.cli.check import check_services
-from assistant.conversations.timeline import exclusive
+from assistant.database.engine import pooled_connections
+from assistant.database.session import exclusive
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.settings import read_settings
 
@@ -63,7 +64,7 @@ async def main():
         with exclusive(root, "cli"):
             if read_settings().get("RESETTING"):
                 raise AssistantError("请先打开原本机网页完成夸夸重置")
-            async with assistant(root, deepseek=args.deepseek) as app:
+            async with pooled_connections(), assistant(root, deepseek=args.deepseek) as app:
                 await interact(app)
     except SERVICE_ERRORS as error:
         print(f"助理启动失败，{error_message(error)}", file=sys.stderr)

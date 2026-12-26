@@ -1,6 +1,5 @@
 import asyncio
 import json
-import sqlite3
 from contextlib import asynccontextmanager, closing
 from uuid import uuid4
 
@@ -8,9 +7,15 @@ import httpx
 import pytest
 from fastapi.responses import JSONResponse
 from langchain_core.messages import AIMessage
+from sqlalchemy import select, update
 
-from assistant.conversations.timeline import Timeline, exclusive, today
+from assistant.checkpoints.do import ConversationDO
+from assistant.conversations.timeline import Timeline, today
+from assistant.database.session import exclusive, session
 from assistant.insights import intent
+from assistant.insights.do import ProgressDO
+from assistant.mcp_server.do import TodoDO
+from assistant.memory.do import ProcessedDO
 from assistant.memory.facts import Fact, Memory
 from assistant.models import settings
 from assistant.models.chat import chat_model
@@ -22,6 +27,34 @@ from evals.judge.report import report
 from web.accounts import account as account_config
 from web.application import app as server
 from web.onboarding import profile as onboarding_profile
+
+
+async def test_index_scheduler_survives_account_list_and_status_failures(
+    tmp_path, monkeypatch, caplog
+):
+    from unittest.mock import AsyncMock, Mock
+
+    from assistant.database import StorageError
+    from web.application import lifespan
+    from web.memory import scheduler
+
+    users = Mock(side_effect=[StorageError("private"), ["a", "b"], ["a"]])
+    monkeypatch.setattr(lifespan, "configured_users", users)
+    monkeypatch.setattr(
+        scheduler, "pending_forget_count", Mock(side_effect=[StorageError("private"), 1, 1])
+    )
+    monkeypatch.setattr(
+        scheduler.asyncio,
+        "sleep",
+        AsyncMock(side_effect=[None, None, None, asyncio.CancelledError()]),
+    )
+    indexes = scheduler.IndexTasks(tmp_path, Mock())
+    scheduled = []
+    monkeypatch.setattr(indexes, "schedule", lambda uid, folder: scheduled.append(uid))
+    with pytest.raises(asyncio.CancelledError):
+        await indexes.index_loop(lambda: lifespan.owners(tmp_path))
+    assert scheduled == ["b", "a"]
+    assert len(caplog.records) == 2 and "private" not in caplog.text
 
 
 @pytest.fixture
@@ -157,7 +190,7 @@ async def test_web_onboarding(browser, monkeypatch):
     ).status_code == 409
     stale = {"fields": {**profile["fields"], "userName": "旧页面"}, "step": 2, "guided": True}
     assert (await browser.put("/api/profile", json=stale)).json()["fields"]["userName"] == "小明"
-    with closing(Memory(account_config.PROFILE / "memory.sqlite", None)):
+    with closing(Memory(account_config.PROFILE, None)):
         assert not (await browser.get("/api/settings")).json()["EMBEDDING"]["local"]
     for goal in ("准备面试", "学游泳", ""):
         profile["fields"]["goals"] = goal
@@ -360,7 +393,7 @@ async def test_web_classification_uses_only_site(monkeypatch, production, legacy
 async def test_incompatible_embedding_reset_preserves_key(browser, embeddings):
     path = "/api/settings/EMBEDDING"
     assert (await browser.post(path, json={"key": "vector-key", "confirm": True})).is_success
-    with closing(Memory(account_config.PROFILE / "memory.sqlite", embeddings)) as memory:
+    with closing(Memory(account_config.PROFILE, embeddings)) as memory:
         fact = Fact(action="add", key="饮品", scope="早餐", value="茶", evidence="茶", labels=[])
         await memory.apply("source", "茶", [fact])
     # Switching to local Ollama is rejected in Web and preserves existing Qianwen key.
@@ -488,9 +521,8 @@ async def test_chat_real_checkpoints_and_forgetting(browser, monkeypatch, embedd
         assert (await browser.get("/api/history?before=" + invalid)).status_code == 400
     rows = (await browser.get("/api/history")).json()["turns"]
     assert len(rows) == 1 and rows[0]["request"] == data["text"] and rows[0]["reply"] == "暂无待办"
-    with closing(sqlite3.connect(account_config.PROFILE / "memory.sqlite")) as db:
-        db.execute("UPDATE processed SET revoked=1")
-        db.commit()
+    with session(account_config.PROFILE) as db:
+        assert db.execute(update(ProcessedDO).values(revoked=1)).rowcount == 1
     assert (await browser.get("/api/history")).json()["turns"] == []
     assert (await browser.post("/api/chat", json=data)).status_code == 409
 
@@ -739,27 +771,36 @@ async def test_parallel_conversations(browser, monkeypatch):
 
 
 def test_migrate_main(tmp_path):
-    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as db:
+    import sqlite3
+
+    from migrations.import_sqlite import import_profile
+
+    source = tmp_path / "legacy"
+    source.mkdir()
+    with closing(sqlite3.connect(source / "checkpoints.sqlite")) as db:
         db.executescript("""
         CREATE TABLE web_state(id INTEGER PRIMARY KEY,summary TEXT,through_seq INTEGER,active TEXT);
         INSERT INTO web_state VALUES(1,'旧摘要',8,'{}');
         CREATE TABLE web_turns(seq INTEGER PRIMARY KEY,source TEXT,day TEXT,request TEXT,reply TEXT,status TEXT,updated REAL,operations TEXT);
         INSERT INTO web_turns VALUES(8,'a','2026-01-01','旧','答','done',1,'[]');
         """)
-    with closing(Timeline(tmp_path)) as t:
+    target = tmp_path / "imported"
+    import_profile(source, target)
+    with closing(Timeline(target)) as t:
         assert t.restore("好", today())["summary"] == "旧摘要"
         assert t.history()["turns"][0]["seq"] == 8
         assert t.add_exchange("b", today(), "新", "答") > 8
 
 
-def test_stale_summary_during_generation(tmp_path, monkeypatch):
+def test_stale_summary_during_generation(tmp_path):
     with (
         closing(Timeline(tmp_path)) as t,
         closing(Timeline(tmp_path, t.create_side())) as side,
     ):
         t.add_exchange("old", today(), "旧", "答")
         state = t.begin("new", "新", today())
-        monkeypatch.setattr(side, "revoked", lambda: {"old"})
+        with session(tmp_path) as db:
+            db.add(ProcessedDO(source="old", digest="old", revoked=1))
         side.refresh(today())
         t.finish(
             {
@@ -828,39 +869,41 @@ async def test_reset_clears_only_assistant_databases(browser, monkeypatch):
     root = account_config.PROFILE
     reset = "/api/assistant/reset"
     args = {"confirm": True}
-    for name in ("tools", "dreams", "memory"):
-        (root / f"{name}.sqlite").write_bytes(b"old")
+    with session(root) as db:
+        db.add(TodoDO(id=1, title="old"))
+        db.add(ProgressDO(key="old", revision="1", done=0, row_id=1))
+        db.add(ProcessedDO(source="old", digest="old", revoked=0))
+    (root / "files").mkdir(parents=True)
+    (root / "files" / "old").write_bytes(b"old")
     models = {"OLLAMA_MODEL": "local", "JUDGE_MODELS": ["a", "b", "c"], "LLM_API_KEY": "saved"}
     settings.write_settings({**models, "WEB_PROFILE": {"tested": "stale"}})
     (root / "other.txt").write_text("keep")
     with exclusive(root, "memory-worker"):
         assert (await browser.post(reset, json=args)).status_code == 400
-    assert (root / "memory.sqlite").exists()
-    original = type(root).unlink
-
-    def fail(path, *a, **kw):
-        if path.name == "memory.sqlite":
-            raise PermissionError
-        original(path, *a, **kw)
-
+    with session(root) as db:
+        assert db.scalar(select(ProcessedDO)) is not None
     with monkeypatch.context() as m:
-        m.setattr(type(root), "unlink", fail)
+        from unittest.mock import Mock
+
+        m.setattr("web.reset.reset.shutil.rmtree", Mock(side_effect=PermissionError))
         assert (await browser.post(reset, json=args)).status_code == 400
         assert settings.read_settings()["RESETTING"] == str(root.resolve())
     with monkeypatch.context() as m:
         other = root.parent / "other"
         other.mkdir()
-        (other / "memory.sqlite").write_bytes(b"keep")
+        (other / "other.bin").write_bytes(b"keep")
         m.setattr(account_config, "PROFILE", other)
         assert (await browser.get("/api/profile")).status_code == 400
-        assert (other / "memory.sqlite").read_bytes() == b"keep"
+        assert (other / "other.bin").read_bytes() == b"keep"
     assert (await browser.get("/api/profile")).is_success
     saved = settings.read_settings()
     assert saved.pop("WEB_INSTANCE")
     assert saved == models
     assert (root / "other.txt").read_text() == "keep"
-    for name in ("tools", "dreams", "memory", "checkpoints"):
-        assert not list(root.glob(f"{name}.sqlite*"))
+    assert not (root / "files").exists()
+    with session(root) as db:
+        for model in (TodoDO, ProgressDO, ProcessedDO, ConversationDO):
+            assert db.scalar(select(model)) is None
 
 
 async def test_tavily_user_key(browser, monkeypatch):

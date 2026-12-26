@@ -16,6 +16,8 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from assistant import AssistantError
+from assistant.database.session import async_session
+from web.auth import dao
 from web.auth.dto import (
     AuthConfigDTO,
     LoggedOutDTO,
@@ -104,15 +106,10 @@ def install(app: FastAPI, origin, *, transport=None):
             return error("请从本站访问", 403)
         request.state.session = digest(request.cookies.get(COOKIE, ""))
         if path.startswith("/api/") and path not in public:
-            row = app.state.db.execute(
-                """SELECT id,email,enabled FROM users JOIN sessions ON users.id=sessions.user
-                WHERE digest=? AND expires>?""",
-                (request.state.session, int(time.time())),
-            ).fetchone()
+            row = await dao.identity(request.state.session, int(time.time()))
             if not row:
                 return error("请重新登录", 401)
             request.state.uid, request.state.email, request.state.enabled = row
-            request.state.accounts = app.state.db
             if not path.startswith("/api/auth/"):
                 if request.headers.get("x-assistant") != "web":
                     return error("请从本机页面访问", 403)
@@ -128,7 +125,7 @@ def code_digest(site, email, code):
     return hmac.digest(site.secret, f"otp:{email}:{code}".encode(), "sha256")
 
 
-async def send(site, db, email, token, ip):
+async def send(site, email, token, ip):
     if not 0 < len(token) <= 2048:
         return error("请完成人机验证")
     async with httpx.AsyncClient(transport=site.transport, timeout=12, trust_env=False) as http:
@@ -143,17 +140,11 @@ async def send(site, db, email, token, ip):
         now = int(time.time())
         code = f"{secrets.randbelow(1000000):06d}"
         mac = code_digest(site, email, code)
-        with db:
-            db.execute("DELETE FROM sends WHERE created<=?", (now - 3600,))
-            db.execute("DELETE FROM codes WHERE expires<=?", (now,))
-            count, last = db.execute(
-                "SELECT count(*),max(created) FROM sends WHERE email=?", (email,)
-            ).fetchone()
-            by_ip = db.execute("SELECT count(*) FROM sends WHERE ip=?", (ip,)).fetchone()[0]
+        async with async_session(None) as db:
+            count, by_ip, last = await dao.sends(db, email, ip, now - 3600)
             if count >= 5 or by_ip >= 20 or (last and now - last < 60):
                 return error("发送过于频繁，请稍后重试", 429)
-            db.execute("INSERT INTO sends VALUES(?,?,?)", (email, ip, now))
-            db.execute("INSERT OR REPLACE INTO codes VALUES(?,?,?,5)", (email, mac, now + 300))
+            await dao.issue_code(db, email, ip, now, mac, now + 300, 5)
         try:
             response = await http.post(
                 "https://api.resend.com/emails",
@@ -167,17 +158,16 @@ async def send(site, db, email, token, ip):
             )
             response.raise_for_status()
         except httpx.HTTPError:
-            with db:
-                db.execute("DELETE FROM codes WHERE email=? AND digest=?", (email, mac))
+            async with async_session(None) as db:
+                await dao.discard_code(db, email, mac)
             raise
     return SentDTO(sent=True)
 
 
-def start_session(db, request, uid, email):
+async def start_session(db, request, uid, email):
     now = int(time.time())
     token = secrets.token_urlsafe(32)
-    db.execute("DELETE FROM sessions WHERE expires<=? OR digest=?", (now, request.state.session))
-    db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(token), uid, now + MONTH))
+    await dao.replace_session(db, request.state.session, digest(token), uid, now, now + MONTH)
     response = JSONResponse(SessionDTO(email=email).model_dump())
     response.set_cookie(COOKIE, token, max_age=MONTH, secure=True, httponly=True, samesite="lax")
     return response
@@ -204,7 +194,7 @@ async def send_code(request: Request, data: SendCodeDTO):
     email = valid_email(data.email)
     ip = request.headers.get("x-real-ip", request.client.host)
     try:
-        return await send(request.app.state.auth, request.app.state.db, email, data.token, ip)
+        return await send(request.app.state.auth, email, data.token, ip)
     except (httpx.HTTPError, ValueError):
         return error("验证服务暂时不可用，请稍后重试", 503)
 
@@ -212,29 +202,22 @@ async def send_code(request: Request, data: SendCodeDTO):
 @router.post("/login", response_model=SessionDTO)
 async def login(request: Request, data: LoginDTO):
     email = valid_email(data.email)
-    db = request.app.state.db
     ip = request.headers.get("x-real-ip", request.client.host)
     invalid_password = "邮箱或密码错误"
     password = password_bytes(data.password, invalid_password)
     now = int(time.time())
-    with db:
-        db.execute("DELETE FROM login_attempts WHERE created<=?", (now - LOGIN_WINDOW,))
-        by_email, by_ip = db.execute(
-            "SELECT count(CASE WHEN email=? THEN 1 END), count(CASE WHEN ip=? THEN 1 END) "
-            "FROM login_attempts",
-            (email, ip),
-        ).fetchone()
+    async with async_session(None) as db:
+        by_email, by_ip, _ = await dao.login_attempts(db, email, ip, now - LOGIN_WINDOW)
         if by_email >= 10 or by_ip >= 50:
             return error("登录尝试过于频繁，请稍后重试", 429)
-        db.execute("INSERT INTO login_attempts VALUES(?,?,?)", (email, ip, now))
-    row = db.execute("SELECT id,password_hash FROM users WHERE email=?", (email,)).fetchone()
+        row = await dao.record_login(db, email, ip, now)
     stored = row[1] if row and row[1] else DUMMY_PASSWORD_HASH
     async with request.app.state.auth.password_workers:
         candidate = await asyncio.to_thread(password_hash, password, stored[:SALT_BYTES])
     if not hmac.compare_digest(candidate, stored) or not row or not row[1]:
         return error(invalid_password)
-    with db:
-        return start_session(db, request, row[0], email)
+    async with async_session(None) as db:
+        return await start_session(db, request, row[0], email)
 
 
 @router.post("/register", response_model=SessionDTO)
@@ -245,40 +228,27 @@ async def register(request: Request, data: RegisterDTO):
     if not re.fullmatch("[0-9]{6}", code):
         return error("请填写六位验证码")
     now = int(time.time())
-    db = request.app.state.db
-    with db:
-        row = db.execute(
-            """UPDATE codes SET tries=tries-1 WHERE email=? AND expires>? AND tries>0
-                          RETURNING digest""",
-            (email, now),
-        ).fetchone()
-        if not row or not hmac.compare_digest(
-            row[0], code_digest(request.app.state.auth, email, code)
+    async with async_session(None) as db:
+        mac = await dao.try_code(db, email, now)
+        if not mac or not hmac.compare_digest(
+            mac, code_digest(request.app.state.auth, email, code)
         ):
             return error("验证码错误或已过期")
-        db.execute("DELETE FROM codes WHERE email=?", (email,))
-        user = db.execute("SELECT id,password_hash FROM users WHERE email=?", (email,)).fetchone()
-        if user and user[1] is not None:
+        await dao.discard_code(db, email, mac)
+    async with request.app.state.auth.password_workers:
+        stored = await asyncio.to_thread(password_hash, password, secrets.token_bytes(SALT_BYTES))
+    async with async_session(None) as db:
+        uid = await dao.set_initial_password(db, email, uuid4().hex, stored)
+        if uid is None:
             return error("此邮箱已设置密码，请直接登录", 409)
-        stored = password_hash(password, secrets.token_bytes(SALT_BYTES))
-        if user:
-            uid = user[0]
-            db.execute("UPDATE users SET password_hash=? WHERE id=?", (stored, uid))
-        else:
-            uid = uuid4().hex
-            db.execute(
-                "INSERT INTO users(id,email,password_hash) VALUES(?,?,?)", (uid, email, stored)
-            )
-        return start_session(db, request, uid, email)
+        return await start_session(db, request, uid, email)
 
 
 @router.post("/logout", response_model=LoggedOutDTO)
 async def logout(request: Request):
-    db = request.app.state.db
     if request.headers.get("x-account") != request.state.uid:
         return error("登录账号已变更，请刷新", 401)
-    with db:
-        db.execute("DELETE FROM sessions WHERE digest=?", (request.state.session,))
+    await dao.logout(request.state.session)
     response = JSONResponse(LoggedOutDTO(ok=True).model_dump())
     response.delete_cookie(COOKIE, secure=True, httponly=True)
     return response

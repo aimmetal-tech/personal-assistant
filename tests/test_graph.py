@@ -1,14 +1,17 @@
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from sqlalchemy import func, select
 
 from assistant.agent.graph import Assistant
+from assistant.checkpoints.saver import CheckpointSaver
+from assistant.database.session import session
 from assistant.mcp_server.client import local_tools
-from assistant.mcp_server.server import connect
+from assistant.mcp_server.do import EventDO, OperationDO, TodoDO
 from assistant.memory.facts import Fact, Memory
+from assistant.retrieval.do import WebTurnVectorDO
 
 
 class ScriptedModel:
@@ -62,11 +65,11 @@ async def test_graph_resumes_and_replays_only_once(tmp_path, embeddings):
         "完成",
     ]
     model = ScriptedModel(answers)
-    db = tmp_path / "tools.sqlite"
+    db = tmp_path
     async with local_tools(db) as tools:
-        store = Memory(tmp_path / "memory.sqlite", embeddings)
+        store = Memory(tmp_path, embeddings)
         for text in ("创建复习日程", "修改为90分钟"):
-            async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "state.sqlite")) as cp:
+            async with nullcontext(CheckpointSaver(tmp_path)) as cp:
                 app = Assistant(model, store, tools, cp, variant="A")
                 assert await app.turn(text, "main", "2026-12-22") == "完成"
                 assert all(t["ok"] for t in app.trace["tools"])
@@ -84,7 +87,7 @@ async def test_trace_keeps_successful_write_before_model_error(tmp_path, embeddi
                 raise ValueError("模型中断")
             return await super().ainvoke(messages)
 
-    async with local_tools(tmp_path / "tools.sqlite") as tools:
+    async with local_tools(tmp_path) as tools:
         store = Memory(":memory:", embeddings)
         model = Interrupted([("todo_create", {"title": "整理"})])
         app = Assistant(model, store, tools, InMemorySaver(), variant="A")
@@ -105,8 +108,7 @@ async def test_resume_after_failed_todo_keeps_the_original_event(tmp_path, embed
                 assert any(m.type == "tool" and m.status == "error" for m in messages)
             return await super().ainvoke(messages)
 
-    database = tmp_path / "tools.sqlite"
-    checkpoint = str(tmp_path / "state.sqlite")
+    database = tmp_path
     create = (
         "calendar_create",
         {"title": "小组讨论", "day": "2026-12-23", "start": "15:20", "minutes": 60},
@@ -116,28 +118,28 @@ async def test_resume_after_failed_todo_keeps_the_original_event(tmp_path, embed
     with closing(Memory(":memory:", embeddings)) as memory:
         async with (
             local_tools(database) as tools,
-            AsyncSqliteSaver.from_conn_string(checkpoint) as cp,
+            nullcontext(CheckpointSaver(tmp_path)) as cp,
         ):
             model = ScriptedModel([create, invalid, "日程已建，待办失败"])
             app = Assistant(model, memory, tools, cp, variant="A")
             await app.turn("安排讨论并建复盘待办", "main", "2026-12-22")
             assert [t["ok"] for t in app.trace["tools"]] == [True, False]
-        with closing(connect(database)) as db:
-            assert db.execute("SELECT COUNT(*) FROM todos").fetchone()[0] == 0
-            assert db.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == 1
+        with session(database) as db:
+            assert db.scalar(select(func.count()).select_from(TodoDO)) == 0
+            assert db.scalar(select(func.count()).select_from(OperationDO)) == 1
         async with (
             local_tools(database) as tools,
-            AsyncSqliteSaver.from_conn_string(checkpoint) as cp,
+            nullcontext(CheckpointSaver(tmp_path)) as cp,
         ):
             model = ResumeModel([valid, "已补待办"])
             app = Assistant(model, memory, tools, cp, variant="A")
             await app.turn("只补未完成的待办", "main", "2026-12-22")
             assert [t["name"] for t in app.trace["tools"]] == ["todo_create"]
             assert app.trace["tools"][0]["ok"]
-    with closing(connect(database)) as db:
-        assert [r["id"] for r in db.execute("SELECT * FROM events")] == [1]
-        assert [r["event_id"] for r in db.execute("SELECT * FROM todos")] == [1]
-        assert db.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == 2
+    with session(database) as db:
+        assert db.scalars(select(EventDO.id)).all() == [1]
+        assert db.scalars(select(TodoDO.event_id)).all() == [1]
+        assert db.scalar(select(func.count()).select_from(OperationDO)) == 2
 
 
 async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, embeddings):
@@ -149,7 +151,7 @@ async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, emb
             "晚上八点练琴",
         ]
     )
-    async with local_tools(tmp_path / "tools.sqlite") as tools:
+    async with local_tools(tmp_path) as tools:
         await tools["calendar_create"].ainvoke(
             {
                 "title": "练琴",
@@ -184,18 +186,17 @@ async def test_one_off_change_keeps_original_preference_and_recall(tmp_path, emb
 async def test_replay_after_restart_uses_receipt_without_resending_revoked_data(
     tmp_path, embeddings
 ):
-    path = str(tmp_path / "state.sqlite")
-    store = Memory(tmp_path / "memory.sqlite", embeddings)
+    store = Memory(tmp_path, embeddings)
     pref = Fact(
         action="add", key="课程时间", scope="通用", value="上午", evidence="上午", labels=[]
     )
     await store.apply("pref", "我喜欢上午上课", [pref])
     request = "查一下明天的日程"
-    async with local_tools(tmp_path / "tools.sqlite") as tools:
-        async with AsyncSqliteSaver.from_conn_string(path) as cp:
+    async with local_tools(tmp_path) as tools:
+        async with nullcontext(CheckpointSaver(tmp_path)) as cp:
             app = Assistant(ScriptedModel(["明天上午有课"]), store, tools, cp)
             assert await app.turn(request, "a", "2026-12-22", source="r") == "明天上午有课"
-        async with AsyncSqliteSaver.from_conn_string(path) as cp:
+        async with nullcontext(CheckpointSaver(tmp_path)) as cp:
             app = Assistant(ScriptedModel([]), store, tools, cp)
             assert await app.turn(request, "a", "2026-12-22", source="r") == "明天上午有课"
             assert app.trace["replayed"] and not app.trace["calls"] and not app.trace["tools"]
@@ -213,7 +214,7 @@ async def test_replay_after_restart_uses_receipt_without_resending_revoked_data(
 
 async def test_clarification_replay_cannot_become_a_delete(tmp_path, embeddings):
     ask = ("record_facts", {"facts": [], "clarify": "想忘掉早饭喝豆浆的偏好吗？"})
-    async with local_tools(tmp_path / "tools.sqlite") as tools:
+    async with local_tools(tmp_path) as tools:
         store = Memory(":memory:", embeddings)
         pref = Fact(
             action="add", key="早餐", scope="通用", value="豆浆", evidence="豆浆", labels=[]
@@ -239,7 +240,7 @@ async def test_clarification_replay_cannot_become_a_delete(tmp_path, embeddings)
 async def test_indirect_answer_cannot_replay_after_forgetting(tmp_path, embeddings):
     from langchain_core.messages import HumanMessage
 
-    async with local_tools(tmp_path / "tools.sqlite") as tools:
+    async with local_tools(tmp_path) as tools:
         store = Memory(":memory:", embeddings)
         pref = Fact(
             action="add", key="早餐", scope="通用", value="豆浆", evidence="豆浆", labels=[]
@@ -279,10 +280,11 @@ async def test_web_embedding_outage_still_reaches_tool_loop(tmp_path):
 
     with (
         closing(Timeline(tmp_path)) as timeline,
-        closing(Memory(tmp_path / "memory.sqlite", Offline())) as memory,
+        closing(Memory(tmp_path, Offline())) as memory,
     ):
         model = ScriptedModel(["已收到"])
         app = Assistant(model, memory, {}, None, timeline=timeline)
         assert await app.turn("你好", "web:main", "2026-12-24", source="web:offline") == "已收到"
         assert app.trace["index_degraded"] == "embedding_unavailable"
-        assert timeline.db.execute("SELECT count(*) FROM web_turn_vectors").fetchone()[0] == 0
+        with session(tmp_path) as db:
+            assert db.scalar(select(func.count()).select_from(WebTurnVectorDO)) == 0

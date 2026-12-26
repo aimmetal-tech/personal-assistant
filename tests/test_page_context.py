@@ -3,11 +3,14 @@ from contextlib import closing
 
 import pytest
 from langchain_core.messages import AIMessageChunk, HumanMessage
+from sqlalchemy import update
 
 from assistant.agent.graph import Assistant
+from assistant.checkpoints.do import ConversationDO
 from assistant.context.compose import compose
 from assistant.conversations.page import PageContext
 from assistant.conversations.timeline import Timeline
+from assistant.database.session import session
 from assistant.inspection import traces as inspector
 from assistant.memory.facts import Memory
 from evals.timeline_probe import FixedReply
@@ -41,7 +44,7 @@ async def test_digest_source_in_model_and_inspector(tmp_path, compressed):
             )
 
     inspector.configure(tmp_path, True)
-    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
+    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path, None)) as mem:
         seq = t.add_exchange(
             "digest:a",
             "day",
@@ -56,8 +59,8 @@ async def test_digest_source_in_model_and_inspector(tmp_path, compressed):
         )
         mid = t.sequence("digest:a")[0].additional_kwargs["message_id"]
         if compressed:
-            with t.db:
-                t.db.execute("UPDATE conversations SET through_seq=?,summary='昨日有日报'", (seq,))
+            with session(tmp_path) as db:
+                db.execute(update(ConversationDO).values(through_seq=seq, summary="昨日有日报"))
         t.page_context = PageContext.parse({"quoted_message": {"seq": seq, "role": "assistant"}})
         phases = []
         t.on_activity = phases.append

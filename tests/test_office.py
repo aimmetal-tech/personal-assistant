@@ -231,7 +231,7 @@ async def test_cross_tool_graph_and_replay(tmp_path, monkeypatch):
                 response_metadata={"stop_reason": "tool_use" if name else "end_turn"},
             )
 
-    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path / "memory.sqlite", None)) as mem:
+    with closing(Timeline(tmp_path)) as t, closing(Memory(tmp_path, None)) as mem:
         phases = []
         t.on_activity = phases.append
         app = Assistant(

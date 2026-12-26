@@ -1,15 +1,26 @@
 import json
 import re
-import sqlite3
-from contextlib import asynccontextmanager, closing
+import time
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
+from sqlalchemy import delete, select, update
 
+from assistant.checkpoints.do import ConversationDO, WebTurnDO
+from assistant.database.session import session as storage
+from assistant.memory.do import ProcessedDO
+from tests.accounts import clear_accounts
 from web.application.app import create_app
+from web.auth.do import CodeDO, LoginAttemptDO, SendDO, SessionDO, UserDO
 
 ORIGIN = "https://assistant.example.org"
 PASSWORD = "local test passphrase"
+
+
+@pytest.fixture(autouse=True)
+def clean_accounts():
+    clear_accounts()
 
 
 @asynccontextmanager
@@ -45,7 +56,7 @@ async def session(tmp_path, monkeypatch):
             headers={"Origin": ORIGIN, "X-Assistant": "web"},
         ) as client,
     ):
-        yield client, sent, app.state.db
+        yield client, sent, app
 
 
 async def register(client, sent, email):
@@ -61,7 +72,7 @@ async def register(client, sent, email):
 
 @pytest.mark.asyncio
 async def test_registration_and_password_login(tmp_path, monkeypatch):
-    async with session(tmp_path, monkeypatch) as (client, sent, db):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         assert (await client.get("/api/history")).status_code == 401
         assert (await client.get("/readyz")).status_code == 200
         for page in ("/", "/login", "/settings", "/docs", "/openapi.json"):
@@ -91,8 +102,9 @@ async def test_registration_and_password_login(tmp_path, monkeypatch):
         client.headers["X-Account"] = (await client.get("/api/auth/me")).json()["uid"]
         assert (await client.post("/api/auth/logout")).status_code == 200
         assert (await client.get("/api/auth/me")).status_code == 401
-        assert not db.execute("select * from sessions").fetchall()
-        assert PASSWORD.encode() not in db.execute("SELECT password_hash FROM users").fetchone()[0]
+        with storage(None) as db:
+            assert db.scalar(select(SessionDO)) is None
+            assert PASSWORD.encode() not in db.scalar(select(UserDO.password_hash))
         sent.clear()
         for address in (email, "missing@example.org"):
             wrong = await client.post(
@@ -109,13 +121,56 @@ async def test_registration_and_password_login(tmp_path, monkeypatch):
         assert not sent
 
 
+async def test_stream_stops_after_logout(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from web.auth.portal import COOKIE, digest
+
+    async with session(tmp_path, monkeypatch) as (client, sent, app):
+        await register(client, sent, "events@example.org")
+        uid = (await client.get("/api/auth/me")).json()["uid"]
+        client.headers["X-Account"] = uid
+        directory = tmp_path / "users" / uid
+        request = SimpleNamespace(
+            app=app, state=SimpleNamespace(account=True, session=digest(client.cookies[COOKIE]))
+        )
+        stream = app.state.events.events(request, uid, directory)
+        assert (await anext(stream)).startswith("data:")
+        assert (await client.post("/api/auth/logout")).is_success
+        app.state.events.publish(directory, {"type": "sync", "history": "*"})
+        assert await anext(stream, None) is None
+        assert directory not in app.state.events.listeners
+
+
+async def test_concurrent_code_delivery_and_single_use(tmp_path, monkeypatch):
+    import asyncio
+
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
+        email = "race@example.org"
+        sends = await asyncio.gather(
+            *(
+                client.post("/api/auth/send-code", json={"email": email, "token": "ok"})
+                for _ in range(2)
+            )
+        )
+        assert sorted(r.status_code for r in sends) == [200, 429]
+        registrations = await asyncio.gather(
+            *(
+                client.post(
+                    "/api/auth/register",
+                    json={"email": email, "code": sent[email], "password": PASSWORD},
+                )
+                for _ in range(2)
+            )
+        )
+        assert sorted(r.status_code for r in registrations) == [200, 400]
+
+
 async def test_legacy_account_sets_password_once(tmp_path, monkeypatch):
-    with closing(sqlite3.connect(tmp_path / "accounts.sqlite")) as old, old:
-        old.execute("""CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL,
-                       settings BLOB, enabled INTEGER NOT NULL DEFAULT 1)""")
-        old.execute("INSERT INTO users VALUES('legacy','old@example.org',?,0)", (b"settings",))
+    with storage(None) as db:
+        db.add(UserDO(id="legacy", email="old@example.org", settings=b"settings", enabled=0))
     email = "old@example.org"
-    async with session(tmp_path, monkeypatch) as (client, sent, db):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         login = {"email": email, "password": PASSWORD}
         assert (await client.post("/api/auth/login", json=login)).status_code == 400
         await register(client, sent, email)
@@ -124,10 +179,10 @@ async def test_legacy_account_sets_password_once(tmp_path, monkeypatch):
             "email": email,
             "enabled": False,
         }
-        settings, stored = db.execute("SELECT settings,password_hash FROM users").fetchone()
-        assert settings == b"settings"
-        with db:
-            db.execute("DELETE FROM sends")
+        with storage(None) as db:
+            settings, stored = db.execute(select(UserDO.settings, UserDO.password_hash)).one()
+            assert settings == b"settings"
+            db.execute(delete(SendDO))
         assert (
             await client.post("/api/auth/send-code", json={"email": email, "token": "ok"})
         ).status_code == 200
@@ -137,13 +192,14 @@ async def test_legacy_account_sets_password_once(tmp_path, monkeypatch):
                 json={"email": email, "code": sent[email], "password": "another test passphrase"},
             )
         ).status_code == 409
-        assert db.execute("SELECT password_hash FROM users").fetchone()[0] == stored
+        with storage(None) as db:
+            assert db.scalar(select(UserDO.password_hash)) == stored
         client.cookies.clear()
         assert (await client.post("/api/auth/login", json=login)).status_code == 200
 
 
 async def test_password_login_rate_limit(tmp_path, monkeypatch):
-    async with session(tmp_path, monkeypatch) as (client, sent, db):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         email = "a@example.org"
         await register(client, sent, email)
         client.cookies.clear()
@@ -157,11 +213,13 @@ async def test_password_login_rate_limit(tmp_path, monkeypatch):
         assert (
             await client.post("/api/auth/login", json=login, headers={"X-Real-IP": "192.0.2.2"})
         ).status_code == 429
-        with db:
-            db.execute("UPDATE login_attempts SET created=0")
-            db.executemany(
-                "INSERT INTO login_attempts VALUES(?, '192.0.2.3', unixepoch())",
-                [(f"other{i}@example.org",) for i in range(50)],
+        with storage(None) as db:
+            db.execute(update(LoginAttemptDO).values(created=0))
+            db.add_all(
+                LoginAttemptDO(
+                    email=f"other{i}@example.org", ip="192.0.2.3", created=int(time.time())
+                )
+                for i in range(50)
             )
         assert (
             await client.post("/api/auth/login", json=login, headers={"X-Real-IP": "192.0.2.3"})
@@ -170,12 +228,12 @@ async def test_password_login_rate_limit(tmp_path, monkeypatch):
 
 
 async def test_attempts_and_expiry(tmp_path, monkeypatch):
-    async with session(tmp_path, monkeypatch) as (client, sent, db):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         for email in ("a@example.org", "b@example.org"):
             await client.post("/api/auth/send-code", json={"email": email, "token": "ok"})
             if email.startswith("a"):
-                with db:
-                    db.execute("UPDATE codes SET expires=0")
+                with storage(None) as db:
+                    db.execute(update(CodeDO).values(expires=0))
             else:
                 wrong = "111111" if sent[email] == "000000" else "000000"
                 for _ in range(5):
@@ -191,23 +249,21 @@ async def test_attempts_and_expiry(tmp_path, monkeypatch):
                     json={"email": email, "code": sent[email], "password": PASSWORD},
                 )
             ).status_code == 400
-        assert not db.execute("SELECT id FROM users").fetchall()
+        with storage(None) as db:
+            assert db.scalar(select(UserDO.id)) is None
 
 
 async def test_account_isolation(tmp_path, monkeypatch):
     from uuid import uuid4
 
-    from assistant.conversations.timeline import Timeline
     from web.accounts.account import ENDPOINTS, Account
     from web.accounts.worker import sweep
 
+    monkeypatch.setattr("web.accounts.worker.Path", lambda _: tmp_path / "heartbeat")
+
     monkeypatch.setenv("LLM_API_KEY", "sitekey")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sitekey")
-    async with session(tmp_path, monkeypatch) as (
-        client,
-        sent,
-        db,
-    ):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         await register(client, sent, "one@example.org")
         uid = (await client.get("/api/auth/me")).json()["uid"]
         client.headers["X-Account"] = uid
@@ -217,22 +273,31 @@ async def test_account_isolation(tmp_path, monkeypatch):
         data["url"] = ENDPOINTS["LLM"][0]
         response = await client.post(url, json=data)
         assert response.status_code == 200 and "private-key" not in response.text
-        assert b"private-key" not in db.execute("select settings from users").fetchone()[0]
-        account = Account(tmp_path, db, uid)
+        with storage(None) as db:
+            assert b"private-key" not in db.scalar(select(UserDO.settings))
+        account = Account(tmp_path, uid)
         assert account.load()["LLM_API_KEY"] == "private-key"
         profile = (await client.get("/api/profile")).json()
         profile["fields"]["userName"] = "private-name"
         profile["step"] = 3
         assert (await client.put("/api/profile", json=profile)).is_success
         assert (await client.get("/api/profile")).json()["step"] == 3
-        assert b"private-name" not in db.execute("select settings from users").fetchone()[0]
+        with storage(None) as db:
+            assert b"private-name" not in db.scalar(select(UserDO.settings))
         assert (
             await client.post("/api/settings/worker", json={"enabled": False})
         ).status_code == 200
         assert not account.load().enabled
-        with closing(Timeline(account.root)) as timeline, timeline.db:
-            timeline.db.execute(
-                "insert into web_turns(source,day,request,status,updated) values ('a','today','private-text','running',0)"
+        with storage(account.root) as db:
+            db.add(
+                WebTurnDO(
+                    seq=1,
+                    source="a",
+                    day="today",
+                    request="private-text",
+                    status="running",
+                    updated=0,
+                )
             )
         assert "private-text" in (await client.get("/api/history")).text
         await register(client, sent, "two@example.org")
@@ -245,7 +310,7 @@ async def test_account_isolation(tmp_path, monkeypatch):
         assert (
             await client.post("/api/chat", json={"text": "hi", "request_id": str(uuid4())})
         ).status_code == 400
-        await sweep(tmp_path, db)
+        await sweep(tmp_path)
 
 
 async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
@@ -259,11 +324,7 @@ async def test_concurrent_accounts_same_request(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
-    async with session(tmp_path, monkeypatch) as (
-        client,
-        sent,
-        _db,
-    ):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         gate = asyncio.Barrier(2)
 
         async def chat(timeline, source, text, settings, account):
@@ -353,11 +414,7 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
-    async with session(tmp_path, monkeypatch) as (
-        client,
-        sent,
-        _db,
-    ):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         await register(client, sent, "switch@example.org")
         client.headers["X-Account"] = (await client.get("/api/auth/me")).json()["uid"]
         data = {"model": "first", "url": ENDPOINTS["LLM"][0], "key": "test-only"}
@@ -391,22 +448,19 @@ async def test_model_switch_and_refresh_during_reply(tmp_path, monkeypatch, embe
 async def test_reset_isolated_per_account(tmp_path, monkeypatch):
     from web.accounts.account import Account
 
-    async with session(tmp_path, monkeypatch) as (
-        client,
-        sent,
-        db,
-    ):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         accounts = []
         for email in ("first@example.org", "second@example.org"):
             client.cookies.clear()
             await register(client, sent, email)
             uid = (await client.get("/api/auth/me")).json()["uid"]
             client.headers["X-Account"] = uid
-            account = Account(tmp_path, db, uid)
+            account = Account(tmp_path, uid)
             accounts.append(account)
             account.save({"LLM_API_KEY": "private", "WEB_PROFILE": {"version": 1}})
             assert (await client.post("/api/conversations", json={})).is_success
-            (account.root / "memory.sqlite").write_bytes(b"personal")
+            with storage(account.root) as db:
+                db.add(ProcessedDO(source="test", digest="personal", revoked=0))
         first, second = accounts
         models = {
             "LLM_API_KEY": "second-key",
@@ -420,19 +474,20 @@ async def test_reset_isolated_per_account(tmp_path, monkeypatch):
             "BINDINGS": {"LLM": "p"},
         }
         second.save({**models, "WEB_PROFILE": {"version": 1}, "TAVILY_API_KEY": "search"})
-        with db:
-            db.execute("UPDATE users SET enabled=0 WHERE id=?", (second.uid,))
+        second.enable_worker(False)
         assert (await client.post("/api/assistant/reset", json={"confirm": True})).is_success
         assert (await client.get("/api/auth/me")).json()["uid"] == second.uid
         fresh = second.load()
         assert fresh.pop("WEB_INSTANCE")
         assert fresh == models
         assert not fresh.enabled
-        assert not (second.root / "memory.sqlite").exists()
-        assert not (second.root / "checkpoints.sqlite").exists()
+        with storage(second.root) as db:
+            assert db.scalar(select(ProcessedDO)) is None
+            assert db.scalar(select(ConversationDO)) is None
         assert first.load()["LLM_API_KEY"] == "private"
-        assert (first.root / "memory.sqlite").read_bytes() == b"personal"
-        assert (first.root / "checkpoints.sqlite").exists()
+        with storage(first.root) as db:
+            assert db.scalar(select(ProcessedDO.digest)) == "personal"
+            assert db.scalar(select(ConversationDO.id).where(ConversationDO.id != "main"))
 
 
 async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch):
@@ -453,16 +508,12 @@ async def test_site_defaults_account_storage_and_rotation(tmp_path, monkeypatch)
     monkeypatch.setattr(
         "assistant.memory.maintenance.backfill_account", AsyncMock(return_value={"paused": False})
     )
-    async with session(tmp_path, monkeypatch) as (
-        client,
-        sent,
-        db,
-    ):
+    async with session(tmp_path, monkeypatch) as (client, sent, _):
         assert (await client.get("/api/auth/me")).status_code == 401
         await register(client, sent, "site@example.org")
         uid = (await client.get("/api/auth/me")).json()["uid"]
         client.headers["X-Account"] = uid
-        account = Account(tmp_path, db, uid)
+        account = Account(tmp_path, uid)
         old = {
             "WEB_PROFILE": {"version": 1},
             "DASHSCOPE_API_KEY": "old-key",
@@ -511,8 +562,8 @@ async def test_production_worker_opens_accounts_database(tmp_path, monkeypatch):
 
     seen = []
 
-    async def once(root, db):
-        seen.append((root, db.execute("SELECT count(*) FROM users").fetchone()[0]))
+    async def once(root):
+        seen.append((root, len(worker.configured_users())))
         raise asyncio.CancelledError
 
     monkeypatch.setenv("APP_ENCRYPTION_KEY", Fernet.generate_key().decode())

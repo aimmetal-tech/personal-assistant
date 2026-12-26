@@ -8,6 +8,7 @@ from sqlalchemy import event, select, update
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 from assistant import AssistantError
+from assistant.checkpoints.do import WebTurnDO
 from assistant.database.engine import async_engine, database_url, sync_engine
 from assistant.database.session import session
 from assistant.subscriptions import catalog as feeds
@@ -19,14 +20,22 @@ def test_activity(tmp_path):
     from assistant.conversations.timeline import Timeline
 
     now = datetime(2026, 12, 21, 8, tzinfo=feeds.TZ)
-    with closing(Timeline(tmp_path)) as t, t.db:
+    with closing(Timeline(tmp_path)) as t:
         assert feeds.recommend(t, now)["time"] == "12:00"
         for i in [3, 4, 5, 6, 7, 10, 11, 12, 13, 14]:
             d = (now - timedelta(days=i)).replace(hour=20 if i < 8 else 9)
-            t.db.execute(
-                "INSERT INTO web_turns(source,day,request,status,updated,sent_at) VALUES(?,?,?,'done',0,?)",
-                (str(i), "today", "hi", d.timestamp()),
-            )
+            with session(tmp_path) as db:
+                db.add(
+                    WebTurnDO(
+                        seq=i,
+                        source=str(i),
+                        day="today",
+                        request="hi",
+                        status="done",
+                        updated=0,
+                        sent_at=d.timestamp(),
+                    )
+                )
         assert feeds.recommend(t, now)["time"] == "20:00"
 
 

@@ -94,13 +94,8 @@ async def read_history(
                 ):
                     raise AssistantError("无效的历史游标")
                 cursors[field] = int(value)
-        result = timeline.history(day=today(), **cursors)
         refs = {r["source"]: r["id"] for r in inspector.groups(directory, cid=timeline.cid)}
-        if refs:
-            for turn in result["turns"]:
-                src = timeline.source_for(turn["seq"])
-                if src in refs and turn["status"] == "done":
-                    turn["trace_id"] = refs[src]
+        result = timeline.history(day=today(), trace_ids=refs, **cursors)
         result["pending"] = runtime.busy(uid, timeline.cid)
         result["pending_forgets"] = pending_forget_count(directory)
         return result

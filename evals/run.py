@@ -1,4 +1,4 @@
-"""Replay frozen synthetic cases. Every worker owns a private MCP process and database."""
+"""Replay frozen synthetic cases. Every worker owns a private MCP process and PostgreSQL scope."""
 
 import argparse
 import asyncio
@@ -7,7 +7,6 @@ import json
 import random
 import re
 import time
-from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,8 +17,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from assistant import AssistantError
 from assistant.agent.graph import Assistant
+from assistant.database.dao import reset_account
+from assistant.database.session import session
+from assistant.mcp_server import dao as tools_dao
 from assistant.mcp_server.client import local_tools
-from assistant.mcp_server.server import connect
 from assistant.memory.facts import Memory
 from assistant.models.chat import chat_model
 from assistant.models.embeddings import embedding_client
@@ -40,19 +41,16 @@ FROZEN = {
 }
 
 
-def prepare(db, case):
-    with db:
-        for table in ("operations", "todos", "notes", "events"):
-            db.execute(f"DELETE FROM {table}")
-        if case["note"]:
-            db.execute("INSERT INTO notes(title,body) VALUES(:title,:body)", case["note"])
+def prepare(root, case):
+    reset_account(root)
+    if case["note"]:
+        with session(root) as db:
+            tools_dao.save(db, "notes", **case["note"])
 
 
-def snapshot(db):
-    return {
-        table: [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")]
-        for table in ("events", "todos", "notes")
-    }
+def snapshot(root):
+    with session(root) as db:
+        return {table: tools_dao.items(db, table) for table in ("events", "todos", "notes")}
 
 
 def stale_times(case):
@@ -143,8 +141,8 @@ def score(case, variant, states, reply, steps, trace):
     return result
 
 
-async def replay(case, variant, model, client, tools, db):
-    prepare(db, case)
+async def replay(case, variant, model, client, tools, root):
+    prepare(root, case)
     memory = Memory(":memory:", client)
     app = Assistant(model, memory, tools, InMemorySaver(), variant=variant)
     history = []
@@ -176,7 +174,7 @@ async def replay(case, variant, model, client, tools, db):
             finally:
                 steps += app.trace["tools"]
                 trace.append(app.trace)
-            states.append(snapshot(db))
+            states.append(snapshot(root))
         result.update(score(case, variant, states, reply, steps, trace), reply=reply)
     except (ValueError, httpx.HTTPError, APIError) as error:
         # Network exception bodies can echo request credentials or user content.
@@ -187,7 +185,7 @@ async def replay(case, variant, model, client, tools, db):
             status="error",
             error=detail,
             error_stage="history" if built is None else "turn",
-            state_at_failure=snapshot(db),
+            state_at_failure=snapshot(root),
         )
     finally:
         memory.close()
@@ -253,22 +251,21 @@ async def _evaluate(suite, workers, variants, client, *, deepseek=False):
     results = []
 
     async def worker(index, log):
-        path = out / f"worker-{index}.sqlite"
-        with closing(connect(path)) as db:
-            async with local_tools(path) as tools:
-                for case, variant in tasks:
-                    # Share the HTTP connection pool, never the per-case counters.
-                    row = await replay(case, variant, model, replace(client), tools, db)
-                    print(json.dumps(row, ensure_ascii=False), file=log, flush=True)
-                    results.append(row)
-                    print(
-                        len(results),
-                        row["case"],
-                        variant,
-                        row["status"],
-                        row.get("error", "")[:90],
-                        flush=True,
-                    )
+        path = out / f"worker-{index}"
+        async with local_tools(path) as tools:
+            for case, variant in tasks:
+                # Share the HTTP connection pool, never the per-case counters.
+                row = await replay(case, variant, model, replace(client), tools, path)
+                print(json.dumps(row, ensure_ascii=False), file=log, flush=True)
+                results.append(row)
+                print(
+                    len(results),
+                    row["case"],
+                    variant,
+                    row["status"],
+                    row.get("error", "")[:90],
+                    flush=True,
+                )
 
     with (out / "runs.jsonl").open("w", encoding="utf8") as log:
         async with asyncio.TaskGroup() as tg:

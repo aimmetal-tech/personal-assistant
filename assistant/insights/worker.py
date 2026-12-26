@@ -1,59 +1,41 @@
 """Independent, read-only-source memory consolidation for the Web profile.
 
-Line 6: Incrementally caches source revisions & embeddings in dreams.sqlite, builds a 3-way
+Line 6: Incrementally caches source revisions and embeddings, builds a 3-way
 purified evidence graph (event_id + vector kNN + BM25 + semantic pruning), and uses the EXACT
 same purified graph for both BFS batch selection (<=10) and citation connectivity validation.
 """
 
 import asyncio
 import json
-import sqlite3
 import time
 from contextlib import closing
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field
 
 from assistant import AssistantError
 from assistant.context.messages import dump
-from assistant.conversations.timeline import exclusive, reader, version
+from assistant.database.engine import pooled_connections
+from assistant.database.session import exclusive, session
+from assistant.insights import dao
+from assistant.insights.dto import Review
 from assistant.insights.evidence import (
     BEIJING,
-    available,
     build_evidence_graph,
     build_evidence_graph_async,
     snapshot,
 )
 from assistant.memory.maintenance import advance_account
+from assistant.memory.visibility import version
 from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.models.errors import SERVICE_ERRORS, error_message
 from assistant.models.rerank import rerank_client
 from assistant.models.settings import UserSettings, read_settings, web_settings
 from assistant.models.verification import embedding_ready, vision_ready
-from assistant.retrieval.indexing import account_lexicon
-from assistant.retrieval.lexical import index_text
 from assistant.retrieval.ranking import vec_pack, vec_unpack
-
-
-class Citation(BaseModel):
-    number: int = Field(strict=True, ge=1, le=10)
-    quote: str = Field(min_length=2, max_length=160)
-
-
-class Insight(BaseModel):
-    conclusion: str = Field(min_length=2, max_length=240)
-    evidence: list[Citation] = Field(min_length=2, max_length=10)
-    inferred: bool
-    valid_through: date | None = None
-
-
-class Review(BaseModel):
-    insights: list[Insight] = Field(max_length=4)
-
 
 REVIEW = {
     "name": "connect_sources",
@@ -157,125 +139,78 @@ class Worker:
         self.load = load or read_settings
         self.root = root
         self.clock = clock
-        self.db = sqlite3.connect(root / "dreams.sqlite")
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
-        PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS progress(
-            key TEXT PRIMARY KEY, revision TEXT NOT NULL, done INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS insights(
-            signature TEXT PRIMARY KEY, conclusion TEXT NOT NULL, refs TEXT NOT NULL,
-            inferred INTEGER NOT NULL, until REAL, model TEXT NOT NULL, embedding BLOB NOT NULL);
-        CREATE VIRTUAL TABLE IF NOT EXISTS insights_fts USING fts5(tokens);
-        CREATE TABLE IF NOT EXISTS source_cache(
-            key TEXT NOT NULL, revision TEXT NOT NULL, model TEXT NOT NULL,
-            dim INTEGER NOT NULL, embedding BLOB NOT NULL,
-            PRIMARY KEY(key, model));
-        CREATE TABLE IF NOT EXISTS runs(
-            started REAL PRIMARY KEY, status TEXT NOT NULL, usage TEXT NOT NULL);
-        """)
-        self.watched = {}
         self.stamp = None
         self.config_version = None
         self.dirty = True
 
     def close(self):
-        for db in self.watched.values():
-            db.close()
-        self.db.close()
+        self.stamp = None
 
     def activity(self):
-        for name in ("memory", "tools", "checkpoints"):
-            path = self.root / (name + ".sqlite")
-            if name not in self.watched and path.exists():
-                self.watched[name] = reader(path)
-        stamp = {
-            name: db.execute("PRAGMA data_version").fetchone()[0]
-            for name, db in self.watched.items()
-        }
+        stamp, last, running = dao.activity(self.root)
         if stamp != self.stamp:
             self.stamp = stamp
             self.dirty = True
-        db = self.watched.get("checkpoints")
-        if db and available(db, "web_turns"):
-            last, running = db.execute(
-                "SELECT max(updated),max(status='running') FROM web_turns"
-            ).fetchone()
-            if running:
-                try:
-                    with exclusive(self.root, "web"):
-                        return last
-                except AssistantError:
-                    return self.clock()
-            return last
-        return None
+        if running:
+            try:
+                with exclusive(self.root, "web"):
+                    return last
+            except AssistantError:
+                return self.clock()
+        return last
 
     async def sync_source_vectors(
         self, sources, embeddings, *, settings=None
     ) -> dict[str, np.ndarray]:
-        """Incrementally cache source revisions & embeddings in dreams.sqlite (network outside tx)."""
+        """Only send changed evidence, after releasing the read transaction."""
         model_id = embeddings.identity
-        cached: dict[str, tuple[str, int, bytes]] = {
-            r["key"]: (r["revision"], int(r["dim"]), bytes(r["embedding"]))
-            for r in self.db.execute(
-                "SELECT key, revision, dim, embedding FROM source_cache WHERE model=?",
-                (model_id,),
-            )
-        }
-        # Prune deleted sources from cache
-        stale_keys = [k for k in cached if k not in sources]
-        if stale_keys:
-            with self.db:
-                self.db.executemany(
-                    "DELETE FROM source_cache WHERE key=? AND model=?",
-                    [(k, model_id) for k in stale_keys],
-                )
-        missing = [s for k, s in sources.items() if k not in cached or cached[k][0] != s.revision]
-        vectors: dict[str, np.ndarray] = {}
-        for k, s in sources.items():
-            if k in cached and cached[k][0] == s.revision:
-                vectors[k] = vec_unpack(cached[k][2])
+        cached = dao.source_vectors(self.root, model_id, sources.keys())
+        missing = []
+        vectors = {}
+        width = None
+        for key, source in sources.items():
+            entry = cached.get(key)
+            if not entry or entry[0] != source.revision:
+                missing.append(source)
+                continue
+            _, dim, blob = entry
+            if dim <= 0 or len(blob) != dim * 4 or (width is not None and width != dim):
+                raise AssistantError("归纳证据缓存的向量维度不一致")
+            width = dim
+            vectors[key] = vec_unpack(blob)
         if missing:
             batch_vecs = await embeddings.embed([s.text[:1600] for s in missing])
             if settings is not None and not self.unchanged(missing, settings):
                 return {}
             dim = int(batch_vecs.shape[1])
-            with self.db:
-                for s, vec in zip(missing, batch_vecs, strict=True):
-                    blob = vec_pack(vec)
-                    self.db.execute(
-                        "INSERT OR REPLACE INTO source_cache(key, revision, model, dim, embedding) "
-                        "VALUES(?, ?, ?, ?, ?)",
-                        (s.key, s.revision, model_id, dim, blob),
-                    )
-                    vectors[s.key] = vec
+            if width is not None and width != dim:
+                raise AssistantError("归纳证据向量维度已变化，请恢复原嵌入模型")
+            dao.save_vectors(
+                self.root,
+                model_id,
+                [
+                    (s.key, s.revision, dim, vec_pack(vec))
+                    for s, vec in zip(missing, batch_vecs, strict=True)
+                ],
+            )
+            vectors.update((s.key, vec) for s, vec in zip(missing, batch_vecs, strict=True))
         return vectors
 
     def reconcile(self, sources, now, identity, *, graph=None):
-        with self.db:
-            for row in self.db.execute(
-                "SELECT rowid,signature,refs,until,model FROM insights"
-            ).fetchall():
+        with session(self.root) as db:
+            obsolete = []
+            reset = False
+            for row in dao.stored(db):
                 if (
                     row["model"] != identity
                     or (row["until"] is not None and row["until"] <= now)
                     or not current(json.loads(row["refs"]), sources)
                 ):
-                    self.db.execute("DELETE FROM insights WHERE signature=?", (row["signature"],))
-                    self.db.execute("DELETE FROM insights_fts WHERE rowid=?", (row["rowid"],))
-                    if row["model"] != identity:
-                        self.db.execute("DELETE FROM progress")
-            known = dict(self.db.execute("SELECT key,revision FROM progress"))
-            for k, rev in known.items():
-                if k not in sources or sources[k].revision != rev:
-                    self.db.execute("DELETE FROM progress WHERE key=?", (k,))
-            self.db.executemany(
-                "INSERT OR IGNORE INTO progress VALUES(?,?,0)",
-                [(s.key, s.revision) for s in sources.values()],
+                    obsolete.append(row["signature"])
+                    reset = reset or row["model"] != identity
+            waiting = dao.update_progress(
+                db, obsolete, reset, {s.key: s.revision for s in sources.values()}
             )
-        waiting = [
-            r[0] for r in self.db.execute("SELECT key FROM progress WHERE done=0 ORDER BY rowid")
-        ]
         return select_batch(sources, waiting, graph=graph)
 
     def config_current(self, settings):
@@ -293,7 +228,7 @@ class Worker:
         last = self.activity()
         if last is not None and now - last < 300:
             return "busy"
-        prev = self.db.execute("SELECT max(started) FROM runs").fetchone()[0]
+        prev = dao.last_run(self.root)
         if prev is not None and now - prev < 1800:
             return "cooldown"
         settings = self.load()
@@ -333,8 +268,7 @@ class Worker:
                 self.dirty = False
                 return "idle"
             usage = Usage(chat_model(settings=settings, http=http))
-            with self.db:
-                self.db.execute("INSERT INTO runs VALUES(?,'running','{}')", (now,))
+            dao.begin_run(self.root, now)
             status = "failed"
             try:
                 if not self.unchanged(batch, settings):
@@ -359,7 +293,7 @@ class Worker:
                 if not self.unchanged(batch, settings):
                     status = "stale"
                     return status
-                existing = {row[0] for row in self.db.execute("SELECT signature FROM insights")}
+                existing = dao.signatures(self.root)
                 results = {k: r for k, r in results.items() if k not in existing}
                 vectors = (
                     await embeddings.embed([item.conclusion for item, _, _ in results.values()])
@@ -369,37 +303,27 @@ class Worker:
                 if not self.unchanged(batch, settings):
                     status = "stale"
                     return status
-                lex = account_lexicon(self.root)
-                with self.db:
+                if (
+                    results
+                    and source_vecs
+                    and vectors.shape[1] != next(iter(source_vecs.values())).size
+                ):
+                    raise AssistantError("归纳结论与证据的向量维度不一致")
+                rows = [
+                    {
+                        "signature": signature,
+                        "conclusion": item.conclusion,
+                        "refs": dump(refs),
+                        "inferred": int(item.inferred),
+                        "until": until,
+                        "model": embeddings.identity,
+                        "embedding": vector.tobytes(),
+                    }
                     for (signature, (item, refs, until)), vector in zip(
                         results.items(), vectors, strict=True
-                    ):
-                        cur = self.db.execute(
-                            "INSERT OR IGNORE INTO insights VALUES(?,?,?,?,?,?,?)",
-                            (
-                                signature,
-                                item.conclusion,
-                                dump(refs),
-                                item.inferred,
-                                until,
-                                embeddings.identity,
-                                vector.tobytes(),
-                            ),
-                        )
-                        if cur.rowcount:
-                            ref_labels = " ".join(sources[k].label for k in refs if k in sources)
-                            self.db.execute(
-                                "INSERT INTO insights_fts(rowid, tokens) VALUES(?, ?)",
-                                (
-                                    cur.lastrowid,
-                                    index_text(item.conclusion + " " + ref_labels, lexicon=lex),
-                                ),
-                            )
-                    self.db.executemany(
-                        "UPDATE progress SET done=1 WHERE key=? AND revision=?",
-                        [(s.key, s.revision) for s in batch],
                     )
-                    self.db.execute("UPDATE runs SET status='done' WHERE started=?", (now,))
+                ]
+                dao.publish(self.root, now, rows, batch)
                 status = "done"
                 return status
             finally:
@@ -410,10 +334,7 @@ class Worker:
                         "elapsed": round(self.clock() - now, 3),
                     }
                 )
-                with self.db:
-                    self.db.execute(
-                        "UPDATE runs SET status=?,usage=? WHERE started=?", (status, counts, now)
-                    )
+                dao.finish_run(self.root, now, status, counts)
 
 
 async def run_once(root):
@@ -436,6 +357,7 @@ async def run_once(root):
         return await worker.tick(expected=saved)
 
 
+@pooled_connections()
 async def run(root):
     with exclusive(root, "scheduler"):
         print("记忆整理已启动 · Ctrl+C 停止", flush=True)

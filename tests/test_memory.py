@@ -1,13 +1,20 @@
-import sqlite3
+import asyncio
+from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from sqlalchemy import select
 
 from assistant.agent.graph import valid_history
 from assistant.context.compose import compose
+from assistant.database.session import session
+from assistant.inspection import traces
 from assistant.memory import facts as memory
+from assistant.memory.do import FactDO
 from assistant.memory.facts import Fact, Memory
+from assistant.memory.visibility import load_redactions, pending_forget_count
+from assistant.retrieval.do import BM25DocumentDO
 from assistant.retrieval.ranking import Score, candidates, eligible, rank, terms
 
 
@@ -103,6 +110,25 @@ def change(value):
     )
 
 
+async def test_cancellation_after_memory_commit_keeps_revocation_atomic(
+    tmp_path, embeddings, monkeypatch
+):
+    store = Memory(tmp_path, embeddings)
+    await store.apply("first", "早上", [change("早上")])
+    await store.apply("repeat", "早上", [change("早上")])
+    traces.configure(tmp_path, True)
+    with traces.capture(tmp_path, "main", "first", False):
+        traces.record({"stage": "example"})
+    assert traces.groups(tmp_path)
+    monkeypatch.setattr(memory, "process_forget", AsyncMock(side_effect=asyncio.CancelledError()))
+    with pytest.raises(asyncio.CancelledError):
+        await store.apply("forget", "忘掉", [change("")], require_verification=True)
+    assert not store.active()
+    assert pending_forget_count(tmp_path) == 1
+    assert load_redactions(tmp_path)["redacted_requests"] == {"first", "repeat", "forget"}
+    assert not traces.groups(tmp_path)
+
+
 async def test_one_off_followup_instruction_does_not_become_a_preference(embeddings):
     quote = "没有默认时间先问我，不要从已有日程推断。"
     rule = change("用户要求在缺少时间时先询问用户").model_copy(
@@ -116,7 +142,8 @@ async def test_one_off_followup_instruction_does_not_become_a_preference(embeddi
     await store.apply("b", mixed, [change("早上"), rule])
     assert await store.apply("mixed", "我习惯早上开会，明天访谈" + quote, [rule]) == []
     assert [r["value"] for r in store.active().values()] == ["早上"]
-    assert store.db.execute("SELECT COUNT(*) FROM lexical").fetchone()[0] == 1
+    with session(store.root) as db:
+        assert len(db.scalars(select(BM25DocumentDO)).all()) == 1
     with pytest.raises(memory.UngroundedFact):
         await store.apply("c", "请安排明天的天文课。", [rule])
     assert not store.processed("c", "请安排明天的天文课。")
@@ -188,7 +215,8 @@ async def test_quoted_usual_and_exceptional_durations_are_handled_separately(emb
         fact.lifetime = "temporary"
     await store.apply("source", text, facts)
     assert [r["value"] for r in store.active().values()] == ["写作40分钟"]
-    assert store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 1
+    with session(store.root) as db:
+        assert len(db.scalars(select(FactDO)).all()) == 1
     store.close()
 
 
@@ -286,7 +314,7 @@ async def test_source_ids_are_traced_but_not_sent_to_models(embeddings):
 
 
 async def test_revert_replay_forget_and_relearn(tmp_path, embeddings):
-    store = Memory(tmp_path / "memory.sqlite", embeddings)
+    store = Memory(tmp_path, embeddings)
     for source, value in [
         ("t1", "早上"),
         ("t2", "晚上"),
@@ -295,18 +323,20 @@ async def test_revert_replay_forget_and_relearn(tmp_path, embeddings):
         ("t4", "早上"),
     ]:
         await store.apply(source, value, [change(value)])
-    assert [r[0] for r in store.db.execute("SELECT value FROM facts ORDER BY id")] == [
-        "早上",
-        "晚上",
-        "早上",
-    ]
+    with session(store.root) as db:
+        assert list(db.scalars(select(FactDO.value).order_by(FactDO.id))) == [
+            "早上",
+            "晚上",
+            "早上",
+        ]
     assert [r["value"] for r in store.active().values()] == ["早上"]
     with pytest.raises(ValueError, match="依据"):
         await store.apply("t5", "没说过", [change("下午")])
     await store.apply("t6", "忘掉", [change("")])
     assert store.revoked_sources() == {"t1", "t2", "t3", "t4", "t6"}
     assert not store.active()
-    assert not store.db.execute("SELECT * FROM lexical").fetchall()
+    with session(store.root) as db:
+        assert not db.scalars(select(BM25DocumentDO)).all()
     await store.apply("t1", "早上", [change("早上")])
     assert not store.active()
     await store.apply("t7", "早上", [change("早上")])
@@ -339,13 +369,8 @@ def test_borderline_match_requires_both_signals_on_supported_model():
 
 
 def test_rank_only_reorders_vector_candidates():
-    db = sqlite3.connect(":memory:")
-    db.execute("CREATE VIRTUAL TABLE lexical USING fts5(tokens)")
     docs = ["英语练习", "算法", "复习算法"]
-    db.executemany(
-        "INSERT INTO lexical(rowid,tokens) VALUES (?,?)",
-        [(i, terms(s)) for i, s in enumerate(docs)],
-    )
+    db = {i: terms(s) for i, s in enumerate(docs)}
     pool = candidates(
         db,
         "复习算法",
@@ -357,7 +382,6 @@ def test_rank_only_reorders_vector_candidates():
     )
     assert [x.row_id for x in rank(pool, "vector")] == [0, 1]
     assert [x.row_id for x in rank(pool, "hybrid")] == [1, 0]
-    db.close()
 
 
 async def test_budget_preserves_tool_pairs_and_only_summarizes_on_overflow():

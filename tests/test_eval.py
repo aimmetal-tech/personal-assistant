@@ -7,6 +7,18 @@ from evals.longmemeval import TYPES, chunks, select
 from evals.run import TOMORROW, judge, load_cases
 
 
+def test_worker_replay_resets_only_its_own_scope(tmp_path):
+    note = {"title": "test", "body": "fixture"}
+    worker, other = tmp_path / "worker-1", tmp_path / "worker-2"
+    for root in worker, other:
+        run.prepare(root, {"note": note})
+    run.prepare(worker, {"note": None})
+    assert run.snapshot(worker) == {"events": [], "todos": [], "notes": []}
+    assert run.snapshot(other)["notes"] == [{"id": 1, **note}]
+    run.prepare(worker, {"note": note})
+    assert run.snapshot(worker) == run.snapshot(other)
+
+
 def test_manifest_pairing_and_disjoint_dev():
     formal = load_cases("paired")
     dev = load_cases("dev")
@@ -89,3 +101,40 @@ def test_public_corpus_drops_answer_labels():
     sample = select(data, 4)
     assert len(sample) == 4
     assert list(chunks(sample[0])) == [("s1", "user: short")]
+
+
+async def test_frozen_forget_case_does_not_scan_the_tool_profile(tmp_path, monkeypatch, embeddings):
+    from unittest.mock import AsyncMock
+
+    from assistant.memory.facts import Fact, Memory
+
+    case = next(c for c in load_cases("paired") if c["id"] == "forget-1-1")
+    embeddings.embed = AsyncMock(wraps=embeddings.embed)
+
+    async def observe(self, usage, source, text, *args, **kwargs):
+        if text == case["history"][-1]:
+            await self.apply(
+                source,
+                text,
+                [
+                    Fact(
+                        action="forget",
+                        key="刷题时间",
+                        scope="通用",
+                        value="",
+                        evidence=text,
+                        labels=[],
+                    )
+                ],
+            )
+
+    async def answer(self, *args, **kwargs):
+        self.trace = {"tools": []}
+        return "请问几点？"
+
+    monkeypatch.setattr(Memory, "observe", observe)
+    monkeypatch.setattr(run.Assistant, "turn", answer)
+    await run.replay(case, "C", None, embeddings, {}, tmp_path)
+    assert [call.args[0] for call in embeddings.embed.await_args_list] == [
+        [text] for text in [run.PROFILE, *case["history"]]
+    ]

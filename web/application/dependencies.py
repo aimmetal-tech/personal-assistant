@@ -14,7 +14,7 @@ async def prepare_request(request: Request):
     uid = "local"
     if state.root is not None:
         uid = request.state.uid
-        account = Account(state.root, request.state.accounts, uid)
+        account = Account(state.root, uid)
     directory = account.root if account else account_config.PROFILE
     request.state.uid = uid
     request.state.directory = directory

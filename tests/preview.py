@@ -5,7 +5,6 @@ import json
 import os
 import re
 import tempfile
-from contextlib import closing
 from contextvars import ContextVar
 from datetime import date, timedelta
 from pathlib import Path
@@ -17,9 +16,12 @@ from cryptography.fernet import Fernet
 from fastapi.responses import JSONResponse
 from langchain_core.messages import AIMessage
 
-from assistant.conversations.timeline import Timeline
+from assistant.checkpoints.do import WebMessageDO, WebTurnDO
+from assistant.database.do import CounterDO
+from assistant.database.session import session
+from tests.accounts import clear_accounts
 from web.application.app import create_app
-from web.auth.database import database
+from web.auth.do import UserDO
 
 PORT = int(os.environ.get("PREVIEW_PORT", "8766"))
 FRONTEND_PORT = int(os.getenv("PREVIEW_FRONTEND_PORT", "3000"))
@@ -38,21 +40,35 @@ def mock(req):
 
 def seed_history(root):
     uid = "a" * 32
-    with closing(database(root)) as db, db:
-        db.execute("INSERT INTO users (id,email) VALUES (?,?)", (uid, "history@example.com"))
-    with closing(Timeline(root / "users" / uid)) as timeline, timeline.db:
-        timeline.db.executemany(
-            "INSERT INTO web_turns(source,request,reply,status,day,updated) VALUES(?,?,?,'done',?,?)",
-            [
-                (
-                    str(n),
-                    f"第 {n} 条记录",
-                    "回复内容。 " * (1 + n % 18),
-                    (date(2026, 1, 1) + timedelta(days=(n - 1) // 10)).isoformat(),
-                    n,
-                )
-                for n in range(1, 1001)
-            ],
+    with session(None) as db:
+        db.add(UserDO(id=uid, email="history@example.com"))
+    with session(root / "users" / uid) as db:
+        db.add(CounterDO(name="web_turns", value=1000))
+        db.add(CounterDO(name="web_messages", value=2000))
+        db.add_all(
+            WebMessageDO(
+                id=2 * n - 1 + pos,
+                source=str(n),
+                position=pos,
+                role=role,
+                content=content,
+            )
+            for n in range(1, 1001)
+            for pos, (role, content) in enumerate(
+                [("human", f"第 {n} 条记录"), ("ai", "回复内容。 " * (1 + n % 18))]
+            )
+        )
+        db.add_all(
+            WebTurnDO(
+                seq=n,
+                source=str(n),
+                request=f"第 {n} 条记录",
+                reply="回复内容。 " * (1 + n % 18),
+                status="done",
+                day=(date(2026, 1, 1) + timedelta(days=(n - 1) // 10)).isoformat(),
+                updated=n,
+            )
+            for n in range(1, 1001)
         )
 
 
@@ -100,6 +116,13 @@ async def preview_chat(timeline, source, text, settings, account):
 
 
 def serve(root):
+    key = (
+        "PREVIEW_SITE_DATABASE_URL"
+        if os.environ.get("PREVIEW_SITE") == "1"
+        else "PREVIEW_DATABASE_URL"
+    )
+    os.environ["DATABASE_URL"] = os.environ[key]
+    clear_accounts()
     for key in tuple(os.environ):
         if key.startswith("SITE_"):
             del os.environ[key]

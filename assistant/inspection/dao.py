@@ -20,9 +20,13 @@ def _control(db, *, write=False):
 
 def clear(root, cid=None):
     with session(root) as db:
-        if control := _control(db, write=True):
-            control.epoch += 1
-        db.execute(delete(Trace) if cid is None else delete(Trace).where(Trace.cid == cid))
+        clear_in_transaction(db, cid)
+
+
+def clear_in_transaction(db, cid=None):
+    control = _control(db, write=True)
+    control.epoch += 1
+    db.execute(delete(Trace) if cid is None else delete(Trace).where(Trace.cid == cid))
 
 
 def state(root, enabled=None):

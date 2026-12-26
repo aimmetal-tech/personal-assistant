@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="720" viewBox="0 0 1120 720" role="img" aria-labelledby="title desc">
-  <title id="title">夸夸统一混合检索、语义遗忘与多库原位索引架构</title>
-  <desc id="desc">Web 强制配置对话模型与千问北京按量 Embedding（1024 维），可选 Cross-Encoder 重排。四座 SQLite 原位维护 FTS5 与 sqlite-vec/NumPy 索引，支持无损后台补建、语义遗忘墓碑与七条业务线。</desc>
+  <title id="title">夸夸的检索、语义遗忘与 PostgreSQL 存储</title>
+  <desc id="desc">网页、MCP 与后台任务共用 PostgreSQL 账号隔离。各业务模块通过 ORM 管理事实、历史、笔记、归纳和检索索引。</desc>
   <defs>
     <marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#2563eb"/></marker>
     <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#0d9488"/></marker>
@@ -23,7 +23,7 @@
 
   <!-- Top Web Runtime Band -->
   <rect x="24" y="20" width="1072" height="210" rx="16" fill="#eff6ff" stroke="#bfdbfe"/>
-  <text x="44" y="54" class="head">前台 · uv run web（必填：对话模型 + 千问北京按量 qwen3.7-text-embedding-flash 1024 维；可选：Reranker）</text>
+  <text x="44" y="54" class="head">Node 同源代理 → FastAPI · 检索与工具调用</text>
   <g text-anchor="middle">
     <g stroke="#93c5fd" fill="#ffffff">
       <rect x="44" y="76" width="236" height="134" rx="12"/>
@@ -35,16 +35,16 @@
     <text x="162" y="132" class="sub">observe 30+30 → RRF 10</text>
     <text x="162" y="154" class="sub">recall 50+50 → RRF 20 → 5</text>
     <text x="162" y="176" class="sub">遗忘 50∪50 核验 + 待处理任务</text>
-    <text x="162" y="198" class="mono">专名保留位 · 墓碑 O(1) 过滤</text>
+    <text x="162" y="198" class="mono">专名保留位 · 先过滤不可引用项</text>
 
     <text x="426" y="106" class="label">③ 会话历史与日报回查</text>
     <text x="426" y="132" class="sub">作用域与 digests_only 前置</text>
     <text x="426" y="154" class="sub">双路 30+30 → RRF 15 扩窗分页</text>
     <text x="426" y="176" class="sub">空查时间倒序 · 工具结果索引</text>
-    <text x="426" y="198" class="mono">web_messages_fts + vec0</text>
+    <text x="426" y="198" class="mono">BM25 + pgvector</text>
 
     <text x="690" y="106" class="label">④ MCP 笔记混合搜索</text>
-    <text x="690" y="132" class="sub">同事务 notes + notes_fts (2:1)</text>
+    <text x="690" y="132" class="sub">笔记与倒排项同事务写入</text>
     <text x="690" y="154" class="sub">600 字/80 重叠分块 MaxSim</text>
     <text x="690" y="176" class="sub">双路 30+30 → 精排最匹配段落</text>
     <text x="690" y="198" class="mono">按账号 env 隔离 · 故障 BM25</text>
@@ -56,41 +56,41 @@
     <text x="954" y="198" class="mono">追问锁定签名与原问题向量</text>
   </g>
 
-  <!-- Arrows down to 4 SQLite Databases -->
+  <!-- Account-scoped data owners -->
   <path class="link both" d="M162 210V284"/>
   <path class="link both" d="M426 210V284"/>
   <path class="link both" d="M690 210V284"/>
   <path class="read" d="M954 284V210"/>
 
-  <!-- SQLite In-Place Hybrid Storage Band -->
+  <text x="558" y="263" text-anchor="middle" class="label">PostgreSQL · RLS</text>
   <g text-anchor="middle">
     <rect x="34" y="286" width="256" height="148" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.6"/>
-    <text x="162" y="316" class="db">memory.sqlite</text>
+    <text x="162" y="316" class="db">memory</text>
     <text x="162" y="344" class="sub">facts · expiry · repetitions</text>
-    <text x="162" y="368" class="sub">facts_fts (中文词法 + labels)</text>
-    <text x="162" y="392" class="sub">fact_vectors + facts_vec (vec0)</text>
+    <text x="162" y="368" class="sub">中文分词 · 标签和词项位置</text>
+    <text x="162" y="392" class="sub">fact_vectors · forget_tasks</text>
     <text x="162" y="416" class="mono">新空间校验完整后原子切换</text>
 
     <rect x="300" y="286" width="256" height="148" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.6"/>
-    <text x="428" y="316" class="db">checkpoints.sqlite</text>
+    <text x="428" y="316" class="db">conversations</text>
     <text x="428" y="344" class="sub">web_turns · web_messages</text>
-    <text x="428" y="368" class="sub">web_messages_fts + web_turn_vec</text>
-    <text x="428" y="392" class="sub">redacted_turns · forget_tasks</text>
+    <text x="428" y="368" class="sub">web_turn_vectors</text>
+    <text x="428" y="392" class="sub">web_sources · web_objects</text>
     <text x="428" y="416" class="mono">按来源/对象版本索引过滤</text>
 
     <rect x="566" y="286" width="256" height="148" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.6"/>
-    <text x="694" y="316" class="db">tools.sqlite</text>
+    <text x="694" y="316" class="db">mcp_server</text>
     <text x="694" y="344" class="sub">events · todos · notes · operations</text>
-    <text x="694" y="368" class="sub">notes_fts (BM25F 标题 2:1 正文)</text>
-    <text x="694" y="392" class="sub">note_chunks + note_chunks_vec</text>
+    <text x="694" y="368" class="sub">BM25F · 标题与正文权重 2:1</text>
+    <text x="694" y="392" class="sub">note_chunks · note_chunk_vectors</text>
     <text x="694" y="416" class="mono">原件保留 · 幂等写入</text>
 
     <rect x="832" y="286" width="256" height="148" rx="12" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.6"/>
-    <text x="960" y="316" class="db teal">dreams.sqlite</text>
+    <text x="960" y="316" class="db teal">insights</text>
     <text x="960" y="344" class="sub">source_cache (增量版本与向量)</text>
-    <text x="960" y="368" class="sub">insights · insights_fts</text>
+    <text x="960" y="368" class="sub">insights · 归纳与证据引用</text>
     <text x="960" y="392" class="sub">progress · runs (用量与状态)</text>
-    <text x="960" y="416" class="mono">只读三库 · 提纯图同源校验</text>
+    <text x="960" y="416" class="mono">原始证据只读 · 发布前复核</text>
   </g>
 
   <!-- Background Workers Band -->
@@ -100,12 +100,12 @@
   </g>
   <path class="read" d="M960 502V436"/>
   <rect x="24" y="504" width="1072" height="196" rx="16" fill="#ecfdf5" stroke="#99f6e4"/>
-  <text x="44" y="538" class="head teal">后台调度 · memory-worker / 账号补建引擎（assistant/indexing.py + forgetting.py + dreams.py）</text>
+  <text x="44" y="538" class="head teal">后台调度 · 按账号授权、互斥与恢复</text>
 
   <g text-anchor="middle">
     <rect x="44" y="556" width="324" height="122" rx="12" fill="#ffffff" stroke="#99f6e4"/>
     <text x="206" y="584" class="label teal">自动分批补建与断点续跑</text>
-    <text x="206" y="610" class="sub">保存千问 Key 验证后自动启动</text>
+    <text x="206" y="610" class="sub">验证嵌入配置并获用户确认后启动</text>
     <text x="206" y="632" class="sub">网络在事务外 · 写入前复核撤销与版本</text>
     <text x="206" y="656" class="mono">支持暂停、重启、无损空间切换</text>
 

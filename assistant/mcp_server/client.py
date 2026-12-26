@@ -8,12 +8,13 @@ from pathlib import Path
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
 
+from assistant.database.engine import database_url
 from assistant.models.settings import GROUPS, UserSettings, service
 
 
 def _mcp_env(settings=None) -> dict[str, str]:
     """Pass only per-account embedding/rerank config via subprocess env (never argv or logs)."""
-    env = {"PYTHONUTF8": "1"}
+    env = {"PYTHONUTF8": "1", "DATABASE_URL": database_url().render_as_string(hide_password=False)}
     # Propagate essential Windows/POSIX runtime vars for subprocess startup without leaking host secrets.
     for keep in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATH", "HOME", "USERPROFILE"):
         if keep in os.environ:
@@ -30,13 +31,13 @@ def _mcp_env(settings=None) -> dict[str, str]:
 
 
 @asynccontextmanager
-async def local_tools(database: Path, *, settings=None):
+async def local_tools(profile: Path, *, settings=None):
     client = MultiServerMCPClient(
         {
             "personal": {
                 "transport": "stdio",
                 "command": sys.executable,
-                "args": ["-m", "assistant.mcp_server", str(database.resolve())],
+                "args": ["-m", "assistant.mcp_server", str(profile.resolve())],
                 "env": _mcp_env(settings),
             }
         }

@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import json
 import time
-from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -13,7 +12,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from assistant.agent.graph import Assistant
 from assistant.mcp_server.client import local_tools
-from assistant.mcp_server.server import connect
 from assistant.memory.facts import Memory
 from assistant.models.chat import chat_model
 from assistant.models.embeddings import Embeddings
@@ -111,49 +109,43 @@ async def main(*, deepseek=False):
     root.mkdir(parents=True)
     write_manifest(root, {"suite": "context", "model": model.model, "day": DAY})
     print(root, flush=True)
-    path = root / "tools.sqlite"
-    with closing(connect(path)) as db:
-        # Empty recall is fixed in this experiment, independent of embedding configuration.
-        async with local_tools(path) as tools, httpx.AsyncClient(trust_env=False) as http:
-            client = Embeddings(http)
-            with (root / "runs.jsonl").open("w", encoding="utf8") as log:
-                for title, expected in expected_events().items():
-                    start, minutes = expected["start"], expected["minutes"]
-                    for mode in ("full", "trim", "summary"):
-                        prepare(db, {"note": None})
-                        memory = Memory(":memory:", client)
-                        app = Assistant(
-                            model,
-                            memory,
-                            tools,
-                            InMemorySaver(),
-                            variant="B" if mode == "full" else "A",
-                            budget=65536 if mode == "full" else 8192,
-                            compress=mode == "summary",
-                        )
-                        reply = await app.turn(
-                            REQUEST,
-                            "case",
-                            DAY,
-                            history=history(title, start, minutes),
-                        )
-                        state = snapshot(db)
-                        ok = (
-                            state["events"] == [expected]
-                            and not state["todos"]
-                            and not state["notes"]
-                        )
-                        record = {
-                            "mode": mode,
-                            "expected": expected,
-                            "ok": ok,
-                            "actual": state,
-                            "reply": reply,
-                            **app.trace,
-                        }
-                        print(json.dumps(record, ensure_ascii=False), file=log, flush=True)
-                        print(mode, title, ok, sum(c["input"] for c in app.usage.calls), flush=True)
-                        memory.close()
+    # Empty recall is fixed in this experiment, independent of embedding configuration.
+    async with local_tools(root) as tools, httpx.AsyncClient(trust_env=False) as http:
+        client = Embeddings(http)
+        with (root / "runs.jsonl").open("w", encoding="utf8") as log:
+            for title, expected in expected_events().items():
+                start, minutes = expected["start"], expected["minutes"]
+                for mode in ("full", "trim", "summary"):
+                    prepare(root, {"note": None})
+                    memory = Memory(root, client)
+                    app = Assistant(
+                        model,
+                        memory,
+                        tools,
+                        InMemorySaver(),
+                        variant="B" if mode == "full" else "A",
+                        budget=65536 if mode == "full" else 8192,
+                        compress=mode == "summary",
+                    )
+                    reply = await app.turn(
+                        REQUEST,
+                        "case",
+                        DAY,
+                        history=history(title, start, minutes),
+                    )
+                    state = snapshot(root)
+                    ok = state["events"] == [expected] and not state["todos"] and not state["notes"]
+                    record = {
+                        "mode": mode,
+                        "expected": expected,
+                        "ok": ok,
+                        "actual": state,
+                        "reply": reply,
+                        **app.trace,
+                    }
+                    print(json.dumps(record, ensure_ascii=False), file=log, flush=True)
+                    print(mode, title, ok, sum(c["input"] for c in app.usage.calls), flush=True)
+                    memory.close()
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@
 
 ### 在自己的电脑上运行
 
+**从旧版升级**请先[停写并导入本机资料](docs/DEVELOPMENT.md#本机-sqlite-资料迁移)。新版只从 PostgreSQL 读取业务记录。建表后、首次启动 Web 或 CLI 前完成导入和核对。
+
 前端和 API 分开启动。后端需要 Python 3.12、uv 和 Docker Compose。首次启动前在根目录 .env 内设置 POSTGRES_PASSWORD 与 APP_DB_PASSWORD 两个不同的随机密码（已有文件仅补这两项），在项目根目录执行以下命令。
 
 ```sh

@@ -1,13 +1,11 @@
-"""Unified hybrid retrieval kernel (FTS5 BM25 + sqlite-vec/NumPy + RRF + optional Reranker).
+"""Unified hybrid retrieval kernel (BM25 + pgvector/NumPy + RRF + optional Reranker).
 
 Preserves legacy terms/entities/Score/eligible/rank/candidates exports for frozen audit replay.
 """
 
 from __future__ import annotations
 
-import json
 import re
-import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -15,7 +13,9 @@ from typing import Any
 import numpy as np
 
 from assistant.inspection import traces as inspector
-from assistant.retrieval.lexical import fts_match
+from assistant.retrieval import dao
+from assistant.retrieval.bm25 import Corpus, phrase
+from assistant.retrieval.lexical import tokenize
 
 SIGNALS = ("vector", "bm25", "hybrid")
 
@@ -74,7 +74,7 @@ def rank(scores: list[Score], mode: str = "hybrid") -> list[Score]:
 
 
 def candidates(
-    db: sqlite3.Connection,
+    db,
     query: str,
     vector: np.ndarray,
     ids: Sequence[int],
@@ -87,15 +87,8 @@ def candidates(
     similarities = embeddings @ vector
     indices = np.argsort(-similarities, kind="stable")[:limit]
     words = list(dict.fromkeys(terms(query).split()))[:100]
-    lexical = {}
-    if words:
-        match = " OR ".join(f'"{word}"' for word in words)
-        lexical = {
-            i: -v
-            for i, v in db.execute(
-                "SELECT rowid,bm25(lexical) FROM lexical WHERE lexical MATCH ?", (match,)
-            )
-        }
+    corpus = Corpus.from_texts(db)
+    lexical = dict(corpus.rank([phrase(word) for word in words], ids, len(ids)))
     peak = max((lexical.get(ids[i], 0) for i in indices), default=0)
     text = query.lower()
     matched = {tag for i in indices for tag in labels[ids[i]] if tag and tag in text}
@@ -111,33 +104,8 @@ def candidates(
 
 
 # ---------------------------------------------------------------------------
-# Unified Hybrid Retrieval Kernel (sqlite-vec + NumPy fallback + FTS5 + RRF)
+# Exact, pre-filtered retrieval. Transient documents share the same scorer.
 # ---------------------------------------------------------------------------
-
-_SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-def _check_ident(name: str) -> str:
-    if not _SAFE_IDENT.fullmatch(name):
-        raise ValueError(f"invalid SQL identifier: {name!r}")
-    return name
-
-
-def load_vec(db: sqlite3.Connection, *, force_fail: bool = False) -> bool:
-    """Attempt to load sqlite-vec into db. Returns False cleanly when unavailable."""
-    if force_fail:
-        return False
-    try:
-        import sqlite_vec
-
-        db.enable_load_extension(True)
-        try:
-            sqlite_vec.load(db)
-        finally:
-            db.enable_load_extension(False)
-        return True
-    except (ImportError, sqlite3.Error, OSError, AttributeError):
-        return False
 
 
 def vec_pack(vector: np.ndarray) -> bytes:
@@ -152,45 +120,18 @@ def vec_unpack(blob: bytes) -> np.ndarray:
     return np.frombuffer(blob, dtype=np.float32)
 
 
-def ensure_vec_table(
-    db: sqlite3.Connection, table: str, dim: int, *, force_fail: bool = False
-) -> bool:
-    """Create or align a vec0 virtual table for the given dimension. Returns True if ready."""
-    _check_ident(table)
-    if dim <= 0 or not load_vec(db, force_fail=force_fail):
-        return False
-    row = db.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
-    ).fetchone()
-    expected = f"float[{int(dim)}]"
-    if row is not None and expected not in (row[0] or ""):
-        db.execute(f"DROP TABLE IF EXISTS {table}")
-        row = None
-    if row is None:
-        db.execute(
-            f"CREATE VIRTUAL TABLE {table} USING vec0(embedding float[{int(dim)}] distance_metric=cosine)"
-        )
-    return True
-
-
-def _table_exists(db: sqlite3.Connection, table: str) -> bool:
-    return (
-        db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
-        is not None
-    )
-
-
 def vec_search(
-    db: sqlite3.Connection,
+    db,
     *,
     query_vector: np.ndarray,
     eligible_ids: Sequence[int] | set[int],
     table: str | None = None,
+    model: str | None = None,
     vectors_fallback: Mapping[int, np.ndarray] | None = None,
     limit: int = 50,
     force_numpy: bool = False,
 ) -> tuple[list[tuple[int, float]], str | None]:
-    """Pre-filtered Top-K cosine vector search using sqlite-vec when available, else NumPy."""
+    """Use exact pgvector search in a single model space, or in-memory cosine for transient data."""
     if not eligible_ids or limit <= 0:
         return [], None
     q = np.asarray(query_vector, dtype=np.float32).reshape(-1)
@@ -199,42 +140,16 @@ def vec_search(
         return [], "invalid_query_vector"
     q = q / np.float32(q_norm)
     allowed = list(dict.fromkeys(int(i) for i in eligible_ids))
-    allowed_set = set(allowed)
     k = min(limit, len(allowed))
 
     degraded: str | None = None
     if table and not force_numpy:
-        _check_ident(table)
-        if load_vec(db) and _table_exists(db, table):
-            try:
-                q_blob = q.tobytes()
-                if len(allowed) <= 500:
-                    placeholders = ",".join("?" for _ in allowed)
-                    rows = db.execute(
-                        f"SELECT rowid, distance FROM {table} "
-                        f"WHERE embedding MATCH ? AND k = ? AND rowid IN ({placeholders})",
-                        (q_blob, k, *allowed),
-                    ).fetchall()
-                else:
-                    rows = db.execute(
-                        f"SELECT rowid, distance FROM {table} "
-                        f"WHERE embedding MATCH ? AND k = ? "
-                        f"AND rowid IN (SELECT value FROM json_each(?))",
-                        (q_blob, k, json.dumps(allowed)),
-                    ).fetchall()
-                hits = [
-                    (int(rid), max(0.0, min(1.0, 1.0 - float(dist))))
-                    for rid, dist in rows
-                    if int(rid) in allowed_set
-                ]
-                hits.sort(key=lambda pair: (-pair[1], pair[0]))
-                if len(hits) == k or vectors_fallback is None:
-                    return hits[:k], None
-                degraded = "vec_numpy_fallback"
-            except sqlite3.Error:
-                degraded = "vec_numpy_fallback"
-        elif _table_exists(db, table):
-            degraded = "vec_numpy_fallback"
+        if not model:
+            raise ValueError("向量检索必须指定模型空间")
+        hits = dao.nearest(db, table, model, q, allowed, k)
+        if len(hits) == k or vectors_fallback is None:
+            return hits, None
+        degraded = "vec_numpy_fallback"
 
     if not vectors_fallback:
         return [], degraded
@@ -264,7 +179,7 @@ def vec_search(
 
 
 def bm25_search(
-    db: sqlite3.Connection,
+    db,
     *,
     fts_table: str,
     query: str,
@@ -273,45 +188,20 @@ def bm25_search(
     lexicon: Iterable[str] | None = None,
     weights: Sequence[float] | None = None,
 ) -> list[tuple[int, float]]:
-    """Pre-filtered FTS5 BM25 search with safe MATCH generation and optional BM25F weights."""
-    _check_ident(fts_table)
-    if limit <= 0 or not _table_exists(db, fts_table):
+    """Score exact phrase hits on the same corpus before applying the eligibility cut."""
+    if limit <= 0:
         return []
-    match = fts_match(query, lexicon=lexicon)
-    if not match:
+    tokens = list(dict.fromkeys(tokenize(query, lexicon=lexicon)))[:64]
+    phrases = [words for token in tokens if (words := phrase(token))]
+    if not phrases:
         return []
-    bm25_expr = (
-        f"bm25({fts_table}, {', '.join(str(float(w)) for w in weights)})"
-        if weights
-        else f"bm25({fts_table})"
-    )
-    if eligible_ids is not None:
-        allowed = list(dict.fromkeys(int(i) for i in eligible_ids))
-        if not allowed:
-            return []
-        if len(allowed) <= 500:
-            placeholders = ",".join("?" for _ in allowed)
-            sql = (
-                f"SELECT rowid, {bm25_expr} AS score FROM {fts_table} "
-                f"WHERE {fts_table} MATCH ? AND rowid IN ({placeholders}) "
-                f"ORDER BY score ASC, rowid ASC LIMIT ?"
-            )
-            rows = db.execute(sql, (match, *allowed, limit)).fetchall()
-        else:
-            sql = (
-                f"SELECT rowid, {bm25_expr} AS score FROM {fts_table} "
-                f"WHERE {fts_table} MATCH ? AND rowid IN (SELECT value FROM json_each(?)) "
-                f"ORDER BY score ASC, rowid ASC LIMIT ?"
-            )
-            rows = db.execute(sql, (match, json.dumps(allowed), limit)).fetchall()
+    if isinstance(db, Corpus):
+        corpus = db
+    elif isinstance(db, Mapping):
+        corpus = Corpus.from_texts(db)
     else:
-        sql = (
-            f"SELECT rowid, {bm25_expr} AS score FROM {fts_table} "
-            f"WHERE {fts_table} MATCH ? ORDER BY score ASC, rowid ASC LIMIT ?"
-        )
-        rows = db.execute(sql, (match, limit)).fetchall()
-    # SQLite bm25() returns negative scores where more negative = better match.
-    return [(int(rid), max(0.0, -float(score))) for rid, score in rows]
+        corpus = dao.matching_postings(db, fts_table, {word for group in phrases for word in group})
+    return corpus.rank(phrases, eligible_ids, limit, weights)
 
 
 @dataclass

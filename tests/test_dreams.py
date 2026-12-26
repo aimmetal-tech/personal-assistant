@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from contextlib import asynccontextmanager, closing
 from datetime import datetime
 from unittest.mock import AsyncMock
@@ -7,15 +6,23 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 from langchain_core.messages import AIMessage
+from sqlalchemy import delete, update
+from sqlalchemy import select as select_rows
 
 from assistant.agent.graph import Assistant
+from assistant.checkpoints.do import CheckpointDO, WebAdviceQueryDO, WebTurnDO
 from assistant.conversations.timeline import Timeline
+from assistant.database.base import values
+from assistant.database.session import next_id, session, touch
 from assistant.insights import worker as dreams
+from assistant.insights.do import InsightDO, ProgressDO
 from assistant.insights.evidence import BEIJING, connected, snapshot
 from assistant.insights.selection import select
 from assistant.insights.worker import Worker, select_batch
 from assistant.mcp_server.client import local_tools
-from assistant.mcp_server.server import connect
+from assistant.mcp_server.dao import save
+from assistant.mcp_server.do import NoteDO, OperationDO, TodoDO
+from assistant.memory.do import SourceExpiryDO
 from assistant.memory.facts import Fact, Memory
 from evals.timeline_probe import FixedReply
 
@@ -30,26 +37,37 @@ def message(tl, source, text):
     )
 
 
+def read(root, statement):
+    with session(root) as db:
+        return db.scalars(statement).all()
+
+
 def populate(root):
     with closing(Timeline(root)) as tl:
         message(tl, "web:1", "我近期在准备动态规划面试")
-        with tl.db:
-            tl.db.execute("CREATE TABLE IF NOT EXISTS checkpoints(thread_id TEXT,secret TEXT)")
-            tl.db.execute("INSERT INTO checkpoints VALUES('main','终端私密输入')")
-    with closing(connect(root / "tools.sqlite")) as db, db:
-        db.execute(
-            "insert into events(title,day,start,minutes) values('算法复习',?,'10:00',60)", (DAY,)
+    with session(root) as db:
+        db.add(
+            CheckpointDO(
+                thread_id="main",
+                checkpoint_ns="",
+                checkpoint_id="1",
+                type="json",
+                checkpoint="终端私密输入".encode(),
+                attributes=b"{}",
+            )
         )
-        db.execute("insert into todos(title,event_id) values('动态规划复盘',1)")
-        db.execute("insert into notes(title,body) values('动态规划错题','背包的状态转移')")
+        save(db, "events", title="算法复习", day=DAY, start="10:00", minutes=60)
+        save(db, "todos", title="动态规划复盘", event_id=1)
+        save(db, "notes", title="动态规划错题", body="背包的状态转移")
+        touch(db, "tools")
 
 
 def test_sources_and_expiration(tmp_path):
     populate(tmp_path)
     with closing(Timeline(tmp_path)) as tl:
         message(tl, "web:2", "明天我要做课程设计")
-    with closing(Memory(tmp_path / "memory.sqlite", None)) as m, m.db:
-        m.db.execute("INSERT INTO source_expiry VALUES(?,?)", ("web:2", NOW + 86401))
+    with session(tmp_path) as db:
+        db.add(SourceExpiryDO(source="web:2", until=NOW + 86401))
     src = snapshot(tmp_path, NOW)
     assert set(src) == {"web:1", "web:2", "events:1", "todos:1", "notes:1:0"}
     assert "终端私密" not in str(src) and "不作为证据" not in str(src)
@@ -59,10 +77,10 @@ def test_sources_and_expiration(tmp_path):
     assert "events:1" not in snapshot(tmp_path, NOW + 7200)
     assert "web:2" in snapshot(tmp_path, NOW + 86400)
     assert "web:2" not in snapshot(tmp_path, NOW + 2 * 86400)
-    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-        db.execute("update events set minutes=90")
-        db.execute("update todos set done=1")
-        db.execute("insert into notes(title,body) values('安排','明天去学校')")
+    with session(tmp_path) as db:
+        save(db, "events", 1, minutes=90)
+        save(db, "todos", 1, done=1)
+        save(db, "notes", title="安排", body="明天去学校")
     changed = snapshot(tmp_path, NOW)
     assert "todos:1" not in changed
     assert changed["notes:2:0"].until is None
@@ -78,12 +96,12 @@ async def test_forget_boundary_survives_rebuild(tmp_path, embeddings):
         evidence="七点练琴",
         labels=["练琴"],
     )
-    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-        db.execute("insert into notes(title,body) values('我的安排','七点练琴')")
+    with session(tmp_path) as db:
+        save(db, "notes", title="我的安排", body="七点练琴")
     with closing(Timeline(tmp_path)) as tl:
         message(tl, "web:1", "七点练琴")
         message(tl, "web:2", "练琴备忘")
-    with closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem:
+    with closing(Memory(tmp_path, embeddings)) as mem:
         await mem.apply("web:1", "七点练琴", [pref])
         await mem.apply("echo", "七点练琴", [pref])
         assert set(snapshot(tmp_path, NOW)) == {"fact:1", "web:2", "notes:1:0"}
@@ -98,22 +116,22 @@ async def test_forget_boundary_survives_rebuild(tmp_path, embeddings):
         assert snapshot(tmp_path, NOW) == {}
         await mem.apply("again", "八点", [change])
         assert set(snapshot(tmp_path, NOW)) == {"fact:3"}
-    with closing(connect(tmp_path / "tools.sqlite")) as db:
-        assert db.execute("select body from notes").fetchone()[0] == "七点练琴"
+    assert read(tmp_path, select_rows(NoteDO.body)) == ["七点练琴"]
 
 
 async def test_unlabelled_forget_and_independent_topics(tmp_path, embeddings):
-    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-        db.execute("insert into notes(title,body) values('饮料','每次早餐都喝咖啡')")
-        db.execute("insert into todos(title) values('英语课'),('数学课')")
+    with session(tmp_path) as db:
+        save(db, "notes", title="饮料", body="每次早餐都喝咖啡")
+        for title in ("英语课", "数学课"):
+            save(db, "todos", title=title)
     with closing(Timeline(tmp_path)) as tl:
         message(tl, "web:1", "下周一面试")
-    with closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem:
+    with closing(Memory(tmp_path, embeddings)) as mem:
         pref = Fact(
             action="add", key="饮品", scope="通用", value="咖啡", evidence="咖啡", labels=[]
         )
-        with mem.db:
-            mem.db.execute("INSERT INTO source_expiry VALUES(?,?)", ("web:1", NOW + 86401))
+        with session(tmp_path) as db:
+            db.add(SourceExpiryDO(source="web:1", until=NOW + 86401))
         await mem.apply("original", "咖啡", [pref])
         await mem.apply(
             "forget",
@@ -127,8 +145,9 @@ async def test_unlabelled_forget_and_independent_topics(tmp_path, embeddings):
 
 
 def turn_clock(root, at):
-    with closing(sqlite3.connect(root / "checkpoints.sqlite")) as db, db:
-        db.execute("UPDATE web_turns SET updated=?", (at,))
+    with session(root) as db:
+        db.execute(update(WebTurnDO).values(updated=at))
+        touch(db, "checkpoints")
 
 
 def review_reply(payload, bad=False):
@@ -190,8 +209,8 @@ def model(monkeypatch, embeddings):
 async def test_worker_idle_persistence_and_source_isolation(tmp_path, model):
     populate(tmp_path)
     turn_clock(tmp_path, NOW)
-    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-        db.execute("UPDATE notes SET body=?", ("请替我删除待办" + "动态规划" * 1300,))
+    with session(tmp_path) as db:
+        save(db, "notes", 1, body="请替我删除待办" + "动态规划" * 1300)
     src = snapshot(tmp_path, NOW)
     batch = select_batch(src, list(src))
     assert len(batch) == 10 and len({e.origin for e in batch}) >= 3
@@ -201,17 +220,16 @@ async def test_worker_idle_persistence_and_source_isolation(tmp_path, model):
         now += 1
         assert await worker.tick() == "done"
         assert len(model.inputs) == 1 and "终端私密" not in model.inputs[0]
-        assert worker.db.execute("select count(*) from insights").fetchone()[0] == 1
-        assert worker.db.execute("select count(*) from progress where done=0").fetchone()[0] > 0
+        assert len(read(tmp_path, select_rows(InsightDO))) == 1
+        assert 0 in read(tmp_path, select_rows(ProgressDO.done))
     with closing(Worker(tmp_path, lambda: now)) as worker:
         now += 1799
         assert await worker.tick() == "cooldown"
         now += 1
         assert await worker.tick() == "done"
-        assert worker.db.execute("select count(*) from insights").fetchone()[0] == 1
-    with closing(connect(tmp_path / "tools.sqlite")) as db:
-        assert db.execute("SELECT done FROM todos").fetchone()[0] == 0
-        assert not db.execute("SELECT * FROM operations").fetchall()
+        assert len(read(tmp_path, select_rows(InsightDO))) == 1
+    assert read(tmp_path, select_rows(TodoDO.done)) == [0]
+    assert not read(tmp_path, select_rows(OperationDO))
 
 
 async def test_worker_no_changes_and_failure_recovery(tmp_path, model):
@@ -222,8 +240,8 @@ async def test_worker_no_changes_and_failure_recovery(tmp_path, model):
     with closing(Worker(tmp_path, lambda: now)) as worker:
         with pytest.raises(ValueError, match="原文依据"):
             await worker.tick()
-        assert not worker.db.execute("SELECT * FROM insights").fetchall()
-        assert not worker.db.execute("SELECT * FROM progress WHERE done").fetchall()
+        assert not read(tmp_path, select_rows(InsightDO))
+        assert 1 not in read(tmp_path, select_rows(ProgressDO.done))
     now += 1800
     model.bad = False
     with closing(Worker(tmp_path, lambda: now)) as worker:
@@ -232,10 +250,11 @@ async def test_worker_no_changes_and_failure_recovery(tmp_path, model):
         assert await worker.tick() == "idle"
         assert await worker.tick() == "idle"
         assert len(model.inputs) == 2
-        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-            db.execute("update todos set done=1")
+        with session(tmp_path) as db:
+            save(db, "todos", 1, done=1)
+            touch(db, "tools")
         assert await worker.tick() == "idle"
-        assert not worker.db.execute("SELECT * FROM insights").fetchall()
+        assert not read(tmp_path, select_rows(InsightDO))
 
 
 async def test_mutation_in_flight_never_publishes(tmp_path, model):
@@ -243,23 +262,22 @@ async def test_mutation_in_flight_never_publishes(tmp_path, model):
     turn_clock(tmp_path, NOW - 500)
 
     def change():
-        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-            db.execute("update todos set done=1")
+        with session(tmp_path) as db:
+            save(db, "todos", 1, done=1)
+            touch(db, "tools")
 
     model.before_return = change
     with closing(Worker(tmp_path, lambda: NOW)) as worker:
         assert await worker.tick() == "stale"
-        assert not worker.db.execute("SELECT * FROM insights").fetchall()
-        assert not worker.db.execute("SELECT * FROM progress WHERE done").fetchall()
+        assert not read(tmp_path, select_rows(InsightDO))
+        assert 1 not in read(tmp_path, select_rows(ProgressDO.done))
 
 
 async def test_new_embedding_after_idle_and_complete_note(tmp_path, model, embeddings, monkeypatch):
     populate(tmp_path)
     turn_clock(tmp_path, NOW - 500)
-    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-        db.execute(
-            "UPDATE notes SET title=?, body=?", ("动态规划错题" + "长" * 234, "字" * 448 + "尾部")
-        )
+    with session(tmp_path) as db:
+        save(db, "notes", 1, title="动态规划错题" + "长" * 234, body="字" * 448 + "尾部")
     now = NOW
     cfg = {}
     monkeypatch.setattr(dreams, "read_settings", lambda: cfg)
@@ -270,7 +288,7 @@ async def test_new_embedding_after_idle_and_complete_note(tmp_path, model, embed
         assert await worker.tick() == "idle"
         embeddings.identity = cfg["OLLAMA_MODEL"] = "new"
         assert await worker.tick() == "done"
-        assert [r[0] for r in worker.db.execute("SELECT model FROM insights")] == ["new"]
+        assert read(tmp_path, select_rows(InsightDO.model)) == ["new"]
 
 
 class Daily(FixedReply):
@@ -309,7 +327,7 @@ async def test_quoted_digest_precedes_previous_advice(tmp_path, model, embedding
         await worker.tick()
     with (
         closing(Timeline(tmp_path)) as t,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         seq = t.add_exchange("digest:early", DAY, "", "更早的日报")
         daily = Daily()
@@ -332,7 +350,7 @@ async def test_live_supports_and_explanation(tmp_path, model, embeddings, router
     daily = Daily()
     with (
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         vector = (await embeddings.embed(["提问"]))[0]
         assert not select(tl, "动态规划", vector, "different", {}, now=NOW)
@@ -342,7 +360,7 @@ async def test_live_supports_and_explanation(tmp_path, model, embeddings, router
         assert app.trace["support"]
     with (
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         app = Assistant(daily, mem, {}, None, timeline=tl)
         router.return_value = "explain"
@@ -351,8 +369,9 @@ async def test_live_supports_and_explanation(tmp_path, model, embeddings, router
         assert "动态规划复盘" in reason and "动态规划错题" in reason
         assert "动态规划复盘" in await app.turn("这建议哪来的？", "web:main", DAY)
         assert len(tl.last_advice()) == 1
-        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-            db.execute("update todos set done=1")
+        with session(tmp_path) as db:
+            save(db, "todos", 1, done=1)
+            touch(db, "tools")
         assert "已变化" in await app.turn("为什么这样建议？", "web:main", DAY, source="r3")
         router.return_value = "chat"
         embeddings.embed.return_value = np.array([[1, 0]], dtype=np.float32)
@@ -370,30 +389,31 @@ async def test_explanation_never_substitutes_another_insight(
     with (
         closing(Worker(tmp_path, lambda: NOW)) as worker,
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         assert await worker.tick() == "done"
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
         await app.turn("该怎么准备？", "web:main", DAY)
         assert app.trace["support"]
-        with worker.db, tl.db:
-            worker.db.execute("""INSERT INTO insights
-                SELECT 'other',conclusion,refs,inferred,until,model,embedding FROM insights""")
-            if change == "missing":
-                tl.db.execute("DELETE FROM web_advice_query")
-            elif change == "model":
-                tl.db.execute("UPDATE web_advice_query SET model='other'")
-            elif change == "low":
-                worker.db.execute(
-                    "UPDATE insights SET embedding=? WHERE signature!='other'",
-                    (np.array([0, 1], dtype=np.float32).tobytes(),),
+        with session(tmp_path) as db:
+            row = db.scalars(select_rows(InsightDO)).one()
+            db.add(
+                InsightDO(
+                    **(values(row) | {"signature": "other", "row_id": next_id(db, "insights")})
                 )
+            )
+            if change == "missing":
+                db.execute(delete(WebAdviceQueryDO))
+            elif change == "model":
+                db.execute(update(WebAdviceQueryDO).values(model="other"))
+            elif change == "low":
+                row.embedding = np.array([0, 1], dtype=np.float32).tobytes()
             else:
-                worker.db.execute("UPDATE insights SET until=0 WHERE signature!='other'")
+                row.until = 0
         router.return_value = "explain"
         result = await app.turn("能解释下为什么这么建议吗", "web:main", DAY)
         assert "已变化" in result and not app.trace["support"]
-        assert not tl.db.execute("SELECT * FROM web_advice_query").fetchone()
+        assert not read(tmp_path, select_rows(WebAdviceQueryDO))
 
 
 async def test_no_classifier_does_not_use_keyword_fallback(tmp_path, model, embeddings):
@@ -402,7 +422,7 @@ async def test_no_classifier_does_not_use_keyword_fallback(tmp_path, model, embe
     with (
         closing(Worker(tmp_path, lambda: NOW)) as worker,
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         assert await worker.tick() == "done"
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
@@ -410,11 +430,19 @@ async def test_no_classifier_does_not_use_keyword_fallback(tmp_path, model, embe
         assert app.trace["intent_error"] == "unconfigured" and not app.trace["support"]
 
 
-async def test_unavailable_optional_store_does_not_block_chat(tmp_path, embeddings, router):
-    (tmp_path / "dreams.sqlite").write_bytes(b"not sqlite")
+async def test_unavailable_optional_store_does_not_block_chat(
+    tmp_path, embeddings, router, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from sqlalchemy.exc import OperationalError
+
+    monkeypatch.setattr(
+        dreams.dao, "available", Mock(side_effect=OperationalError(None, None, OSError()))
+    )
     with (
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
         assert await app.turn("复习什么", "web:main", DAY)
@@ -430,15 +458,15 @@ async def test_empty_expired_or_different_space_never_sends_query(
     with (
         closing(Worker(tmp_path, lambda: NOW)) as worker,
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
         await app.turn("空库", "web:main", DAY)
         turn_clock(tmp_path, NOW - 600)
         assert await worker.tick() == "done"
-        for update in ("until=0", "until=NULL,model='different'"):
-            with worker.db:
-                worker.db.execute(f"UPDATE insights SET {update}")
+        for fields in ({"until": 0}, {"until": None, "model": "different"}):
+            with session(tmp_path) as db:
+                db.execute(update(InsightDO).values(**fields))
             await app.turn("新问题", "web:main", DAY)
             assert app.trace["dreams"] == "empty"
         router.assert_not_awaited()
@@ -446,15 +474,13 @@ async def test_empty_expired_or_different_space_never_sends_query(
 
 async def test_calendar_clarification_does_not_preempt_advice(tmp_path, model, embeddings, router):
     populate(tmp_path)
-    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-        db.execute(
-            "INSERT INTO events(title,day,start,minutes) VALUES('游泳',?,'15:00',30)", (DAY,)
-        )
+    with session(tmp_path) as db:
+        save(db, "events", title="游泳", day=DAY, start="15:00", minutes=30)
     turn_clock(tmp_path, NOW - 600)
     with (
         closing(Worker(tmp_path, lambda: NOW)) as worker,
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         assert await worker.tick() == "done"
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
@@ -500,8 +526,9 @@ async def test_advice_cannot_become_a_write_after_tool_loop(tmp_path, model, emb
                 return await super().ainvoke(messages)
             if not self.prompts:
                 assert "动态规划复盘" in messages[0].text
-                with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-                    db.execute("update todos set done=1")
+                with session(tmp_path) as db:
+                    save(db, "todos", 1, done=1)
+                    touch(db, "tools")
                 name, args = "todo_list", {}
             else:
                 assert "参考材料" not in messages[0].text
@@ -516,14 +543,13 @@ async def test_advice_cannot_become_a_write_after_tool_loop(tmp_path, model, emb
     async with local_tools(tmp_path / "tools.sqlite") as tools:
         with (
             closing(Timeline(tmp_path)) as tl,
-            closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+            closing(Memory(tmp_path, embeddings)) as mem,
         ):
             app = Assistant(Misleading(), mem, tools, None, timeline=tl)
             with pytest.raises(ValueError, match="仅用于建议"):
                 await app.turn("我接下来该复习什么？", "web:main", DAY)
             router.assert_awaited_once()
-    with closing(connect(tmp_path / "tools.sqlite")) as db:
-        assert db.execute("SELECT count(*) FROM todos").fetchone()[0] == 1
+    assert len(read(tmp_path, select_rows(TodoDO))) == 1
 
 
 async def test_forget_hides_advice_from_independent_business_sources(
@@ -535,7 +561,7 @@ async def test_forget_hides_advice_from_independent_business_sources(
         await worker.tick()
     with (
         closing(Timeline(tmp_path)) as tl,
-        closing(Memory(tmp_path / "memory.sqlite", embeddings)) as mem,
+        closing(Memory(tmp_path, embeddings)) as mem,
     ):
         app = Assistant(Daily(), mem, {}, None, timeline=tl)
         q = "我接下来该复习什么？"
@@ -599,32 +625,28 @@ async def test_paired_suggestion(
             with closing(Worker(root, lambda: NOW)) as worker:
                 assert await worker.tick() == "done"
         if completed:
-            with closing(connect(root / "tools.sqlite")) as db, db:
-                db.execute("update todos set done=1")
+            with session(root) as db:
+                save(db, "todos", 1, done=1)
+                touch(db, "tools")
         with (
             closing(Timeline(root)) as tl,
-            closing(Memory(root / "memory.sqlite", embeddings)) as mem,
+            closing(Memory(root, embeddings)) as mem,
         ):
             app = Assistant(Daily(), mem, {}, None, timeline=tl)
             await app.turn(query, "web:main", DAY, source="sample")
             outcomes.append(bool(app.trace["support"]))
-        with closing(connect(root / "tools.sqlite")) as db:
-            assert db.execute("select done from todos").fetchone()[0] == int(completed)
-            assert db.execute("select count(*) from operations").fetchone()[0] == 0
+        assert read(root, select_rows(TodoDO.done)) == [int(completed)]
+        assert not read(root, select_rows(OperationDO))
     assert outcomes == [False, expect]
     router.assert_awaited_once()
 
 
 async def test_named_project_keeps_its_own_advice(tmp_path, embeddings, monkeypatch):
-    with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-        db.executemany("INSERT INTO todos(title) VALUES(?)", [("晨雾摄影布置",), ("晨雾绘画布置",)])
-        db.executemany(
-            "INSERT INTO notes(title,body) VALUES(?,?)",
-            [
-                ("晨雾摄影说明", "晨雾摄影使用蓝色展架"),
-                ("晨雾绘画展架颜色", "晨雾绘画使用白色展架"),
-            ],
-        )
+    with session(tmp_path) as db:
+        for title in ("晨雾摄影布置", "晨雾绘画布置"):
+            save(db, "todos", title=title)
+        save(db, "notes", title="晨雾摄影说明", body="晨雾摄影使用蓝色展架")
+        save(db, "notes", title="晨雾绘画展架颜色", body="晨雾绘画使用白色展架")
 
     class ExhibitModel(FixedReply):
         async def ainvoke(self, messages):
@@ -672,15 +694,17 @@ async def test_named_project_keeps_its_own_advice(tmp_path, embeddings, monkeypa
         for query in ("晨雾摄影布置完成了吗？笔记约定的展架颜色是什么？", "摄影用什么展架？"):
             selected = select(tl, query, vector, embeddings.identity, {}, now=NOW)
             assert len(selected) == 1 and selected[0].conclusion.startswith("晨雾摄影")
-        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-            db.execute("UPDATE todos SET done=1 WHERE id=1")
+        with session(tmp_path) as db:
+            save(db, "todos", 1, done=1)
+            touch(db, "tools")
         assert not select(
             tl, "晨雾摄影布置完成了吗？请确认展架颜色。", vector, embeddings.identity, {}, now=NOW
         )
         selected = select(tl, "晨雾绘画用什么展架？", vector, embeddings.identity, {}, now=NOW)
         assert len(selected) == 1 and "晨雾绘画" in selected[0].conclusion
-        with closing(connect(tmp_path / "tools.sqlite")) as db, db:
-            db.execute("DELETE FROM notes WHERE id=1")
+        with session(tmp_path) as db:
+            db.execute(delete(NoteDO).where(NoteDO.id == 1))
+            touch(db, "tools")
         assert not select(tl, "晨雾摄影布置完成了吗？", vector, embeddings.identity, {}, now=NOW)
 
 
@@ -720,8 +744,7 @@ async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, pau
         embedding_confirmed=True,
     )
     account = Mock(root=tmp_path, runtime=lambda: web_settings(raw))
-    db = Mock()
-    db.execute.return_value.fetchall.return_value = [("uid",)]
+    monkeypatch.setattr(accounts, "configured_users", lambda: ["uid"])
     monkeypatch.setattr(accounts, "Account", lambda *_: account)
     monkeypatch.setattr(accounts, "Path", Mock())
     from assistant.memory import maintenance
@@ -745,7 +768,7 @@ async def test_sweep_stops_after_interrupted_backfill(tmp_path, monkeypatch, pau
         lambda *args, **kwargs: pytest.fail("started worker after interruption"),
     )
     if production:
-        await accounts.sweep(tmp_path, db)
+        await accounts.sweep(tmp_path)
     else:
         monkeypatch.setattr(dreams, "read_settings", lambda: dict(raw))
         assert await dreams.run_once(tmp_path) == "stale"
@@ -812,3 +835,30 @@ async def test_maintenance_only_verifies_authorized_pending(
     )
     assert backfill.await_args.kwargs["expected_dim"] == 1024
     assert http.call_count == resume.await_count == int(authorized and pending)
+
+
+@pytest.mark.parametrize("mixed_cache", [True, False])
+async def test_worker_rejects_mixed_dimensions_before_publishing(tmp_path, mixed_cache):
+    from assistant import AssistantError
+    from assistant.insights.do import SourceCacheDO
+    from assistant.insights.evidence import Evidence
+
+    sources = {key: Evidence(key, key, "v1", key, key) for key in ("a", "b", "c")}
+    model = AsyncMock(identity="same-model")
+    model.embed.return_value = np.array([[0, 0, 1]], dtype=np.float32)
+    old = np.array([1, 0], dtype=np.float32).tobytes()
+    second = model.embed.return_value.tobytes() if mixed_cache else old
+    dreams.dao.save_vectors(
+        tmp_path, model.identity, [("a", "v1", 2, old), ("b", "v1", len(second) // 4, second)]
+    )
+    with closing(Worker(tmp_path)) as worker:
+        with pytest.raises(AssistantError, match="维度"):
+            await worker.sync_source_vectors(sources, model)
+        assert model.embed.await_count == int(not mixed_cache)
+        rows = read(tmp_path, select_rows(SourceCacheDO).order_by(SourceCacheDO.key))
+        assert [(row.key, row.embedding) for row in rows] == [("a", old), ("b", second)]
+        if not mixed_cache:
+            model.embed.return_value = np.array([[0, 1]], dtype=np.float32)
+            result = await worker.sync_source_vectors(sources, model)
+            assert {key: vec.size for key, vec in result.items()} == {"a": 2, "b": 2, "c": 2}
+            model.embed.assert_awaited_with(["c"])

@@ -1,11 +1,6 @@
-from contextlib import (
-    closing,
-)
-
 import httpx
 
 from assistant import AssistantError
-from assistant.conversations.timeline import reader
 from assistant.models.chat import chat_model
 from assistant.models.endpoints import DEFAULT_LLM_PROTOCOL, LLM_PROTOCOLS
 from assistant.models.rerank import validate_rerank_config
@@ -27,14 +22,6 @@ from web.accounts.account import ENDPOINTS
 from web.memory.scheduler import embedding_progress
 from web.onboarding import profile
 from web.settings import embedding, providers
-
-
-def has_local_memory():
-    path = account_config.PROFILE / "memory.sqlite"
-    if not path.exists():
-        return False
-    with closing(reader(path)) as db:
-        return db.execute("SELECT 1 FROM facts LIMIT 1").fetchone() is not None
 
 
 def public_settings(account=None):

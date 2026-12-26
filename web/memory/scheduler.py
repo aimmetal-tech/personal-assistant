@@ -1,10 +1,8 @@
 import asyncio
-import sqlite3
-from contextlib import (
-    closing,
-)
+import logging
 
-from assistant.conversations.timeline import exclusive
+from assistant.database import StorageError
+from assistant.database.session import exclusive
 from assistant.memory.backfill import backfill_status
 from assistant.memory.maintenance import advance_account
 from assistant.memory.visibility import pending_forget_count
@@ -18,8 +16,9 @@ from assistant.models.settings import (
 )
 from web.accounts import account as account_config
 from web.accounts.account import Account
-from web.auth.database import database
 from web.onboarding import profile
+
+logger = logging.getLogger(__name__)
 
 
 def _qianwen_identity():
@@ -30,8 +29,6 @@ def _qianwen_identity():
 
 
 def embedding_progress(directory):
-    if not directory.exists():
-        return {"total": 0, "done": 0, "pending": 0, "ready": True, "domains": {}}
     return backfill_status(directory, _qianwen_identity(), QIANWEN_EMBEDDING_DIM)
 
 
@@ -61,10 +58,15 @@ class IndexTasks:
                     expected_dim=QIANWEN_EMBEDDING_DIM,
                     can_verify=profile.view(saved)["tested"],
                 )
-        except (asyncio.CancelledError, *SERVICE_ERRORS, sqlite3.Error, OSError):
+        except (asyncio.CancelledError, *SERVICE_ERRORS, StorageError, OSError):
             return
         finally:
-            self.publish(directory, index_status(directory) | {"type": "index"})
+            try:
+                status = index_status(directory)
+            except StorageError as error:
+                logger.warning("补建状态读取失败 %s", type(error).__name__)
+            else:
+                self.publish(directory, status | {"type": "index"})
 
     def schedule(self, uid, directory):
         existing = self.tasks.get(uid)
@@ -73,8 +75,7 @@ class IndexTasks:
 
         def load_current():
             if self.root is not None:
-                with closing(database(self.root)) as db:
-                    return Account(self.root, db, uid).runtime()
+                return Account(self.root, uid).runtime()
             return web_settings(read_settings())
 
         task = asyncio.create_task(self._run_backfill(uid, directory, load_current))
@@ -93,10 +94,13 @@ class IndexTasks:
                 directory = (
                     (self.root / "users" / uid) if self.root is not None else account_config.PROFILE
                 )
-                if not directory.exists():
+                try:
+                    pending = (
+                        pending_forget_count(directory) > 0
+                        or not embedding_progress(directory)["ready"]
+                    )
+                except StorageError as error:
+                    logger.warning("跳过本轮账号索引检查 %s", type(error).__name__)
                     continue
-                if (
-                    pending_forget_count(directory) > 0
-                    or not embedding_progress(directory)["ready"]
-                ):
+                if pending:
                     self.schedule(uid, directory)

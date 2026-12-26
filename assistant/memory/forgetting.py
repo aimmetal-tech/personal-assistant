@@ -1,13 +1,8 @@
-"""Line 5: Provenance revocation, high-recall union scan, semantic leak classification, and resumable tombstones."""
+"""Version-scoped provenance revocation and resumable semantic verification."""
 
-from __future__ import annotations
-
-import hashlib
 import json
-import sqlite3
 import time
-from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,22 +10,19 @@ import httpx
 import numpy as np
 from anthropic import AnthropicError
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field
 
 from assistant import AssistantError
-from assistant.checkpoints.database import open_checkpoints
 from assistant.context.messages import dump
-from assistant.inspection import traces as inspector
-from assistant.memory.visibility import dependent_sources, load_redactions, pending_forget_count
-from assistant.retrieval.indexing import (
-    account_lexicon,
-    migrate_checkpoints_db,
-    migrate_tools_db,
-    table_exists,
-    text_version,
-)
+from assistant.database import StorageError
+from assistant.database.session import async_session, lock
+from assistant.inspection import dao as inspection
+from assistant.memory import dao
+from assistant.memory.dto import ForgottenFact, LeakBatch, ScanCandidate
+from assistant.memory.visibility import dependent_sources, pending_forget_count, version, visibility
+from assistant.retrieval import dao as indexes
 from assistant.retrieval.lexical import chunk_text, index_text
-from assistant.retrieval.ranking import bm25_search, vec_unpack
+from assistant.retrieval.projections import text_version
+from assistant.retrieval.ranking import bm25_search
 
 _SERVICE_ERRS = (
     AnthropicError,
@@ -38,20 +30,10 @@ _SERVICE_ERRS = (
     ValueError,
     TypeError,
     RuntimeError,
-    sqlite3.Error,
+    StorageError,
     httpx.HTTPError,
     OSError,
 )
-
-
-class LeakDecision(BaseModel):
-    id: str = Field(min_length=1)
-    leaks: bool = Field(strict=True)
-
-
-class LeakBatch(BaseModel):
-    decisions: list[LeakDecision]
-
 
 VERIFY_LEAKS_TOOL = {
     "name": "verify_forget_candidates",
@@ -66,26 +48,63 @@ VERIFY_PROMPT = """你是隐私遗忘核验器。逐条判断候选内容是否�
 只调用 verify_forget_candidates 返回所有候选 ID 的布尔判定。"""
 
 
-@dataclass(frozen=True)
-class ForgottenFact:
-    key: str
-    scope: str
-    value: str
-    labels: tuple[str, ...]
-    fact_id: int = 0
-    source: str = ""
+def _snapshot(db, cutoff_time, model, dim, object_versions):
+    red = visibility(db)
+    turns = [
+        r for r in dao.history_turns(db, cutoff_time) if r["source"] not in red["redacted_requests"]
+    ]
+    by_source = {t["source"]: t for t in turns}
+    # Include intermediate replies, original tool arguments and untruncated results.
+    for turn in turns:
+        turn["response"] = []
+    for src, role, content, meta in dao.history_messages(db):
+        if src not in by_source or src in red["redacted_turns"]:
+            continue
+        if role != "human" and content:
+            by_source[src]["response"].append(content)
+        if meta != "{}":
+            by_source[src]["response"].append(dump(json.loads(meta)))
+    attachments = []
+    for turn in turns:
+        src = turn["source"]
+        response = turn["response"]
+        if src not in red["redacted_turns"]:
+            if turn["reply"] and turn["reply"] not in response:
+                response.append(turn["reply"])
+            if turn["presentation"] != "{}":
+                response.append(dump(json.loads(turn["presentation"])))
+            for file in json.loads(turn["attachments"] or "[]"):
+                if isinstance(file, dict) and file.get("id") and file.get("name"):
+                    attachments.append((file["id"], src, file["name"]))
+        turn["response"] = "\n".join(response)
+        turn["payload"] = "\n".join(filter(None, (turn["request"], turn["response"]))).strip()
+    attachments.extend(
+        (fid, src, name)
+        for fid, src, name in dao.generated_files(db)
+        if src in by_source and src not in red["redacted_turns"]
+    )
+    stored = {}
+    if model is not None:
+        for seq, src, ver, vector in indexes.staged_turns(db, model, dim):
+            if (
+                src in by_source
+                and ver == text_version(by_source[src]["payload"])
+                and len(by_source[src]["payload"]) <= 2400
+            ):
+                stored[seq] = vector
 
-
-@dataclass(frozen=True)
-class ScanCandidate:
-    cid: str
-    source: str
-    target_type: str
-    target_id: str
-    version: str
-    text: str
-    from_bm25: bool = False
-    from_vector: bool = False
+    objects = []
+    for table, fmt in (
+        ("events", lambda r: f"日程 {r['day']} {r['start']} {r['title']}"),
+        ("todos", lambda r: f"待办 {r['title']}"),
+        ("notes", lambda r: f"笔记 {r['title']} {r['body']}"),
+    ):
+        for row in dao.object_rows(db, table):
+            ver = version(row)
+            oid = f"{table}:{row['id']}"
+            if object_versions is None or object_versions.get(oid) == ver:
+                objects.append((oid, ver, fmt(row)))
+    return turns, attachments, objects, stored
 
 
 async def _gather_union_candidates(
@@ -101,7 +120,8 @@ async def _gather_union_candidates(
 
     Returns (candidates, vector_scan_complete).
     """
-    lex = account_lexicon(root)
+    async with async_session(root) as db:
+        lex = await db.run_sync(indexes.lexicon)
     query_parts = []
     for f in forgotten:
         query_parts.extend([f.key, f.scope, f.value, *f.labels])
@@ -109,17 +129,32 @@ async def _gather_union_candidates(
     if not query:
         return [], True
 
-    vector_complete = True
     q_vec: np.ndarray | None = None
     if client is not None:
         try:
             q_vec = (await client.embed([query]))[0]
         except _SERVICE_ERRS:
-            vector_complete = False
             q_vec = None
-    else:
-        vector_complete = False
 
+    async with async_session(root) as db:
+        turns, attachments, objects, stored = await db.run_sync(
+            _snapshot,
+            cutoff_time,
+            client.identity if q_vec is not None else None,
+            int(q_vec.size) if q_vec is not None else None,
+            object_versions,
+        )
+
+    return await scan_candidates(
+        query, q_vec, client, lex, turns, attachments, objects, stored, limit_per_channel
+    )
+
+
+async def scan_candidates(
+    query, q_vec, client, lex, turns, attachments, objects, stored, limit_per_channel=50
+):
+    """Score a detached snapshot without holding a database connection."""
+    vector_complete = q_vec is not None
     candidates: dict[str, ScanCandidate] = {}
 
     def add_cand(c: ScanCandidate) -> None:
@@ -138,254 +173,80 @@ async def _gather_union_candidates(
                 from_vector=existing.from_vector or c.from_vector,
             )
 
-    red = load_redactions(root)
-    # 1. History turns + attachments in checkpoints.sqlite
-    cp_path = root / "checkpoints.sqlite"
-    if cp_path.exists():
-        with closing(sqlite3.connect(cp_path)) as cp_db:
-            cp_db.row_factory = sqlite3.Row
-            migrate_checkpoints_db(cp_db, lexicon=lex)
-            turns = [
-                dict(r)
-                for r in cp_db.execute(
-                    "SELECT seq, source, request, reply, attachments, presentation, updated "
-                    "FROM web_turns WHERE status='done' AND updated<=? ORDER BY seq",
-                    (cutoff_time,),
+    def lexical_hits(texts):
+        corpus = {idx: index_text(text, lexicon=lex) for idx, text in texts}
+        return dict(
+            bm25_search(
+                corpus, fts_table="replay", query=query, limit=limit_per_channel, lexicon=lex
+            )
+        )
+
+    lexical = lexical_hits((t["seq"], t["payload"]) for t in turns)
+    semantic = {}
+    if q_vec is not None:
+        semantic = {seq: float(v @ q_vec) for seq, v in stored.items()}
+        parts = [
+            (t["seq"], part.text)
+            for t in turns
+            if t["seq"] not in semantic and t["payload"]
+            for part in chunk_text(t["payload"], size=2400, overlap=160)
+        ]
+        try:
+            for start in range(0, len(parts), 64):
+                batch = parts[start : start + 64]
+                vectors = await client.embed([text for _, text in batch])
+                for (seq, _), v in zip(batch, vectors, strict=True):
+                    semantic[seq] = max(semantic.get(seq, -1.0), float(v @ q_vec))
+        except _SERVICE_ERRS:
+            vector_complete = False
+    top = set(sorted(semantic, key=semantic.get, reverse=True)[:limit_per_channel])
+    by_seq = {t["seq"]: t for t in turns}
+    for seq in sorted(lexical.keys() | top):
+        turn = by_seq[seq]
+        src = turn["source"]
+        for kind, cid, text in (
+            ("request", f"turn:{src}", turn["request"]),
+            ("turn", f"response:{src}", turn["response"]),
+        ):
+            if text:
+                add_cand(
+                    ScanCandidate(
+                        cid, src, kind, src, text_version(text), text, seq in lexical, seq in top
+                    )
                 )
-                if r["source"] not in red["redacted_requests"]
-            ]
-            if turns:
-                by_source = {t["source"]: t for t in turns}
-                by_seq = {t["seq"]: t for t in turns}
-                # History replay includes intermediate replies, tool arguments and complete results.
-                for t in turns:
-                    t["response"] = []
-                for src, role, content, meta in cp_db.execute(
-                    "SELECT source,role,content,meta FROM web_messages ORDER BY source,position"
-                ):
-                    if src not in by_source or src in red["redacted_turns"]:
-                        continue
-                    if role != "human" and content:
-                        by_source[src]["response"].append(content)
-                    if meta != "{}":
-                        by_source[src]["response"].append(dump(json.loads(meta)))
-                with closing(sqlite3.connect(":memory:")) as search:
-                    search.execute("CREATE VIRTUAL TABLE replay USING fts5(tokens)")
-                    for t in turns:
-                        if t["source"] in red["redacted_turns"]:
-                            t["reply"] = None
-                            t["presentation"] = "{}"
-                        if t["reply"] and t["reply"] not in t["response"]:
-                            t["response"].append(t["reply"])
-                        if t["presentation"] != "{}":
-                            t["response"].append(dump(json.loads(t["presentation"])))
-                        t["response"] = "\n".join(t["response"])
-                        t["payload"] = "\n".join(
-                            filter(None, (t["request"], t["response"]))
-                        ).strip()
-                        search.execute(
-                            "INSERT INTO replay(rowid,tokens) VALUES(?,?)",
-                            (t["seq"], index_text(t["payload"], lexicon=lex)),
-                        )
-                    lexical = dict(
-                        bm25_search(
-                            search,
-                            fts_table="replay",
-                            query=query,
-                            limit=limit_per_channel,
-                            lexicon=lex,
-                        )
-                    )
 
-                semantic = {}
-                if q_vec is not None:
-                    dim = int(q_vec.size)
-                    for seq, src, ver, blob in cp_db.execute(
-                        "SELECT seq,source,version,embedding FROM web_turn_vectors WHERE model=? AND dim=?",
-                        (client.identity, dim),
-                    ):
-                        if (
-                            src in by_source
-                            and ver == text_version(by_source[src]["payload"])
-                            and len(by_source[src]["payload"]) <= 2400
-                            and len(blob) == dim * 4
-                        ):
-                            semantic[seq] = float(vec_unpack(blob) @ q_vec)
-                    parts = [
-                        (t["seq"], part.text)
-                        for t in turns
-                        if t["seq"] not in semantic and t["payload"]
-                        for part in chunk_text(t["payload"], size=2400, overlap=160)
-                    ]
-                    try:
-                        for start in range(0, len(parts), 64):
-                            batch = parts[start : start + 64]
-                            vectors = await client.embed([text for _, text in batch])
-                            for (seq, _), v in zip(batch, vectors, strict=True):
-                                semantic[seq] = max(semantic.get(seq, -1.0), float(v @ q_vec))
-                    except _SERVICE_ERRS:
-                        vector_complete = False
-                top = set(sorted(semantic, key=semantic.get, reverse=True)[:limit_per_channel])
-                for seq in sorted(lexical.keys() | top):
-                    t = by_seq[seq]
-                    src = t["source"]
-                    for kind, cid, text in (
-                        ("request", f"turn:{src}", t["request"]),
-                        ("turn", f"response:{src}", t["response"]),
-                    ):
-                        if text:
-                            add_cand(
-                                ScanCandidate(
-                                    cid,
-                                    src,
-                                    kind,
-                                    src,
-                                    text_version(text),
-                                    text,
-                                    seq in lexical,
-                                    seq in top,
-                                )
-                            )
-
-                # Attachment filenames (BM25 + Vector Top-50)
-                att_items: list[tuple[str, str, str]] = []  # (fid, source, name)
-                for t in turns:
-                    if t["source"] in red["redacted_turns"]:
-                        continue
-                    try:
-                        for f in json.loads(t["attachments"] or "[]"):
-                            if isinstance(f, dict) and f.get("id") and f.get("name"):
-                                att_items.append((f["id"], t["source"], f["name"]))
-                    except ValueError:
-                        pass
-                if (root / "files.sqlite").exists():
-                    with closing(sqlite3.connect(root / "files.sqlite")) as file_db:
-                        att_items.extend(
-                            (fid, src, name)
-                            for fid, src, name in file_db.execute(
-                                "SELECT id,source,name FROM files WHERE source<>''"
-                            )
-                            if src in by_source and src not in red["redacted_turns"]
-                        )
-                if att_items:
-                    mem_fts = sqlite3.connect(":memory:")
-                    mem_fts.execute("CREATE VIRTUAL TABLE att_fts USING fts5(tokens)")
-                    for i, (_fid, _src, name) in enumerate(att_items, 1):
-                        mem_fts.execute(
-                            "INSERT INTO att_fts(rowid, tokens) VALUES(?, ?)",
-                            (i, index_text(name, lexicon=lex)),
-                        )
-                    for rid, _ in bm25_search(
-                        mem_fts,
-                        fts_table="att_fts",
-                        query=query,
-                        limit=limit_per_channel,
-                        lexicon=lex,
-                    ):
-                        fid, src, name = att_items[rid - 1]
-                        add_cand(
-                            ScanCandidate(
-                                cid=f"attachment:{fid}",
-                                source=src,
-                                target_type="attachment",
-                                target_id=fid,
-                                version=text_version(name),
-                                text=f"附件文件名：{name}",
-                                from_bm25=True,
-                            )
-                        )
-                    mem_fts.close()
-                    if q_vec is not None and client is not None:
-                        try:
-                            att_vecs = await client.embed([n for _, _, n in att_items])
-                            sims = att_vecs @ q_vec
-                            order = np.argsort(-sims, kind="stable")[:limit_per_channel]
-                            for idx in order:
-                                fid, src, name = att_items[int(idx)]
-                                add_cand(
-                                    ScanCandidate(
-                                        cid=f"attachment:{fid}",
-                                        source=src,
-                                        target_type="attachment",
-                                        target_id=fid,
-                                        version=text_version(name),
-                                        text=f"附件文件名：{name}",
-                                        from_vector=True,
-                                    )
-                                )
-                        except _SERVICE_ERRS:
-                            vector_complete = False
-
-    # 2. Derived business objects in tools.sqlite (only for evidence/live_objects filtering; originals untouched)
-    tools_path = root / "tools.sqlite"
-    if tools_path.exists():
-        with closing(sqlite3.connect(tools_path)) as tdb:
-            tdb.row_factory = sqlite3.Row
-            migrate_tools_db(tdb, lexicon=lex)
-            objs: list[tuple[str, str, str]] = []  # (obj_id, version, text)
-            for table, fmt in (
-                ("events", lambda r: f"日程 {r['day']} {r['start']} {r['title']}"),
-                ("todos", lambda r: f"待办 {r['title']}"),
-                ("notes", lambda r: f"笔记 {r['title']} {r['body']}"),
-            ):
-                if not table_exists(tdb, table):
-                    continue
-                for r in tdb.execute(f"SELECT * FROM {table} ORDER BY id"):
-                    ver = hashlib.sha256(
-                        json.dumps(dict(r), sort_keys=True, ensure_ascii=False).encode()
-                    ).hexdigest()
-                    oid = f"{table}:{r['id']}"
-                    if object_versions is None or object_versions.get(oid) == ver:
-                        objs.append((oid, ver, fmt(r)))
-            if objs:
-                mem_fts = sqlite3.connect(":memory:")
-                mem_fts.execute("CREATE VIRTUAL TABLE obj_fts USING fts5(tokens)")
-                for i, (_oid, _ver, txt) in enumerate(objs, 1):
-                    mem_fts.execute(
-                        "INSERT INTO obj_fts(rowid, tokens) VALUES(?, ?)",
-                        (i, index_text(txt, lexicon=lex)),
-                    )
-                for rid, _ in bm25_search(
-                    mem_fts, fts_table="obj_fts", query=query, limit=limit_per_channel, lexicon=lex
-                ):
-                    oid, ver, txt = objs[rid - 1]
-                    add_cand(
-                        ScanCandidate(
-                            cid=f"object:{oid}",
-                            source=oid,
-                            target_type="object",
-                            target_id=oid,
-                            version=ver,
-                            text=txt,
-                            from_bm25=True,
-                        )
-                    )
-                mem_fts.close()
-                if q_vec is not None and client is not None:
-                    try:
-                        obj_vecs = await client.embed([t for _, _, t in objs])
-                        sims = obj_vecs @ q_vec
-                        order = np.argsort(-sims, kind="stable")[:limit_per_channel]
-                        for idx in order:
-                            oid, ver, txt = objs[int(idx)]
-                            add_cand(
-                                ScanCandidate(
-                                    cid=f"object:{oid}",
-                                    source=oid,
-                                    target_type="object",
-                                    target_id=oid,
-                                    version=ver,
-                                    text=txt,
-                                    from_vector=True,
-                                )
-                            )
-                    except _SERVICE_ERRS:
-                        vector_complete = False
+    for kind, rows in (("attachment", attachments), ("object", objects)):
+        if not rows:
+            continue
+        texts = [row[2] for row in rows]
+        lexical = lexical_hits(enumerate(texts))
+        order = []
+        if q_vec is not None:
+            try:
+                vectors = await client.embed(texts)
+                order = np.argsort(-(vectors @ q_vec), kind="stable")[:limit_per_channel].tolist()
+            except _SERVICE_ERRS:
+                vector_complete = False
+        for i in dict.fromkeys([*lexical, *order]):
+            key, origin, text = rows[i]
+            attached = kind == "attachment"
+            add_cand(
+                ScanCandidate(
+                    cid=f"{kind}:{key}",
+                    source=origin if attached else key,
+                    target_type=kind,
+                    target_id=key,
+                    version=text_version(text) if attached else origin,
+                    text=f"附件文件名：{text}" if attached else text,
+                    from_bm25=i in lexical,
+                    from_vector=i in order,
+                )
+            )
 
     return list(candidates.values()), vector_complete
 
 
-async def _classify_candidates(
+async def classify_candidates(
     forgotten: list[ForgottenFact],
     candidates: list[ScanCandidate],
     *,
@@ -477,189 +338,102 @@ def _heuristic_direct_match(forgotten: list[ForgottenFact], cand: ScanCandidate)
     return False
 
 
-def enqueue_forget(db, root, forget_source, forgotten):
-    """Stage source IDs and immutable object versions before any remote verification."""
-    task_id = uuid4().hex
+def _enqueue_forget(db, forget_source, forgotten, now):
+    """Insert the quarantine in the same transaction that revokes the sources."""
+    tid = uuid4().hex
+    payload = dump(
+        [{"key": f.key, "scope": f.scope, "value": f.value, "labels": f.labels} for f in forgotten]
+    )
+    dao.add_task(db, tid, forget_source, payload, now)
+    targets = [(src, "turn", src, "") for src in dao.target_sources(db, now)]
+    for table in ("notes", "todos", "events"):
+        for row in dao.object_rows(db, table):
+            oid = f"{table}:{row['id']}"
+            targets.append((oid, "object", oid, version(row)))
+    dao.insert_targets(db, tid, targets)
+    return tid
+
+
+def begin_forget(db, forget_source, forgotten, revoked_sources, *, stage):
+    """Commit deterministic exclusions and any quarantine with the fact removal."""
     now = time.time()
-    db.execute(
-        "INSERT INTO forget_tasks VALUES(?,?,?,?,?,?,'pending',?,?,?,0)",
-        (
-            task_id,
-            "",
-            "",
-            "",
-            "[]",
-            forget_source,
-            dump(
-                [
-                    {"key": f.key, "scope": f.scope, "value": f.value, "labels": f.labels}
-                    for f in forgotten
-                ]
-            ),
-            now,
-            now,
-        ),
-    )
-    db.execute(
-        """INSERT INTO forget_targets SELECT ?,source,'turn',source,'' FROM web_turns
-        WHERE status='done' AND updated<=? AND source NOT IN
-        (SELECT source FROM redacted_turns WHERE target_type='request' AND status='redacted')""",
-        (task_id, now),
-    )
-    db.execute("UPDATE conversations SET summary='',revision=revision+1 WHERE summary<>''")
-    tools_path = root / "tools.sqlite"
-    if tools_path.exists():
-        with closing(sqlite3.connect(tools_path)) as tools:
-            tools.row_factory = sqlite3.Row
-            for table in ("notes", "todos", "events"):
-                if not table_exists(tools, table):
-                    continue
-                for row in tools.execute(f"SELECT * FROM {table}"):
-                    oid = f"{table}:{row['id']}"
-                    ver = hashlib.sha256(
-                        json.dumps(dict(row), sort_keys=True, ensure_ascii=False).encode()
-                    ).hexdigest()
-                    db.execute(
-                        "INSERT INTO forget_targets VALUES(?,?,'object',?,?)",
-                        (task_id, oid, oid, ver),
-                    )
-    return task_id
+    direct = set(revoked_sources) | {forget_source}
+    all_det = dependent_sources(db, direct)
+    for src in all_det:
+        dao.redact(db, src, "request" if src in direct else "turn", src, "", forget_source, now)
+    for src in dao.advice_sources(db, all_det):
+        dao.redact(db, src, "advice", src, "", forget_source, now)
+    dao.invalidate_summaries(db, all_det)
+    dao.remove_advice_queries(db, all_det)
+    keys = {f"fact:{f.fact_id}" for f in forgotten if f.fact_id}
+    if keys:
+        stale = []
+        for sig, raw in dao.insight_refs(db):
+            if keys.intersection(json.loads(raw or "{}")):
+                stale.append(sig)
+        if stale:
+            dao.remove_insights(db, stale)
+    inspection.clear_in_transaction(db)
+    return _enqueue_forget(db, forget_source, forgotten, now) if stage else None
+
+
+def _persist_matches(db, confirmed, source, now, *, invalidate=False):
+    for c in confirmed:
+        dao.redact(db, c.source, c.target_type, c.target_id, c.version, source, now)
+    if invalidate:
+        dao.invalidate_summaries(
+            db, [c.source for c in confirmed if c.target_type in ("turn", "request")]
+        )
 
 
 async def process_forget(
-    root: Path | None,
+    root: Path,
     forget_source: str,
     forgotten: list[ForgottenFact],
-    revoked_sources: set[str],
     *,
     client=None,
     usage=None,
     reranker=None,
-    require_verification: bool = False,
     task_id: str | None = None,
-) -> dict:
-    """Execute Line 5 forgetting:
-    1. Immediately redact deterministic provenance items (revoked sources, web_sources, web_advice).
-    2. High-recall union scan (BM25 Top-50 ∪ Vector Top-50) over history, attachments, and evidence.
-    3. Semantic verification (distinguishing restatement vs related); persist pending task on failure.
-    4. Clear inspector traces.
-    """
-    if root is None:
-        return {"redacted": 0, "pending": 0, "task_id": None}
-    now = time.time()
-    cp_path = root / "checkpoints.sqlite"
-
-    deterministic_sources = set(revoked_sources) | {forget_source}
-    with closing(open_checkpoints(root)) as cp_db:
-        affected_turns = dependent_sources(cp_db, deterministic_sources)
-        affected_advice = {
-            src
-            for (src,) in cp_db.execute("SELECT source FROM web_advice")
-            if src in affected_turns
-        }
-        all_det = dependent_sources(cp_db, affected_turns | affected_advice)
-        with cp_db:
-            for src in all_det:
-                cp_db.execute(
-                    "INSERT INTO redacted_turns(source, target_type, target_id, version, status, reason_id, created) "
-                    "VALUES(?, ?, ?, '', 'redacted', ?, ?) "
-                    "ON CONFLICT(source, target_type, target_id) DO UPDATE SET status='redacted', reason_id=excluded.reason_id",
-                    (
-                        src,
-                        "request" if src in deterministic_sources else "turn",
-                        src,
-                        forget_source,
-                        now,
-                    ),
-                )
-            for src in affected_advice:
-                cp_db.execute(
-                    "INSERT INTO redacted_turns(source, target_type, target_id, version, status, reason_id, created) "
-                    "VALUES(?, 'advice', ?, '', 'redacted', ?, ?) "
-                    "ON CONFLICT(source, target_type, target_id) DO UPDATE SET status='redacted', reason_id=excluded.reason_id",
-                    (src, src, forget_source, now),
-                )
-            # Invalidate conversation summaries and remove stale advice query cache.
-            if all_det:
-                cp_db.executemany(
-                    "UPDATE conversations SET summary='', revision=revision+1 "
-                    "WHERE id IN (SELECT conversation FROM web_turns WHERE source=?)",
-                    [(s,) for s in all_det],
-                )
-                cp_db.executemany(
-                    "DELETE FROM web_advice_query WHERE source=?",
-                    [(s,) for s in all_det],
-                )
-
-    # Also invalidate dreams.sqlite insights referencing forgotten facts or revoked sources.
-    dreams_path = root / "dreams.sqlite"
-    if dreams_path.exists():
-        try:
-            with closing(sqlite3.connect(dreams_path)) as ddb:
-                if table_exists(ddb, "insights"):
-                    bad_sigs = []
-                    fact_keys = {f"fact:{f.fact_id}" for f in forgotten if f.fact_id}
-                    for sig, raw_refs in ddb.execute(
-                        "SELECT signature, refs FROM insights"
-                    ).fetchall():
-                        try:
-                            refs = json.loads(raw_refs or "{}")
-                        except ValueError:
-                            continue
-                        if any(k in fact_keys for k in refs):
-                            bad_sigs.append((sig,))
-                    if bad_sigs:
-                        with ddb:
-                            ddb.executemany("DELETE FROM insights WHERE signature=?", bad_sigs)
-        except sqlite3.Error:
-            pass
-
-    inspector.clear(root)
-
-    if not forgotten:
-        return {"redacted": len(all_det), "pending": 0, "task_id": None}
-
-    if usage is not None or require_verification:
-        if task_id is None:
-            with closing(sqlite3.connect(cp_path)) as db, db:
-                task_id = enqueue_forget(db, root, forget_source, forgotten)
+) -> int:
+    """Run verification outside the write transaction and return the pending count."""
+    if task_id is not None:
         result = await resume_forget_tasks(
             root, client=client, usage=usage, reranker=reranker, only=task_id
         )
-        return {
-            "redacted": len(all_det) + result["redacted"],
-            "pending": result["remaining"],
-            "task_id": task_id if result["remaining"] else None,
-        }
-
+        return result["remaining"]
+    now = time.time()
     candidates, _ = await _gather_union_candidates(root, forgotten, client=client, cutoff_time=now)
-    redacted_count = len(all_det)
-    if usage is None and not require_verification:
-        # Headless/offline unit test mode without LLM verifier: only redact direct matches.
-        confirmed = [c for c in candidates if _heuristic_direct_match(forgotten, c)]
-        if confirmed:
-            with closing(sqlite3.connect(cp_path)) as cp_db, cp_db:
-                for c in confirmed:
-                    cp_db.execute(
-                        "INSERT INTO redacted_turns(source, target_type, target_id, version, status, reason_id, created) "
-                        "VALUES(?, ?, ?, ?, 'redacted', ?, ?) "
-                        "ON CONFLICT(source, target_type, target_id) DO UPDATE SET status='redacted', version=excluded.version",
-                        (c.source, c.target_type, c.target_id, c.version, forget_source, now),
-                    )
-                    if c.target_type in ("turn", "request"):
-                        cp_db.execute(
-                            "UPDATE conversations SET summary='', revision=revision+1 "
-                            "WHERE id IN (SELECT conversation FROM web_turns WHERE source=?)",
-                            (c.source,),
-                        )
-            redacted_count += len(confirmed)
-        return {"redacted": redacted_count, "pending": 0, "task_id": None}
+    confirmed = [c for c in candidates if _heuristic_direct_match(forgotten, c)]
+    if confirmed:
+        async with async_session(root) as db:
+            await db.run_sync(_persist_matches, confirmed, forget_source, now, invalidate=True)
+    return 0
+
+
+def _narrow_targets(db, tid, candidates):
+    lock(db, "memory")
+    if not dao.update_pending(db, tid, time.time()):
+        return False
+    dao.insert_targets(
+        db, tid, [(c.source, c.target_type, c.target_id, c.version) for c in candidates]
+    )
+    return True
+
+
+def _finish_task(db, task, confirmed):
+    lock(db, "memory")
+    now = time.time()
+    if not dao.update_pending(db, task["id"], now, complete=True):
+        return False
+    _persist_matches(db, confirmed, task["forget_source"], now)
+    inspection.clear_in_transaction(db)
+    return True
 
 
 async def resume_forget_tasks(
     root: Path, *, client=None, usage=None, reranker=None, only=None
 ) -> dict:
-    cp_path = root / "checkpoints.sqlite"
     result = {
         "processed": 0,
         "completed": 0,
@@ -669,80 +443,34 @@ async def resume_forget_tasks(
     }
     if not result["remaining"] or usage is None or client is None:
         return result
-    with closing(sqlite3.connect(cp_path)) as db:
-        db.row_factory = sqlite3.Row
-        tasks = db.execute(
-            "SELECT * FROM forget_tasks WHERE status='pending' AND (? IS NULL OR id=?) ORDER BY created",
-            (only, only),
-        ).fetchall()
-        for task in tasks:
-            tid = task["id"]
-            result["processed"] += 1
-            facts = [ForgottenFact(**item) for item in json.loads(task["pending_items"])]
-            versions = dict(
-                db.execute(
-                    "SELECT target_id,version FROM forget_targets WHERE task_id=? AND target_type='object'",
-                    (tid,),
-                )
+    async with async_session(root) as db:
+        tasks = await db.run_sync(dao.pending_tasks, only)
+    for task in tasks:
+        tid = task["id"]
+        result["processed"] += 1
+        facts = [ForgottenFact(**item) for item in json.loads(task["pending_items"])]
+        async with async_session(root) as db:
+            versions = await db.run_sync(dao.object_versions, tid)
+        try:
+            candidates, complete = await _gather_union_candidates(
+                root, facts, client, cutoff_time=task["created"], object_versions=versions
             )
-            try:
-                candidates, complete = await _gather_union_candidates(
-                    root,
-                    facts,
-                    client,
-                    cutoff_time=task["created"],
-                    object_versions=versions,
-                )
-                if not complete:
-                    raise AssistantError("遗忘扫描尚未完成")
-                with db:
-                    if not db.execute(
-                        "UPDATE forget_tasks SET updated=? WHERE id=? AND status='pending'",
-                        (time.time(), tid),
-                    ).rowcount:
-                        continue
-                    db.execute("DELETE FROM forget_targets WHERE task_id=?", (tid,))
-                    db.executemany(
-                        "INSERT OR IGNORE INTO forget_targets VALUES(?,?,?,?,?)",
-                        [
-                            (tid, c.source, c.target_type, c.target_id, c.version)
-                            for c in candidates
-                        ],
-                    )
-                decisions = await _classify_candidates(
-                    facts, candidates, usage=usage, reranker=reranker
-                )
-            except _SERVICE_ERRS:
-                with db:
-                    db.execute(
-                        "UPDATE forget_tasks SET attempts=attempts+1,updated=? WHERE id=?",
-                        (time.time(), tid),
-                    )
-                continue
-            with db:
-                if not db.execute(
-                    "UPDATE forget_tasks SET status='done',fact_key='',fact_scope='',fact_value='',labels='[]',pending_items='[]',updated=? WHERE id=? AND status='pending'",
-                    (time.time(), tid),
-                ).rowcount:
+            if not complete:
+                raise AssistantError("遗忘扫描尚未完成")
+            async with async_session(root) as db:
+                if not await db.run_sync(_narrow_targets, tid, candidates):
                     continue
-                for c in candidates:
-                    if decisions[c.cid]:
-                        db.execute(
-                            "INSERT OR REPLACE INTO redacted_turns VALUES(?,?,?,?,'redacted',?,?)",
-                            (
-                                c.source,
-                                c.target_type,
-                                c.target_id,
-                                c.version,
-                                task["forget_source"],
-                                time.time(),
-                            ),
-                        )
-                        result["redacted"] += 1
-                    else:
-                        result["restored"] += 1
-                db.execute("DELETE FROM forget_targets WHERE task_id=?", (tid,))
-                result["completed"] += 1
-            inspector.clear(root)
+            decisions = await classify_candidates(facts, candidates, usage=usage, reranker=reranker)
+        except _SERVICE_ERRS:
+            async with async_session(root) as db:
+                await db.run_sync(dao.failed_attempt, tid, time.time())
+            continue
+        confirmed = [c for c in candidates if decisions[c.cid]]
+        async with async_session(root) as db:
+            if not await db.run_sync(_finish_task, task, confirmed):
+                continue
+        result["redacted"] += len(confirmed)
+        result["restored"] += len(candidates) - len(confirmed)
+        result["completed"] += 1
     result["remaining"] = pending_forget_count(root)
     return result

@@ -5,9 +5,7 @@ import asyncio
 import hashlib
 import json
 import random
-import sqlite3
 import time
-from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -115,20 +113,14 @@ def best_chunks(source, scores):
 
 def rank_sessions(question, source, texts, vectors):
     ids = list(range(len(texts)))
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.execute("CREATE VIRTUAL TABLE lexical USING fts5(tokens)")
-        db.executemany(
-            "INSERT INTO lexical(rowid,tokens) VALUES(?,?)",
-            ((i, terms(t)) for i, t in enumerate(texts)),
-        )
-        scores = candidates(
-            db,
-            question,
-            vectors[0],
-            ids,
-            vectors[1:],
-            {i: entities(t) for i, t in enumerate(texts)},
-        )
+    scores = candidates(
+        {i: terms(t) for i, t in enumerate(texts)},
+        question,
+        vectors[0],
+        ids,
+        vectors[1:],
+        {i: entities(t) for i, t in enumerate(texts)},
+    )
     return best_chunks(source, scores)
 
 

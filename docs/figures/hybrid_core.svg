@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="390" viewBox="0 0 960 390" role="img" aria-labelledby="title desc">
   <title id="title">统一两阶段混合检索内核与运行模式</title>
-  <desc id="desc">共享内核按账号与可见性前置过滤，并行执行中文词法 FTS5 BM25 与 sqlite-vec/NumPy 向量召回，经 RRF 与精确专名保留位融合，可选 Cross-Encoder 精排，重排超时回退标准模式。</desc>
+  <desc id="desc">按账号与可见性筛选候选，分别执行中文词法 BM25 与 pgvector 向量召回，融合后可选重排。</desc>
   <defs>
     <marker id="m-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 Z" fill="#64748b"/></marker>
     <marker id="m-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 Z" fill="#2563eb"/></marker>
@@ -24,15 +24,15 @@
   <text x="85" y="180" text-anchor="middle" class="mono" fill="#2563eb">禁止全局截断后过滤</text>
 
   <rect x="184" y="48" width="222" height="84" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
-  <text x="295" y="72" text-anchor="middle" class="h">稀疏词法路 · FTS5 BM25</text>
+  <text x="295" y="72" text-anchor="middle" class="h">词法召回 · BM25</text>
   <text x="295" y="92" text-anchor="middle" class="sub">纯 Python 中文分词 + 按账号 labels</text>
-  <text x="295" y="110" text-anchor="middle" class="sub">安全 MATCH · 笔记支持 BM25F 2:1</text>
+  <text x="295" y="110" text-anchor="middle" class="sub">词项位置 · 笔记支持 BM25F 2:1</text>
   <text x="295" y="125" text-anchor="middle" class="mono" fill="#2563eb">保留编号/专名，消除 2-gram 伪词</text>
 
   <rect x="184" y="152" width="222" height="84" rx="10" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
-  <text x="295" y="176" text-anchor="middle" class="h">稠密语义路 · vec0 / NumPy</text>
+  <text x="295" y="176" text-anchor="middle" class="h">语义召回 · pgvector</text>
   <text x="295" y="196" text-anchor="middle" class="sub">千问北京按量 1024 维 (Web 必填)</text>
-  <text x="295" y="214" text-anchor="middle" class="sub">sqlite-vec vec0 优先 · 无扩展回退 NumPy</text>
+  <text x="295" y="214" text-anchor="middle" class="sub">精确余弦距离 · 临时候选用 NumPy</text>
   <text x="295" y="229" text-anchor="middle" class="mono" fill="#0d9488">严格校验 model+dim，禁止跨空间混用</text>
 
   <path d="M150,124 C166,124 166,90 182,90" fill="none" stroke="#2563eb" stroke-width="1.8" marker-end="url(#m-blue)"/>

@@ -5,7 +5,7 @@ from web.accounts.account import AccountRequests
 from web.application.dependencies import prepare_request
 from web.application.exceptions import ErrorDTO, register_handlers
 from web.application.lifespan import lifespan
-from web.auth import portal
+from web.auth import dao, portal
 from web.chat import routes as chat_routes
 from web.chat.events import Events
 from web.chat.runtime import ChatRuntime
@@ -56,7 +56,7 @@ def create_app(host=None, *, root=None, origin=None, transport=None):
     @app.get("/readyz", response_model=dict[str, bool])
     async def ready():
         if production:
-            app.state.db.execute("SELECT id FROM users LIMIT 1")
+            await dao.ready()
         return {"ok": True}
 
     if production:

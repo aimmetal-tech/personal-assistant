@@ -1,12 +1,18 @@
 """Read stopped SQLite snapshots without creating WAL indexes in the source directory."""
 
 import shutil
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
+
+def logical_kib(path):
+    """Measure the live legacy probe's logical database, including pages in its WAL."""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        size = db.execute("PRAGMA page_size").fetchone()[0]
+        return pages * size // 1024
 
 
 @contextmanager
@@ -27,6 +33,9 @@ def snapshot_uri(path):
 
 @contextmanager
 def legacy_session(path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
     with snapshot_uri(path) as uri:
         engine = create_engine("sqlite:///" + uri + "&uri=true")
         try:

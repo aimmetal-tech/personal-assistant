@@ -12,13 +12,13 @@ from uuid import uuid4
 import httpx
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import ToolException
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from assistant import AssistantError
 from assistant.agent.execution import PAGE_READERS, prepare_call
 from assistant.agent.webtools import web_tools
+from assistant.checkpoints.saver import CheckpointSaver
 from assistant.context.compose import PAGE_POLICY, compose
 from assistant.context.messages import dump, estimate, turns
 from assistant.conversations.presentation import file_ref
@@ -605,26 +605,13 @@ async def assistant(
     ):
         model = chat_model(deepseek=deepseek, settings=settings, http=http)
         # Check the saved embedding space before launching the MCP process.
-        with closing(
-            Memory(root / "memory.sqlite", client, allow_migration=allow_migration)
-        ) as memory:
-            async with (
-                (
-                    local_tools(root / "tools.sqlite", settings=settings)
-                    if settings
-                    else local_tools(root / "tools.sqlite")
-                ) as tools,
-                (
-                    nullcontext(None)
-                    if timeline
-                    else AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.sqlite"))
-                ) as cp,
-            ):
+        with closing(Memory(root, client, allow_migration=allow_migration)) as memory:
+            async with local_tools(root, settings=settings) as tools:
                 yield Assistant(
                     model,
                     memory,
                     tools,
-                    cp,
+                    None if timeline else CheckpointSaver(root),
                     variant="A" if chat_only else "C",
                     budget=16384 if timeline else 8192,
                     timeline=timeline,

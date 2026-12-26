@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 import json
-import sqlite3
 import subprocess
 import sys
 from collections import Counter
@@ -12,6 +11,7 @@ from pathlib import Path
 import httpx
 
 from assistant import AssistantError
+from assistant.database import StorageError
 from assistant.models.settings import judge_panel, service
 from evals.judge.calibration import calibration
 from evals.judge.client import Endpoint
@@ -90,7 +90,7 @@ def main(argv=None):
         print("找不到原始运行或评审记录，仓库脱敏表不能还原原始回复", file=sys.stderr)
     except (
         OSError,
-        sqlite3.Error,
+        StorageError,
         subprocess.CalledProcessError,
         KeyError,
         ValueError,

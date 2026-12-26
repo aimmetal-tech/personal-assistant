@@ -1,8 +1,7 @@
 """Replay the two model mistakes caught in the synthetic acceptance run."""
 
 import json
-import sqlite3
-from contextlib import AsyncExitStack, asynccontextmanager, closing
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -128,15 +127,22 @@ async def test_acceptance_and_bad_reports(tmp_path, embeddings, monkeypatch):
         tools = None
 
         @asynccontextmanager
-        async def cached_tools(path):
+        async def cached_tools(path, *, settings=None):
             nonlocal tools
             if tools is None:
-                tools = await stack.enter_async_context(local_tools(path))
+                tools = await stack.enter_async_context(local_tools(path, settings=settings))
             yield tools
 
         monkeypatch.setattr(graph, "local_tools", cached_tools)
         assert await run(root) == 0
     folder = next(root.iterdir())
+    import shutil
+
+    relocated = tmp_path / "moved"
+    shutil.copytree(folder, relocated)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://127.0.0.1:1/unconfigured_test")
+    assert all(assess(relocated)["checks"].values())
+    folder = relocated
     for n, reply in [("09", "尚未完成"), ("11", "早上九点")]:
         file = folder / f"{n}.json"
         row = json.loads(file.read_text(encoding="utf-8"))
@@ -144,8 +150,9 @@ async def test_acceptance_and_bad_reports(tmp_path, embeddings, monkeypatch):
         file.write_text(json.dumps(row), encoding="utf-8")
     checks = assess(folder)["checks"]
     assert not checks["fresh"] and not checks["no_echo"]
-    with closing(sqlite3.connect(folder / "dreams.sqlite")) as db, db:
-        db.execute("delete from runs")
+    snapshot = folder / "assessment.json"
+    saved = json.loads(snapshot.read_text("utf8"))
+    snapshot.write_text(json.dumps({**saved, "run": None}), encoding="utf8")
     for i in range(4, 12):
         file = folder / f"{i:02d}.json"
         row = json.loads(file.read_text(encoding="utf-8"))
