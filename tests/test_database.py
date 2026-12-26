@@ -4,8 +4,9 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
+import numpy as np
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 
@@ -13,6 +14,8 @@ from assistant import AssistantError
 from assistant.database.base import current_owner
 from assistant.database.session import account_id, async_session, exclusive, next_id, session
 from assistant.mcp_server.do import NoteDO
+from assistant.retrieval import dao as indexes
+from assistant.retrieval.bm25 import Corpus, phrase
 from tests.accounts import clear_accounts
 from web.accounts import dao as accounts
 from web.auth import dao as auth
@@ -98,3 +101,52 @@ def test_reset_preserves_other_tenants(tmp_path):
         assert next_id(db, "notes") == 1
     with session(tmp_path / "b") as db:
         assert db.scalar(select(NoteDO.title)) == "b"
+
+
+def test_postings_preserve_field_boundaries_and_account_local_scores(tmp_path):
+    rows = {1: ("CS-4417", "extra"), 2: ("cs", "4417 extra"), 3: ("extra", "cs 4417")}
+    query = phrase("cs-4417")
+    with session(tmp_path / "other") as db:
+        indexes.index_document(db, "notes_fts", 1, "unrelated", "no match")
+    with session(tmp_path) as db:
+        for rid, fields in rows.items():
+            indexes.index_document(db, "notes_fts", rid, *fields)
+        actual = indexes.matching_postings(db, "notes_fts", query)
+        expected = Corpus.from_texts(rows)
+        assert actual.count == 3
+        hits = actual.rank([query], None, 3, [2, 1])
+        assert hits == expected.rank([query], None, 3, [2, 1])
+        assert [rid for rid, _ in hits] == [1, 3]
+        assert actual.rank([query], {2, 3}, 1, [2, 1]) == hits[1:]
+        indexes.index_document(db, "notes_fts", 1, "replaced", "")
+        changed = indexes.matching_postings(db, "notes_fts", query)
+        assert [rid for rid, _ in changed.rank([query], None, 3)] == [3]
+
+
+def test_vector_search_filters_model_dimension_and_visible_ids_before_limit(tmp_path):
+    q = np.array([1, 0], dtype=np.float32)
+    with session(tmp_path) as db:
+        indexes.store_fact_vector(db, 1, "model", q, "a")
+        indexes.store_fact_vector(db, 2, "model", q[::-1], "b")
+        indexes.store_fact_vector(db, 2, "other", q, "c")
+        indexes.store_fact_vector(db, 2, "model", np.array([1, 0, 0], dtype=np.float32), "d")
+        assert indexes.nearest(db, "facts_vec", "model", q, [2], 1) == [(2, 0.0)]
+        indexes.store_fact_vector(db, 3, "model", np.zeros_like(q), "e")
+        assert indexes.nearest(db, "facts_vec", "model", q, [2, 3], 2) == [(2, 0.0)]
+
+
+def test_bm25_counts_and_postings_share_one_snapshot(tmp_path):
+    with session(tmp_path) as db:
+        indexes.index_document(db, "notes_fts", 1, "match")
+
+    def concurrent_insert(*_):
+        with session(tmp_path) as writer:
+            indexes.index_document(writer, "notes_fts", 2, "match")
+
+    query = phrase("match")
+    with session(tmp_path) as db:
+        event.listen(db.connection(), "after_cursor_execute", concurrent_insert, once=True)
+        corpus = indexes.matching_postings(db, "notes_fts", query)
+        assert [i for i, _ in corpus.rank([query], {1}, 1)] == [1]
+        assert corpus.count == 1
+        assert indexes.matching_postings(db, "notes_fts", query).count == 2

@@ -46,7 +46,7 @@ digital-assistant/
 │   ├── memory/  do.py, backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
 │   ├── models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py
 │   ├── network/  outbound.py
-│   ├── retrieval/  do.py, indexing.py, lexical.py, ranking.py
+│   ├── retrieval/  do.py, dao.py, bm25.py, indexing.py, lexical.py, ranking.py
 │   ├── search/  tavily.py
 │   └── subscriptions/  do.py, dao.py, catalog.py, delivery.py
 ├── compose.yaml, alembic.ini  本机 PostgreSQL 和架构迁移
