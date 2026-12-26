@@ -54,7 +54,7 @@ Assistant 与 Web 各自按业务能力组织。目录见 [AGENTS](../AGENTS.md)
   1. **长期记忆（`assistant/memory/facts.py`）**：`observe` 双路各 30 → RRF 10 对齐 `key/scope`；`recall` 双路各 50 → 融合 20（含精确专名保留位，解决 61 条样本中向量第 61 名精确课程代号 `CS4417` 跌落问题）→ 可选精排门控 Top-5，移除线上 `/peak` 与模型名特判。
   2. **Web 主动建议（`assistant/insights/selection.py`）**：保留语义意图分类与正常工具边界；结论与关联标题 BM25 + 归纳向量各 20 → RRF 15 → 按对象标题、归纳与逐字引文精排最多 2 条；删除线上 `SequenceMatcher` 与固定 `+0.1` 加分；追问仅用上轮已注入签名与原问题向量复核，失效绝不替换。
   3. **会话历史回查（`assistant/conversations/history.py`、`assistant/conversations/timeline.py`）**：会话索引包含 `done` 消息、工具记录与已发布 `digest:*`；`history_search` 前置会话作用域与 `digests_only`，每个窗口从未处理记录中双路各取 30 条，融合 15 条并独立精排。按窗口顺序拼接，`offset` 每次取 10 条。数据和评分不变时，下一窗口不能改变上一窗口的顺序。空查保持时间倒序。
-  4. **MCP 笔记搜索（`assistant/mcp_server/server.py`、`assistant/mcp_server/client.py`）**：同一工具事务维护 `notes`、`notes_fts`（BM25F 标题:正文 = 2:1）与 600/80 分块；分块向量按 `note_id` MaxSim 聚合，双路各 30 融合与可选精排，返回最匹配段落摘要；MCP 按账号经 `env` 取配置（密钥绝不进命令行与日志），向量临时故障优雅降级 BM25。
+  4. **MCP 笔记搜索（`assistant/mcp_server/server.py`、`assistant/mcp_server/client.py`）**：同一工具事务维护 `notes`、检索倒排表（`search_documents`/`search_postings`，`notes_fts` 命名空间，BM25F 标题:正文 = 2:1）与 600/80 分块（`note_chunks`/`note_chunk_vectors`）；分块向量按 `note_id` MaxSim 聚合，双路各 30 融合与可选精排，返回最匹配段落摘要；MCP 按账号经 `env` 取配置（密钥绝不进命令行与日志），向量临时故障优雅降级 BM25。
   5. **语义遗忘（`assistant/memory/forgetting.py`）**：先立即撤销事实、重复、遗忘指令、`web_sources` 与 `web_advice` 确定项；再对历史、附件名与派生证据执行 BM25 Top-50 ∪ Vector Top-50 高召回并集（不经 RRF 截断），经可选重排调整核验顺序与聊天模型结构化二分类区分“相关话题”（如“九月算法课表”保留）与“实质复述”（如“上午9:00刷题”拦截）。删除事实的事务内同步撤销原始来源、重述与依赖，清理检查记录并登记 `forget_tasks` 与分任务的 `forget_targets`，只存事实描述、来源 ID 和对象版本，不复制候选正文。向量扫描中断时先隔离扫描范围，完成后收窄到两路并集，核验命中项写入 `redacted_turns`：用户仍可手动翻看可疑记录，助理在上下文、工具回查、页面引用/附件、摘要、重放、建议、后台证据、日报、索引补建九处全拦截，服务恢复后跨重启幂等续跑并恢复无关项；一次性迁移旧 `exclusions` 不复活旧偏好，移除线上 `topic_keys` 碰撞扫描，清空检查器，保留业务原件与后续独立重学。
   6. **后台记忆整理（`assistant/insights/evidence.py`、`assistant/insights/worker.py`）**：归纳模块增量缓存 `source_cache` 来源版本与向量；结构化 `event_id` 强边 + 跨来源向量 kNN + BM25 产边并语义提纯，BFS 最多 10 条，选择与 `validate()` 复用同一提纯图，去除手工 `NOISE` 停用词表。
   7. **每日资讯兴趣（`assistant/subscriptions/delivery.py`）**：以 `background`、`goals`、`focus` 检索活跃 `key + scope + value`，双路各 15 → RRF 4（故障回退 BM25 4，不调重排），参与首次自动选源与日报生成。
@@ -64,7 +64,7 @@ Assistant 与 Web 各自按业务能力组织。目录见 [AGENTS](../AGENTS.md)
 
 聊天页按账号订阅 `GET /api/events`，沿用 X-Assistant、X-Account 和 X-Kuakua-Instance。服务端以 text/event-stream 推送单行 JSON。sync 携带对话列表和需要刷新历史的对话 ID，首次连接及重连同步全部状态。phase 只有对话 ID 和阶段，reset 通知旧页面重新加载。空闲连接每 15 秒发送注释保活，不查询聊天状态。
 
-Web 对话决策通过 Messages SSE 接收分块。首块前等待，thinking、tool_use 和 text 分别触发思考、准备工具、输出动画。工具执行时按实际业务切换状态。浏览器不接收推理内容和工具参数。完整回复校验后写入时间线，按 Markdown 展示。断流或工具参数不完整时不执行本次调用。
+Web 对话决策按所选协议（Anthropic Messages、OpenAI Chat Completions 或 OpenAI Responses）通过 SSE 接收分块。首块前等待，thinking、tool_use 和 text 分别触发思考、准备工具、输出动画。工具执行时按实际业务切换状态。浏览器不接收推理内容和工具参数。完整回复校验后写入时间线，按 Markdown 展示。断流或工具参数不完整时不执行本次调用。
 
 账号内主对话为 main，旁聊使用独立 ID。POST /api/conversations 创建旁聊，GET 获取标题和运行状态，PATCH 或 DELETE /api/conversations/{id} 管理旁聊。聊天请求体与历史查询通过 conversation_id 选择对话，省略时使用 main。
 
@@ -72,7 +72,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 每个对话独立持有历史、游标、摘要和工具指代。账号共用个人资料、记忆与业务库。不同对话并行执行，压缩后重新检索记忆。标题任务只读取首条消息，手动改名优先。离线导入时将旧单会话历史归入主对话，保留消息序号。
 
-本文按仓库当前实现说明一次请求如何处理、数据如何存放，以及如何复核模型行为。启动和配置见 [README](../README.md)，目录与模块职责见 [AGENTS.md](../AGENTS.md)，量化结果见[持续对话与后台记忆验收](ALWAYS_ON_EVALUATION.md)，运行状态见[交接说明](HANDOFF.md)。[原计划](PLAN.md)和[开发前的技术设计](https://github.com/aimmetal-tech/personal-assistant/blob/99f03bd/docs/DESIGN.md)保留供对照。
+本文按仓库当前实现说明一次请求如何处理、数据如何存放，以及如何复核模型行为。启动和配置见 [README](../README.md)，目录与模块职责见 [AGENTS.md](../AGENTS.md)，量化结果见[持续对话与后台记忆验收](ALWAYS_ON_EVALUATION.md)，运行状态见[交接说明](HANDOFF.md)。[早期版本的技术设计](https://github.com/aimmetal-tech/personal-assistant/blob/99f03bd/docs/DESIGN.md)保留在 Git 历史中供对照。
 
 ## 服务进程与并发
 
@@ -86,14 +86,14 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 [命令行入口](../assistant/__main__.py)按北京时间提供当天日期，默认会话为 `main`。`/new` 切换到新会话，`/resume ID` 切回指定会话。每个助理实例按顺序处理请求。终端用 [LangGraph 执行图](../assistant/agent/graph.py)按 `thread_id` 恢复检查点，网页从自己的时间线重建上下文。两者共享同一用户的偏好和业务数据。
 
-![私人助理的 LangGraph 执行路径与 MCP 工具回路](figures/architecture.svg)
+![夸夸的检索、语义遗忘与 PostgreSQL 存储](figures/architecture.svg)
 
 | 节点 | 本轮行为 | 下一步 |
 | --- | --- | --- |
 | `observe` | 过滤已撤销来源，在记忆模式下处理当前用户消息。根据写入结果再次检查历史有效性。 | 提取器要求澄清时直接返回，否则进入 `recall`。 |
 | `recall` | 从当前有效偏好中召回、过滤和排序，记录来源和各项得分。 | 进入 `compose`。 |
 | `compose` | 组合规则、工具定义、请求、有效对象、偏好和历史。网页在预算允许时另选至多两条有效归纳。 | 记录实际选入的记忆 ID，进入 `decide`。 |
-| `decide` | 按模型决策调用工具或答复。网页直接追问归纳依据时按有效来源回答。每轮最多 8 批工具调用。 | 有工具调用时进入 `tools`，否则结束。 |
+| `decide` | 按模型决策调用工具或答复。网页直接追问归纳依据时按有效来源回答。常规每轮最多 8 批工具调用（加载 Office 技能时放宽至 18 批）。 | 有工具调用时进入 `tools`，否则结束。 |
 | `tools` | 由 ToolNode 按顺序逐个调用 MCP 工具，登记耗时、结果和已确认的写入 ID。 | 回到 `compose`，重新计算预算。 |
 
 工具往返只重建上下文。长期记忆提取每轮只在入口处理用户消息，笔记、工具结果和助理答复都不能作为新增偏好的原文依据。`/trace` 展示最近一轮的实际执行记录，可能包含本地业务参数，请勿公开原文。
@@ -104,8 +104,9 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 | 用途 | 接口与配置 | 数据范围 |
 | --- | --- | --- |
-| [对话、提取、摘要与后台整理](../assistant/models/chat.py) | ChatAnthropic 调用 Messages API，默认读取 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`。`--deepseek` 单独读取 `DEEPSEEK_API_KEY`，调用官方 `deepseek-flash`。 | 按阶段发送当前消息和相关上下文。输出上限 1,024 Token，记录输入、输出、缓存读取量与耗时。 |
-| [向量化](../assistant/models/embeddings.py) | Web 使用北京千问按量端点，CLI 默认本机 Ollama `qwen3-embedding:0.6b`。远程模式同时配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`，使用兼容 OpenAI 的 HTTPS 接口。 | 远程模式会发送查询、待嵌入的事实、归纳结论或评测文本，每批最多 8 条。向量经校验和归一化后参与本地检索。 |
+| [对话、提取、摘要与后台整理](../assistant/models/chat.py) | 支持 Anthropic Messages（默认，经 ChatAnthropic/httpx2）、OpenAI Chat Completions 和 OpenAI Responses 三种协议；Web 按账号或 `SITE_LLM_*` 读取，CLI 默认读取 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`（可选 `LLM_PROTOCOL`），`--deepseek` 单独读取 `DEEPSEEK_API_KEY` 调用官方 `deepseek-flash`。 | 按阶段发送当前消息和相关上下文。输出上限 Web 为 4,096 Token，CLI 与评测为 1,024 Token，记录输入、输出、缓存读取量与耗时。 |
+| [向量化](../assistant/models/embeddings.py) | Web 固定使用千问北京按量端点（`qwen3.7-text-embedding-flash`，1,024 维），CLI 默认本机 Ollama `qwen3-embedding:0.6b`。远程模式同时配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`，使用兼容 OpenAI 的 HTTPS 接口。 | 远程模式会发送查询、待嵌入的事实、归纳结论或评测文本，每批最多 8 条。向量经校验和归一化后参与本地检索。 |
+| [可选重排与意图分类](../assistant/models/rerank.py) | 重排适配百炼 `gte-rerank`、BGE、Cohere、Jina（超时回退标准模式）。Web 意图分类仅读服务进程 `SITE_DASHSCOPE_*`（默认 `tongyi-intent-detect-v3`）。 | 重排仅在增强模式对候选片段打分；意图分类仅发送本轮问句和上轮建议标记。 |
 | [业务工具](../assistant/mcp_server/client.py) | 通过 stdio 连接本地 Python MCP 子进程，动态发现 9 个工具。 | 业务记录存入当前账号的 PostgreSQL 作用域。工具结果可以进入后续模型上下文。 |
 | [可选语义评审](../evals/judge/) | 独立命令使用 `JUDGE_BASE_URL` 和 `JUDGE_API_KEY` 请求结构化输出。 | 只接收校准样例或已核验的冻结合成记录。日常对话流程不调用裁判。 |
 
@@ -124,13 +125,13 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 | `feeds`、`articles`、`prefs`、`reports` | 订阅、文章、投递偏好与报告 | 以来源、GUID 和时间复核文章身份，完成自动投递才标已读。 |
 | `control`、`traces` | 开关、epoch 和脱敏记录 | 生产加密，清理后拒绝旧 epoch 的迟到写入。 |
 | `forget_tasks`、`forget_targets`、`redacted_turns` | 待核验、内容版本和撤销记录 | 待核验内容可以手动翻阅，助理不可引用。 |
-| `search_documents`、`search_postings` 和各向量表 | 长度、词项位置和模型空间 | 离线重建不调用模型。在线召回先检查版本和可见性。 |
-| `web_turns`、`conversations`、`web_sources`、`web_objects`、`web_stale`、`web_advice` | 请求、序号、状态、回执、摘要进度、有效来源和归纳依赖 | 每个对话保存一份最新工作状态，历史按序号分页。数据变更后旧状态退出推理，撤销另影响展示和重放。 |
+| `search_documents`、`search_postings`、`index_meta` 和各向量表（`fact_vectors`、`web_turn_vectors`、`note_chunks`、`note_chunk_vectors`） | 长度、词项位置、空间元数据与模型向量 | 离线重建不调用模型。在线召回先检查版本和可见性。 |
+| `web_turns`、`web_messages`、`conversations`、`title_usage`、`web_sources`、`web_objects`、`web_stale`、`web_advice`、`web_advice_query` | 请求、消息序列、序号、状态、回执、摘要进度、有效来源和归纳依赖 | 每个对话保存一份最新工作状态，历史按序号分页。数据变更后旧状态退出推理，撤销另影响展示和重放。 |
 | `checkpoints`、`writes` | 图状态中的 `messages`、`request`、`source`、`day`、`active`、`summary`、`through`、`dependencies`、`batches` | 由 CheckpointSaver 使用异步 ORM 保存。`active` 记录各类最近成功写入的对象，`dependencies` 追踪消息依赖的记忆来源。 |
-| `facts` | `id`、`key`、`scope`、`value`、`source`、`fingerprint`、`labels`、`embedding`、`model` | 每个属性和范围选取 ID 最大的版本。检索文档以事实 ID 关联词项，向量按模型和维度分组。 |
+| `facts`、`expiry`、`task_sources`、`source_expiry` | `id`、`key`、`scope`、`value`、`source`、`fingerprint`、`labels`、`embedding`、`model` 及有效期 | 每个属性和范围选取 ID 最大的有效版本。检索文档以事实 ID 关联词项，向量按模型和维度分组。 |
 | `processed`、`repetitions` | 来源 ID、消息摘要、撤销标志、重述与事实 ID 的映射 | 校验消息重放，遗忘时找到原始来源和重复来源。 |
 | `exclusions` | 属性、范围、主题词项摘要和撤销边界 | 旧主题的匹配片段排除于自动整理，重新学习需新依据。 |
-| `progress`、`insights`、`runs` | 原始来源版本、引文、有效期、嵌入标识、批次和用量 | 由独立后台写入。前台只读，来源不再有效时立即跳过，后台复核后清理。 |
+| `source_cache`、`progress`、`insights`、`runs` | 原始来源缓存版本与向量、引文、有效期、嵌入标识、批次和用量 | 由独立后台写入。前台只读，来源不再有效时立即跳过，后台复核后清理。 |
 | `events`、`todos`、`notes` | 日程保存 `day`、`start`、`minutes` 和标题。待办保存标题、`event_id` 和 `done`。笔记保存标题和正文。 | 各自有独立 ID。待办可关联已有日程，写操作由本地 MCP 服务执行。 |
 | `operations` | `operation_id`、`request`、`result` | 在同一事务中提交业务写入和回执，同一操作 ID 只接受相同的请求。 |
 
@@ -138,9 +139,9 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 [记忆模块](../assistant/memory/facts.py)参考 [Mem0 OSS v3](https://docs.mem0.ai/migration/oss-v2-to-v3#how-the-new-algorithm-works) 的提取与追加写入思路。启用记忆后，新用户输入均进入提取器。模型结合最多 10 条候选记忆和最近 6 条用户消息判断时效、语义及引用关系，临时约束不写入长期偏好。
 
-1. **校验原文。** 模型用 `record_facts` 返回提取结果。每条事实必须引用当前用户原文中的非空片段。引文失配时重试一次，仍失配则中止写入。写入前检查单次时长和临时追问要求，避免把它们当作长期规则。
+1. **校验原文与结构化有效期。** 模型用 `record_facts` 返回提取结果，逐条标注 `lifetime`（`persistent` 长期、`temporary` 单次/临时约束、`bounded` 限期及北京时间 `valid_until`）以及整条记录的 `task_only`、`source_until`。每条事实必须引用当前用户原文中的非空片段，引文失配时重试一次，仍失配则中止写入。`temporary` 仅在与已有事实完全相同时登记重述来源，不新增为长期偏好。
 2. **区分重述和改回旧值。** 同一属性和范围只与当前版本比较。完全相同的重述登记来源，复用向量。先从早上改到晚上再改回早上，会保留三次变更。Web 通过模型标识和维度隔离向量，验证并确认后按批补建。CLI 按 `index_meta` 中已切换的模型和维度校验读写。过期覆盖恢复的旧版本若缺少当前空间向量，在补建完成前仅参与词法召回。
-3. **执行显式遗忘。** 按属性和范围删除匹配事实的全部版本、重述映射和 检索词项，标记原始来源、重复来源和遗忘指令为已撤销。后续有新来源时仍可重新学习。
+3. **执行显式遗忘。** 按属性和范围删除匹配事实的全部版本、重述映射和检索词项，标记原始来源、重复来源和遗忘指令为已撤销。后续有新来源时仍可重新学习。
 4. **重建受影响的对话。** 终端下次构建历史时排除已撤销的用户消息，从首个受影响的轮次起移除已有助手回复及工具结果，保留其他用户消息。发生历史裁剪时清空旧摘要，最近业务对象只保留 ID。
 
 遗忘针对偏好读取和后续上下文。旧会话检查点和已创建的日程、笔记、待办仍然保留。相似活动的另一条有效偏好也可能被召回。系统要求回复只使用本次任务需要的信息，但[隐私复核](JUDGE_EVALUATION.md#6-条隐私分歧)发现两次追问主动提及无关偏好。
@@ -149,13 +150,13 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 [检索模块](../assistant/retrieval/ranking.py)在有效版本内分别检索词法与向量候选。标准模式按 RRF 排序，长期事实语义下限为 0.45，精确专名命中可放宽至 0.15。增强模式按重排结果取最多五条，重排超时回到标准模式。旧的峰值归一化和模型专用阈值只供冻结审计复算。
 
-离线合成对照中，61 条记录里 CS4417 的词法排名为 1，向量排名为 61。两路各取 50 条时，普通 RRF 将它排在第 50 位，无法进入前 20。保留精确专名后它进入最终前 5，缺失编号对照未触发保留。该样例支持保留专名候选，无法确定真实服务的最佳阈值或保留数量。遗忘组经真实 Timeline、遗忘任务和墓碑读回计算，向量和结构化核验由离线模拟提供。其余检索组主要测共享内核，七条业务入口另由集成测试覆盖。
+离线合成对照中，61 条记录里 CS4417 的词法排名为 1，向量排名为 61。两路各取 50 条时，普通 RRF 将它排在第 50 位，无法进入前 20。保留精确专名后它进入最终前 5，缺失编号对照未触发保留。该样例支持保留专名候选，无法确定真实服务的最佳阈值或保留数量。`evals/hybrid_probe.py` 中的遗忘组直接调用 `scan_candidates` 与 `classify_candidates` 对合成轮次做离线对照（向量与结构化核验由离线模拟提供），真实 `Timeline`、`forget_tasks` 与 `redacted_turns` 墓碑读写由集成测试 `tests/test_hybrid_seven_lines.py` 覆盖。其余检索组主要测共享内核，七条业务入口另由集成测试覆盖。
 
 离线检索消融在同一批原始候选上比较纯向量、叠加 BM25、再加实体三种排序。公开题以不同证据会话计分。[本机嵌入结果](EVALUATION.md)与[远程嵌入结果](QWEN_EVALUATION.md)分别报告。
 
 ### 上下文预算与摘要
 
-[上下文模块](../assistant/context/compose.py)默认按 8,192 个输入 Token 的本地估算控制预算。实际计量使用服务返回的 Token 数。
+[上下文模块](../assistant/context/compose.py)按本地估算控制输入预算：CLI 与离线评测默认 8,192 Token，Web 对话为 16,384 Token（每张当轮图片或预览图额外扣减 1,200）。实际计量使用服务返回的 Token 数。
 
 1. 为系统指令、工具定义、本轮请求和本轮工具记录留出预算。最小请求已经超限时停止执行。
 2. 按排序选取能放入预算的记忆，再从最近的完整对话轮次向前选取历史。召回条目只向决策模型展示属性、范围和值，追踪记录保留条目 ID 和来源。本轮记忆操作的回执另行进入系统消息，其中新增事实的回执包含内部记忆 ID。
@@ -163,7 +164,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 ![修改日程时的上下文与工具回路](figures/context.svg)
 
-明确指定年月日或月日的一次改期、改时长沿用临时安排过滤。区分“从某日期开始每次”和“每年某日”的长期规则。Web 遗忘当轮最终回执使用固定确认，避免模型在确认时复述旧值。
+明确指定日期的单次改期、改时长和临时追问约束在提取阶段判为 `temporary`，长期规则（如“每年某日”或“从某日起持续”）判为 `persistent`，限期事实判为 `bounded` 并随 `valid_until` 自动失效。Web 遗忘当轮最终回执使用固定确认，避免模型在确认时复述旧值。
 
 ### Web 的连续上下文
 
@@ -181,7 +182,7 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 [意图分类](../assistant/insights/intent.py)在 Web 的 observe 节点执行，已执行记忆变更或提取器要求澄清时跳过。没有上轮建议时，先检查有无同一嵌入模型的未过期归纳，无候选不调用。意图识别服务收到本轮文本，有上轮建议时另带固定标记。A 咨询使用本轮向量，B 原始查询或任务跳过归纳，仅在上轮注入过建议时提供 C 追问选项。日程对象有歧义时，咨询和追问不会提前中止，若模型尝试修改日程仍先澄清。分类失败不走关键词兜底，trace 记录原因，收到的有效用量按 intent 阶段计入。工具循环复用路由，每次重新核对候选。
 
-[归纳筛选](../assistant/insights/selection.py)对新问题和追问都要求语义分至少 0.45，标题和结论通过独立 BM25 排名参与 RRF。检查嵌入空间、维度、有效期、来源版本和引文。新问题另按业务标题消歧，优先最长且能区分对象的片段，同长度时优先匹配更多记录类型的名称。候选至少命中一个目标来源，拒绝混入同类竞争对象。已完成待办仍用于识别对象，旧状态不能作为建议。
+[归纳筛选](../assistant/insights/selection.py)对新问题和追问都要求语义分至少 0.45，标题和结论通过独立 BM25 排名参与 RRF。检查嵌入空间、维度、有效期、来源版本和引文。新问题另按同类业务标题的共享前缀、共享后缀与差异词项做实体消歧（`_distinctive_target_filter`），优先锚定目标来源并拒绝混入同类竞争对象。已完成待办仍用于识别对象，旧状态不能作为建议。
 
 偏好、历史和本轮工具记录优先使用预算，剩余空间最多放两条建议。用过归纳的整轮禁用写工具。`web_advice` 保存实际注入的签名和主题摘要，`web_advice_query` 只保留最后完成轮次的建议原问题向量及模型标识。追问只选上轮签名，连续追问沿用原向量。旧库无向量、模型不匹配或证据失效时提示依据不可用，不改选其他建议。旧建议回复不重新进入自动上下文。终端不读取归纳。
 
@@ -199,8 +200,8 @@ POST /api/assistant/reset 要求 confirm 为 true。客户端加载个人资料�
 
 ## 评测与复核
 
-- [Always-on 量化](../evals/always_on_bench.py)将同一业务快照、同一提问分别送入无归纳和有归纳的网页执行路径。另以固定回复比较使用相同磁盘介质的两类持久化方式。[11 轮演练](../evals/always_on.py)独立核对跨天修改和遗忘。
-- [任务回放](../evals/run.py)为每次运行创建新目录。每个 worker 使用自己的业务数据库，每条任务开始时重置业务快照，重新创建内存记忆库和会话检查点。A 组只看当前会话，B 组提供完整历史，C 组使用长期记忆。严格评分检查各步实际状态、工具及必要追问。
+- [Always-on 量化](../evals/always_on_bench.py)将同一业务快照、同一提问分别送入无归纳和有归纳的网页执行路径。`--scale` 另以固定回复在 PostgreSQL 上对比检查点与时间线两类持久化方式（历史发布的 SQLite 同盘结果保留在 `docs/results/always-on/`）。[11 轮演练](../evals/always_on.py)独立核对跨天修改和遗忘。
+- [任务回放](../evals/run.py)为每次运行创建新目录。每个 worker 使用独立的 PostgreSQL 隔离账号作用域，每条任务开始时重置业务快照，使用临时作用域记忆库和会话检查点。A 组只看当前会话，B 组提供完整历史，C 组使用长期记忆。严格评分检查各步实际状态、工具及必要追问。
 - [长对话实验](../evals/context_probe.py)固定为空召回。完整历史的估算预算为 65,536，裁剪与摘要组为 8,192。
 - [LongMemEval 检索脚本](../evals/longmemeval.py)排除 ID 以 `_abs` 结尾和证据标注为空的题目，按题型分层抽样。向量化与排序只使用问题和历史文本，答案与标准证据 ID 均不参与。评分时比对检索出的会话和标准证据会话。
 - [三模型盲评](JUDGE_EVALUATION.md)复用已核验的合成记录。裁判无法改写硬性业务失败。每张票跨进程最多请求三次，复用回执并遵守同一裁判的限流期限。逐题表与逐票表保留自动判定，分歧复核另列。
@@ -227,7 +228,7 @@ POST /api/files 以请求体上传单个文件，查询参数为 conversation_id
 
 web_messages 按 web_turns.seq 和组内 position 恢复。旧库只回填已有用户输入及助理回复，保留原始回执和摘要游标；工具记录从升级后开始保存。独立问候、日报以助理消息延续，压缩后通过 history_search、history_read、history_tools 回查。图片历史只提供引用，attachment_view 经当前对话校验后才注入下一次决策请求。日程版本在实际写入事务内核对。
 
-检查器按资料目录隔离。设置与详情分别为 /api/settings/inspector 和 /api/context/traces。默认关闭，记录逻辑输入与 HTTP 发送时的脱敏正文，不含认证头、图片数据和隐藏推理。生产加密，读取和写入时清除过期数据。显式遗忘清理该账号的检查记录，删除旁聊仅清理该会话。终端保留原检查点。
+检查器按账号隔离。设置与详情分别为 /api/settings/inspector 和 /api/context/traces。默认关闭，记录逻辑输入与 HTTP 发送时的脱敏正文，不含认证头、图片数据和隐藏推理。生产加密，读取和写入时清除过期数据。显式遗忘清理该账号的检查记录，删除旁聊仅清理该会话。终端保留原检查点。
 
 
 ### 当前页面与按需读取

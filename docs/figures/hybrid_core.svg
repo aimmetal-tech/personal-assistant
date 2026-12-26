@@ -14,7 +14,7 @@
     </style>
   </defs>
   <rect width="960" height="390" rx="16" fill="#f8fafc"/>
-  <text x="24" y="30" font-size="16" font-weight="700">共享底座：统一混合检索内核（assistant/lexical.py + retrieval.py + rerank.py）</text>
+  <text x="24" y="30" font-size="16" font-weight="700">共享底座：统一混合检索内核（assistant/retrieval/lexical.py + ranking.py + models/rerank.py）</text>
 
   <!-- Pipeline stages -->
   <rect x="20" y="96" width="130" height="92" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>

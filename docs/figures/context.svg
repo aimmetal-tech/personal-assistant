@@ -24,7 +24,7 @@
 <text x="608" y="81" font-size="18" font-weight="400" fill="#445870" text-anchor="middle">当前有效的时间偏好</text>
 <path d="M608 102V131" fill="none" stroke="#627990" stroke-width="2.2" marker-end="url(#na)"/>
 <rect x="20" y="135" width="700" height="166" fill="#fff" stroke="#adbfd0" stroke-width="1.5" rx="14"/>
-<text x="46" y="171" font-size="22" font-weight="700" fill="#182e46" text-anchor="start">Web 每轮分配 8,192 Token 估算预算</text>
+<text x="46" y="171" font-size="22" font-weight="700" fill="#182e46" text-anchor="start">每轮按输入预算分配上下文（Web 16,384 / CLI 8,192）</text>
 <path d="M45 187H695" stroke="#d8e1eb"/>
 <text x="46" y="217" font-size="18" font-weight="700" fill="#066459" text-anchor="start">固定保留</text>
 <text x="200" y="217" font-size="18" font-weight="400" fill="#182e46" text-anchor="start">用户指令、日程 ID 和必须遵守的约束</text>

@@ -77,9 +77,9 @@ pnpm -C frontend run start
 
 测试结束后，单独运行离线评测时用普通应用角色显式指定隔离库。PowerShell 示例为 `$env:DATABASE_URL = $env:TEST_DATABASE_URL`。避免和并行回归共用同一测试库。旧标签千轮对照需要本机已有 v0.0.5 / v0.0.6 及其锁定依赖。
 
-- `uv run --locked python -m pytest -q tests/test_always_on_bench.py` 离线核算[已发布的配对和长对话数据](results/always-on)。`uv run --locked python -m evals.timeline_probe` 可快速复现此前 160 轮的混合介质基线。
+- `uv run --locked python -m pytest -q tests/test_always_on_bench.py` 离线核算[已发布的配对和长对话数据](results/always-on)。`uv run --locked python -m evals.timeline_probe` 在隔离 PostgreSQL 账号下回放 160 轮检查点与时间线对照。`uv run --locked python -m evals.hybrid_probe` 运行混合检索与语义遗忘的五组离线合成对照（无模型调用）。
 
-- `uv run --locked python -m evals.always_on_bench --scale` 在相同磁盘介质上交替回放两次，无模型调用。`--live` 另测 8 组全新资料的 16 对提问，会产生真实用量。`--recheck <运行目录>` 从本地逐轮记录复核在线对照。
+- `uv run --locked python -m evals.always_on_bench --scale` 在隔离 PostgreSQL 账号下交替回放两次检查点与时间线长对话对照，无模型调用。`--live` 另测 8 组全新资料的 16 对提问，会产生真实用量。`--recheck <运行目录>` 从本地逐轮记录复核在线对照。
 
 - `uv run --locked python -m pytest -q tests/test_timeline.py tests/test_dreams.py tests/test_always_on.py` 在离线环境验证跨轮状态、整理与建议，使用模拟模型和独立数据库。
 - `uv run --locked python -m evals.always_on --live` 在全新的 `.local/runs/always-on-*` 目录演练 11 轮合成对话。使用日常模型和真实 MCP，会产生用量。脚本将整理时钟前移 301 秒验证空闲触发，不修改系统时间。
@@ -91,7 +91,7 @@ pnpm -C frontend run start
 
 ## 命令行启动
 
-使用 Python 3.12 和 uv。默认读取 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`。对话和记忆提取服务需支持 Anthropic Messages、工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。
+使用 Python 3.12 和 uv。默认读取 `LLM_MODEL`、`LLM_BASE_URL` 和 `LLM_API_KEY`，协议默认 Anthropic Messages，也可通过 `LLM_PROTOCOL` 指定 `openai-completions` 或 `openai-responses`。对话和记忆提取服务需支持工具调用与用量统计。DeepSeek 官方根地址自动补齐 `/anthropic`。
 
 **使用 DeepSeek 官方服务时，只需额外设置 `DEEPSEEK_API_KEY` 并在命令中加 `--deepseek`。** 该选项固定使用 `https://api.deepseek.com/anthropic` 和 `deepseek-flash`，不读取默认聊天配置。根据 [2026-12-14 官方更新日志](https://api-docs.deepseek.com/zh-cn/updates/)，历史 1214 报告对应 DeepSeek-V4.1-Flash-1214。别名的实际版本可能随服务更新。省略选项时仍使用原有 `LLM_*` 配置。两套聊天密钥互不替代。
 
@@ -127,13 +127,13 @@ uv run --locked python -m assistant --deepseek
 
 ### 记忆与上下文
 
-参考 [Mem0 OSS 的追加写入与混合检索](https://docs.mem0.ai/migration/oss-v2-to-v3)，自行实现事实提取、版本处理和检索。整句匹配简单日程或待办查询、指定日程改时长、单次改期时，跳过提取模型调用，仍校验消息 ID 并召回偏好。混合指令和未匹配的表达照常提取。临时改期中明确重述原偏好时，提取器应复用原值，去重后保留首次来源并登记重复来源，供后续遗忘。
+参考 [Mem0 OSS 的追加写入与混合检索](https://docs.mem0.ai/migration/oss-v2-to-v3)，自行实现事实提取、版本处理和检索。开启长期记忆后，每次新的用户输入均调用 `record_facts` 做结构化提取，逐条标注 `lifetime`（`persistent` 长期、`temporary` 临时/单次约束、`bounded` 限期及北京时间 `valid_until`）以及整条消息的 `task_only` 与 `source_until`。临时改期中明确重述原偏好时，提取器沿用原值，去重后保留首次来源并登记重复来源，供后续遗忘。
 
 长期记忆在当前用户的有效版本内检索。对齐属性时，中文词法与向量各取 30 条，按 RRF 合并后取 10 条。回答时两路各取 50 条，融合至 20 条，保留精确编号候选，经语义门控或可选重排后最多注入 5 条。
 
 遗忘先撤销事实和已知依赖，再核验同义复述。核验期间用户可手动浏览待核验记录，助理不能引用。后台恢复后放行无关项，业务原件保留。
 
-单次任务的时长和“缺信息先问我”可能被模型误提取成长期偏好。写入前会检查用户原文中的时间范围。比如“我通常写作 40 分钟，明天只安排 20 分钟”，只把 40 分钟作为长期时长。明确的长期规则以及同条消息中其他偏好分别处理。与已有规则完全相同的重述仍登记来源，便于遗忘。该检查针对常见中文措辞，复杂语境仍依赖模型。
+单次任务的时长、“缺信息先问我”等临时约束在提取阶段判为 `temporary`，仅在与已有事实完全相同时登记重述来源，不新增为长期规则；限期事实（`bounded`）到达 `valid_until` 后自动失效。明确的长期规则（`persistent`）与同条消息中其他偏好分开处理。复杂语境的时效判定依赖模型提取结果。
 
 图的工具回路从模型决策经过 ToolNode 回到上下文构建。预算按本地估算控制，优先保留指令、业务 ID 和成对的调用记录。超过窗口才压缩旧轮次。诊断与评测使用服务返回的实际用量。`/trace` 分开列出聊天调用和嵌入批次，保存提取、召回的来源标识和工具耗时。嵌入批次未返回 Token 数时显示 `null`。
 
@@ -247,6 +247,6 @@ Web 主对话和旁聊分别回放自己的消息。开启资讯订阅并有新�
 
 ## 历史资料
 
-[两阶段升级计划](ALWAYS_ON_PLAN.md) · [首版计划](PLAN.md) · [三模型盲评与隐私复核](JUDGE_EVALUATION.md) · [双模型复验](DEEPSEEK_EVALUATION.md) · [Qwen 验收](QWEN_EVALUATION.md) · [首轮评测](EVALUATION.md)
+[三模型盲评与隐私复核](JUDGE_EVALUATION.md) · [双模型复验](DEEPSEEK_EVALUATION.md) · [Qwen 验收](QWEN_EVALUATION.md) · [首轮评测](EVALUATION.md)
 
 早期双模型盲评复核通过 170/178 条。该批使用冻结的旧记录，没有覆盖新版后台归纳。

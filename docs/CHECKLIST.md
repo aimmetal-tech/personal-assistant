@@ -2,6 +2,7 @@
 
 ## 前后端分离与 PostgreSQL
 
+- [x] 文档对齐 · 移除已过时的早期计划文档 `docs/PLAN.md`、`docs/ALWAYS_ON_PLAN.md`，同步修正 `DESIGN.md`、`DEVELOPMENT.md`、`DEPLOYMENT.md`、`RESUME.md`、`HANDOFF.md` 及 `docs/figures/{hybrid_core.svg, context.svg}` 与当前架构/代码一致；冻结评测报告与 `docs/results/` 保持不变。
 - [x] 前端独立构建、类型、Lint、格式和生成契约通过。Node 代理 3 项、前端单元 9 项通过。浏览器 19 项通过，剩余重置场景修复后复测 2 次通过。
 - [x] 千轮合成待办查询与 767f298 比对，三个检查点的上下文估算、摘要和提取次数一致。PostgreSQL 本机耗时仍高于原 SQLite，见交接说明。
 - [x] P11 双镜像发布 · 已验证同版本双摘要、版本门禁、重启中的写入者阻断备份、备份失败恢复、WAL 快照只读导入、附件校验、空库冷恢复和恢复后的账号隔离。
@@ -288,7 +289,7 @@ PR 与 main 在 Ubuntu 24.04 上执行锁定安装、Ruff、格式和 pytest。�
 
 ## 持续对话与后台记忆升级
 
-按[两阶段开发计划](ALWAYS_ON_PLAN.md)逐项记录验证结果。下方原版网页和首版验收记录保留作历史对照。
+按持续对话与后台记忆两阶段方案逐项记录验证结果。下方原版网页和首版验收记录保留作历史对照。
 
 - [x] 核对单一入口、独立进程、来源范围、遗忘规则和旧资料清理范围，制定开发计划。
 - [x] 1.1 固化长对话、遗忘和请求中断基线。
@@ -394,7 +395,9 @@ PR 与 main 在 Ubuntu 24.04 上执行锁定安装、Ruff、格式和 pytest。�
 - [x] 从本地回执和脱敏表分别核算各组结果、裁判一致性与用量。5 张票经 6 次重试恢复，复用同批次新增 0 次请求。校准和正式评审各三份导出文件均能复现。旧报告和原判分保持不变。
 - [x] [逐条复核 6 条分歧](JUDGE_EVALUATION.md#6-条隐私分歧)，对照 13 次回答上下文构建、工具参数和最终回复，确认均为 GPT 误报。复核后通过 170/178（95.51%），失败 8 条。另记录 2 条无关记忆披露，尚未修复。
 
-# 当前网页与后台进程
+## 早期网页与后台进程（前后端拆分前基线）
+
+以下 4 项为前后端拆分与统一模型升级前的历史验证记录；当前前后端分离、Node 代理与统一模型验收见顶部「前后端分离与 PostgreSQL」。
 
 - [x] `uv run web` 直接打开持续时间线，验证发送、刷新恢复、跨天承接和向上翻页。网页支持独立旁聊。
 - [x] 日常配置支持大模型和嵌入模型。按服务保存到用户目录，换地址需要新密钥。
@@ -408,7 +411,8 @@ PR 与 main 在 Ubuntu 24.04 上执行锁定安装、Ruff、格式和 pytest。�
 | 目的 | 命令 |
 | --- | --- |
 | 持续对话与归纳的发布表复核 | `uv run --locked python -m pytest -q tests/test_always_on_bench.py` |
-| 同盘长对话 | `uv run --locked python -m evals.always_on_bench --scale` |
+| 混合检索与语义遗忘离线对照 | `uv run --locked python -m evals.hybrid_probe` |
+| PostgreSQL 长对话对照 | `uv run --locked python -m evals.always_on_bench --scale` |
 | 真实模型配对量化 | `uv run --locked python -m evals.always_on_bench --live` |
 | 11 轮真实模型演练 | `uv run --locked python -m evals.always_on --live` |
 | 服务自检 | `uv run --locked python -m assistant --check` |
@@ -430,6 +434,7 @@ pnpm -C frontend install --frozen-lockfile
 pnpm -C frontend lint
 pnpm -C frontend run format:check
 pnpm -C frontend test
+pnpm -C frontend api:check
 pnpm -C frontend build
 uv run --locked python -m pytest -q
 uv run --locked ruff check .

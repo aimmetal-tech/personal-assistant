@@ -4,6 +4,8 @@
 
 ## 前后端分离与 PostgreSQL
 
+**文档清理与对齐** 已移除已交付且实现细节已被取代的早期计划文档 `docs/PLAN.md`、`docs/ALWAYS_ON_PLAN.md`，同步修正 `docs/DESIGN.md`、`docs/DEVELOPMENT.md`、`docs/DEPLOYMENT.md`、`docs/RESUME.md`、`docs/CHECKLIST.md` 及两张 SVG 图（`hybrid_core.svg`、`context.svg`）中的过时路径、行号锚点、预算和记忆提取描述。历史评测报告与 `docs/results/` 冻结数据保持原样。
+
 **验收结果** 后端 449 项、前端 12 项通过。浏览器全量复跑 19 项通过，余下的重置用例复现了 SSE 先到时停留在设置页的问题。修复后该用例连续通过两次。新版 Node 镜像单独验证首页、设置、登录和脚本资源。生产部署脚本的冷恢复演练使用此次页面修复之前的前端镜像。
 
 **性能记录** 在 Windows 和 Docker Desktop 中使用固定模型回放 1,000 轮待办查询，关闭检查器。与 767f298 相比，第 100、500、1,000 轮的上下文估算、摘要数和提取数一致。末次为 6,695、60、1,000。单轮中位耗时在 SQLite 为 73.39 ms，初版 PostgreSQL 为 503.12 ms，连接复用和批量索引后为 322.76 ms。独立恢复操作中位耗时分别为 12.13、58.37、57.52 ms。测量期间存在其他并行任务，结果反映本机开销，不能推断线上速度。后续性能工作优先看恢复上下文时的查询往返。
@@ -274,7 +276,7 @@ Windows 全量 237 项通过。Linux 容器离线演练覆盖停服、启动、�
 
 PR 与 main 在 Ubuntu 24.04 上执行锁定安装、Ruff、格式和 pytest。远端运行结果待推送后核验。
 
-优先查看[新量化与验收](ALWAYS_ON_EVALUATION.md)、[开发清单](CHECKLIST.md)和[技术设计](DESIGN.md)。[两阶段计划](ALWAYS_ON_PLAN.md)已交付，[首版计划](PLAN.md)保留历史目标。
+优先查看[新量化与验收](ALWAYS_ON_EVALUATION.md)、[开发清单](CHECKLIST.md)和[技术设计](DESIGN.md)。早期两阶段计划和首版计划已交付并在后续迭代中移除，历史评测报告保留。
 
 ## 意图识别模型对比
 
@@ -326,7 +328,7 @@ PR 与 main 在 Ubuntu 24.04 上执行锁定安装、Ruff、格式和 pytest。�
 
 - **1.1** `uv run --locked python -m evals.timeline_probe` 复现旧执行图的 160 轮基线，页占用 73.27 MiB、94 次摘要，撤销第 2 轮后模拟过滤仅余 1 条助手回复。新增中断和并发写入测试。
 
-参照[持续对话与后台记忆开发计划](ALWAYS_ON_PLAN.md)和[清单](CHECKLIST.md)。
+上述持续对话与后台记忆记录对应早期的两阶段升级与[开发清单](CHECKLIST.md)。
 
 旧记录清理只在 1.4 切换时按已核对的目标执行一次，禁止写进启动逻辑。日常资料不用于验收，在线验证仅用隔离的合成输入。
 

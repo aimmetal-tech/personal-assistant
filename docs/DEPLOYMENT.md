@@ -178,7 +178,7 @@ docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /s
 
 ## Office 预览
 
-部署前在生产机预拉 Compose 中 renderer 的固定摘要镜像，在应用环境设置 `COMPOSE_PROFILES=office` 与 `OFFICE_RENDER_URL=http://renderer:3000`。渲染服务只连接 internal 网络，不发布端口。单并发，限制 1 GiB，关闭远程下载、浏览器和 Webhook，并限制 LibreOffice 外链。镜像含 Noto CJK。通过 `docker compose --profile office config -q` 核对。上线文件上传前同时更新 HTTPS 网关的 /api/files 限制和备份脚本。恢复需将数据库与同份备份的 files 目录一起恢复，预览可重新生成。
+部署前在生产机预拉 Compose 中 renderer 的固定摘要镜像，在应用环境设置 `COMPOSE_PROFILES=office` 与 `OFFICE_RENDER_URL=http://renderer:3000`。渲染服务只连接内部网络 `documents`，不发布端口。单并发，限制 1 GiB，关闭远程下载、浏览器和 Webhook，并限制 LibreOffice 外链。镜像含 Noto CJK。通过 `docker compose --profile office config -q` 核对。上线文件上传前同时更新 HTTPS 网关的 /api/files 限制和备份脚本。恢复需将数据库与同份备份的 files 目录一起恢复，预览可重新生成。
 
 本机可单独运行 `docker run -d --name kuakua-render -p 127.0.0.1:13000:3000 --memory 1g gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996 gotenberg --api-disable-download-from --webhook-disable --chromium-disable-routes --libreoffice-deny-private-ips --libreoffice-deny-public-ips --api-body-limit=32MB --api-timeout=60s`，配置 OFFICE_RENDER_URL=http://127.0.0.1:13000 后启动 Web。指定该环境变量运行 `uv run --locked python -m pytest tests/test_office.py` 才会执行真实渲染用例。未配置时仍可下载文件。
 
@@ -188,7 +188,7 @@ docker run --rm --network none -v "$PWD/deploy:/src:ro" python:3.12-slim bash /s
 
 在仓库 Settings → Secrets and variables → Actions → Repository secrets 编辑仓库级 Secret `ENV_FILE`。当前仅 `release.yml` 和 `rollback.yml` 的 production 作业在受限部署步骤引用它。production 环境保护规则只约束声明该环境的作业。有仓库写权限的人可以通过其他工作流引用仓库级 Secret，因此只应授予可信人员写权限。
 
-复制 [.env.example 第 24–35 行](../.env.example#L24-L35)，按下表填写所需组。每行 `KEY=value`，支持 LF、CRLF 和空行。第一个等号之后按字面传递，保留空格、等号、引号、反斜杠、`#` 和 `$`，无需加引号或转义。不写注释或 export。重复、未知、格式错误或仅空行的内容会被拒绝。
+复制 [.env.example 第 29–40 行](../.env.example#L29-L40)，按下表填写所需组。每行 `KEY=value`，支持 LF、CRLF 和空行。第一个等号之后按字面传递，保留空格、等号、引号、反斜杠、`#` 和 `$`，无需加引号或转义。不写注释或 export。重复、未知、格式错误或仅空行的内容会被拒绝。
 
 - 保存 Secret 不会触发部署。下次标签发布或在 main 手动运行 Redeploy or roll back 时，production 的受限步骤经 SSH 标准输入传入本次配置。指定当前版本即可重新部署。手动回滚也使用本次 Secret，若要恢复历史站点设置，先填写对应值。
 - 非空时统一接管全部 12 项，遗漏和 `KEY=` 均传空字符串，协议等仍按应用默认值处理。清空或删除整个 Secret 后，下次部署恢复服务器 `.env` 模式。服务器主密钥、认证等配置始终留在原文件。
