@@ -161,9 +161,13 @@ export function message(e: unknown) {
 }
 export async function load(): Promise<Config> {
   const me = await fetch("/api/auth/me");
-  if (me.status === 401) location.replace("/login");
-  if (!me.ok && me.status !== 404) throw new ApiError("无法读取登录状态");
-  const user: User | null = me.ok ? await me.json() : null;
+  if (me.status === 401) {
+    location.replace(
+      location.pathname === "/settings" ? "/login?next=settings" : "/login",
+    );
+  }
+  if (!me.ok) throw new ApiError("无法读取登录状态");
+  const user: User | null = await me.json();
   uid = user?.uid ?? "";
   const profile = await api<Profile>("profile");
   instance = profile.instance;

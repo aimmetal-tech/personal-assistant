@@ -11,6 +11,9 @@ digital-assistant/
 ├── frontend/
 │   ├── src/                 React 入口、路由、主题、API 与 SSE
 │   │   └── components/      登录、引导、聊天、文件预览与设置
+│   ├── server/              Fastify 静态服务与同源 API 代理
+│   ├── Dockerfile           独立 Node 运行镜像
+│   ├── dist/                构建产物
 │   └── e2e/                 Playwright 浏览器回归
 ├── web/
 │   ├── __init__.py
@@ -63,7 +66,7 @@ digital-assistant/
 
 ## 安装、验证与启动
 
-从根目录执行。先构建前端生成 `web/dist/`，再运行 Web 和浏览器测试。
+从根目录执行。前端独立生成 `frontend/dist/`，运行 `pnpm -C frontend run start` 启动 Node，默认 3000 端口，转发到 127.0.0.1:8000。浏览器测试前先构建前端。
 
 ```sh
 uv sync --locked

@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!package.json
+!pnpm-lock.yaml
+!vite.config.ts
+!tsconfig.json
+!index.html
+!server/
+!server/index.mjs
+!src/
+!src/**
+src/**/*.test.ts

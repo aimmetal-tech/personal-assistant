@@ -10,14 +10,24 @@
 
 ### 在自己的电脑上运行
 
-准备 Python 3.12、uv、Node.js 24 和 pnpm 12.6.0，在项目根目录执行以下命令。
+前端和 API 分开启动。后端需要 Python 3.12 和 uv，在项目根目录执行以下命令。
 
 ```sh
 uv sync --locked
 uv run web
 ```
 
-首次启动会自动安装并构建缺失的网页资源。浏览器会打开本机页面，无需登录。以后运行 `uv run web` 即可，在终端按 `Ctrl+C` 停止。
+另开终端，使用 Node.js 24 和 pnpm 12.6.0 启动前端。
+
+```sh
+cd frontend
+pnpm install --frozen-lockfile
+pnpm run build && pnpm run start
+```
+
+打开 [本机网页](http://127.0.0.1:3000)，本机模式无需登录。以后前端代码没有变化时只需在 `frontend/` 运行 `pnpm run start`。开发时可改用 `pnpm run dev`，访问 `http://127.0.0.1:5173`。
+
+前端将 `/api/` 请求转发到 `API_ORIGIN`（默认 `http://127.0.0.1:8000`）。生产模式可设置 `HOST`、`PORT` 和浏览器访问地址 `PUBLIC_ORIGIN`。部署到反向代理后方时，`TRUSTED_PROXY` 仅填写可信网关的 IP 或网段，网关需覆盖传入的 `X-Forwarded-For`。这些配置不写入浏览器资源。
 
 ### 首次配置模型
 

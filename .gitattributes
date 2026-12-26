@@ -3,3 +3,6 @@
 *.timer text eol=lf
 *.conf text eol=lf
 deploy/compose.yaml text eol=lf
+frontend/**/*.ts text eol=lf
+frontend/**/*.tsx text eol=lf
+frontend/**/*.mjs text eol=lf
