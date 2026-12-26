@@ -19,6 +19,7 @@ from assistant.checkpoints.do import WebTurnDO as Turn
 from assistant.conversations.dto import CompletedTurnDTO
 from assistant.database.base import values
 from assistant.database.session import next_id, revision_query, session, touch
+from assistant.documents import dao as documents
 from assistant.memory import dao as memory
 from assistant.memory.do import (
     ExclusionDO,
@@ -282,20 +283,29 @@ def cache_groups(root, cid, sources):
         return rows[0].privacy if rows else None, allowed, groups
 
 
+def _window_state(query):
+    return query.add_columns(
+        Conversation,
+        revision_query("checkpoints").scalar_subquery(),
+        revision_query("privacy").scalar_subquery(),
+    )
+
+
+def _matches(window, state, checkpoints, privacy):
+    return (state.through_seq, checkpoints, privacy) == (
+        window.through,
+        window.checkpoints,
+        window.privacy,
+    )
+
+
 def restore(db, cid, window=None, *, invalid=()):
     query = select(Conversation).where(Conversation.id == cid)
     if window is not None and window.omitted.issubset(invalid):
         state, checkpoints, privacy = db.execute(
-            query.add_columns(
-                revision_query("checkpoints").scalar_subquery(),
-                revision_query("privacy").scalar_subquery(),
-            )
+            _window_state(select()).where(Conversation.id == cid)
         ).one()
-        if (state.through_seq, checkpoints, privacy) == (
-            window.through,
-            window.checkpoints,
-            window.privacy,
-        ):
+        if _matches(window, state, checkpoints, privacy):
             return values(state), window.rows, window.groups
     else:
         state = db.scalars(query).one()
@@ -541,8 +551,8 @@ def advice(root, cid, model=None):
         )
 
 
-def invalid_sources(db, now):
-    """Read the exclusion boundary and all invalid memory sources in one statement."""
+def refresh_inputs(db, now, cid, window):
+    """Only reuse the window directly if this statement proves no further work is needed."""
     boundary = select(func.max(ExclusionDO.id)).scalar_subquery()
     active = select(func.max(FactDO.id)).group_by(FactDO.key, FactDO.scope)
     expired = select(ExpiryDO.fact_id).where(ExpiryDO.until <= now)
@@ -552,8 +562,23 @@ def invalid_sources(db, now):
     repetitions = select(RepetitionDO.source).where(RepetitionDO.fact_id.in_(ids))
     revoked = select(ProcessedDO.source).where(ProcessedDO.revoked == 1)
     sources = originals.union_all(repetitions, revoked).subquery()
-    limit, blocked = db.execute(select(boundary, func.array_agg(sources.c.source))).one()
-    return limit or 0, set(blocked or ())
+    query = select(boundary, select(func.array_agg(sources.c.source)).scalar_subquery())
+    direct = None
+    if window is None or window.omitted:
+        limit, blocked = db.execute(query).one()
+    else:
+        needs_details = (
+            memory.redaction_query().exists()
+            | select(ObjectLink.source).exists()
+            | select(Stale.source).exists()
+            | documents.output_query(cid).exists()
+        )
+        limit, blocked, state, checkpoints, privacy, details = db.execute(
+            _window_state(query).add_columns(needs_details).where(Conversation.id == cid)
+        ).one()
+        if not blocked and not details and _matches(window, state, checkpoints, privacy):
+            direct = values(state)
+    return limit or 0, set(blocked or ()), direct
 
 
 def current_objects(db):

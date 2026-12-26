@@ -28,7 +28,12 @@ from assistant.inspection import traces as inspector
 from assistant.mcp_server import dao as tools
 from assistant.memory import dao as memory
 from assistant.memory.facts import topic_keys
-from assistant.memory.visibility import dependent_sources, load_redactions, visibility
+from assistant.memory.visibility import (
+    dependent_sources,
+    empty_visibility,
+    load_redactions,
+    visibility,
+)
 
 __all__ = ["Conflict", "Timeline", "save_generated_title", "today", "version"]
 
@@ -436,11 +441,12 @@ class Timeline:
     def refresh(self, day):
         """Compute assistant-side blocked turns via persisted tombstones & provenance (zero online topic_keys scans)."""
         with session(self.root) as db:
-            return self._refresh(db, day)
+            invalid, _ = self._refresh(db, day)
+            return invalid
 
-    def _refresh(self, db, day):
-        self.boundary, outdated = dao.invalid_sources(db, time.time())
-        red = visibility(db)
+    def _refresh(self, db, day, window=None):
+        self.boundary, outdated, direct = dao.refresh_inputs(db, time.time(), self.cid, window)
+        red = empty_visibility() if direct is not None else visibility(db)
         self.redacted_turns = set(red["redacted_turns"])
         self.pending_turns = set(red["pending_turns"])
         self.redacted_attachments = set(red["redacted_attachments"])
@@ -450,6 +456,8 @@ class Timeline:
         self.redacted_objects = dict(red["redacted_objects"])
         self.pending_objects = dict(red["pending_objects"])
         self.changed = set()
+        if direct is not None:
+            return set(), direct
         links = dao.current_objects(db)
         revisions = self._linked_versions(db, links)
         for link in links:
@@ -466,7 +474,7 @@ class Timeline:
             outdated.update(memory.advice_sources(db, self.changed))
         confirmed = dependent_sources(db, outdated | self.redacted_turns | red["redacted_advice"])
         pending = dependent_sources(db, self.pending_turns | red["pending_advice"])
-        return dao.invalidate(db, confirmed, pending)
+        return dao.invalidate(db, confirmed, pending), None
 
     async def restore_async(self, text, day):
         if self.short_term is None:
@@ -479,9 +487,13 @@ class Timeline:
 
     def _restore(self, text, day, window):
         with session(self.root) as db:
-            invalid = self._refresh(db, day)
-            outputs = documents.outputs(db, self.cid)
-            state, rows, groups = dao.restore(db, self.cid, window, invalid=invalid)
+            invalid, state = self._refresh(db, day, window)
+            if state is None:
+                outputs = documents.outputs(db, self.cid)
+                state, rows, groups = dao.restore(db, self.cid, window, invalid=invalid)
+            else:
+                outputs = {}
+                rows, groups = window.rows, window.groups
             quotes, refs = resolve_references(self, db, rows, groups, invalid, outputs)
             first_turn = dao.first_source(db, self.cid) if self.page_context and invalid else None
         self.day = day

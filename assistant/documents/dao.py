@@ -41,9 +41,13 @@ def versions(root, cid, family):
         ]
 
 
+def output_query(cid):
+    return select(FileDO).where(FileDO.cid == cid, FileDO.source != "")
+
+
 def outputs(db, cid):
     result = {}
-    query = select(FileDO).where(FileDO.cid == cid, FileDO.source != "").order_by(FileDO.row_id)
+    query = output_query(cid).order_by(FileDO.row_id)
     for row in db.scalars(query):
         result.setdefault(row.source, []).append(metadata(row))
     return result

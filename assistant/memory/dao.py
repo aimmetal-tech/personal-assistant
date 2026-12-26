@@ -160,7 +160,7 @@ def object_rows(db, table, ids=None):
     return [values(row) for row in db.scalars(query)]
 
 
-def redactions(db):
+def redaction_query():
     # Finalization moves a target between these tables. Read both in the same snapshot.
     done = select(
         RedactedTurnDO.source,
@@ -176,7 +176,11 @@ def redactions(db):
         ForgetTargetDO.version,
         literal("pending"),
     )
-    return db.execute(done.union_all(pending)).all()
+    return done.union_all(pending)
+
+
+def redactions(db):
+    return db.execute(redaction_query()).all()
 
 
 def object_links(db):

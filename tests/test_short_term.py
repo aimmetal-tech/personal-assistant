@@ -88,7 +88,7 @@ async def test_hot_restore_resolves_references_without_rereading_bodies(tmp_path
             assert await t.restore_async("test", DAY) == expected
         assert t.page_snapshot == page and cache.hits == 30
         assert stats["pg_body_bytes"] == 0
-        assert stats["sql"] <= 9
+        assert stats["sql"] <= 4
 
         t.page_context = PageContext.parse(
             {
@@ -108,6 +108,70 @@ async def test_hot_restore_resolves_references_without_rereading_bodies(tmp_path
             == t.sequence("turn:62")[-1].additional_kwargs["message_id"]
         )
         assert [r["seq"] for r in t.page_snapshot["visible_messages"]] == [62, 61]
+
+
+async def test_hot_restore_checks_live_objects(timeline):
+    from assistant.checkpoints.do import WebObjectDO
+    from assistant.conversations.timeline import version
+    from assistant.mcp_server import dao as tools
+
+    add(timeline, "first")
+    await timeline.restore_async("", DAY)
+    with session(timeline.root) as db:
+        todo = tools.save(db, "todos", title="read")
+        db.add(WebObjectDO(source="first", object="todos:1", version=version(todo)))
+        tools.save(db, "todos", 1, done=1)
+    state = await timeline.restore_async("", DAY)
+    assert timeline.changed == {"first"}
+    assert state == timeline.restore("", DAY)
+
+
+async def test_hot_restore_checks_new_outputs(timeline):
+    from assistant.documents import dao as documents
+
+    add(timeline, "first")
+    await timeline.restore_async("", DAY)
+    with session(timeline.root) as db:
+        documents.add(
+            db,
+            {
+                "id": "f",
+                "name": "sample.docx",
+                "kind": "docx",
+                "size": 3,
+                "family": "f",
+                "cid": "main",
+                "source": "first",
+            },
+        )
+    state = await timeline.restore_async("", DAY)
+    assert "sample.docx" in state["messages"][-1].text
+    assert state == timeline.restore("", DAY)
+
+
+@pytest.mark.parametrize("reason", ["stale", "pending", "redacted", "revoked", "expired"])
+async def test_hot_restore_rechecks_visibility_even_without_a_version_change(timeline, reason):
+    from assistant.checkpoints.do import WebStaleDO
+    from assistant.memory import dao as memory
+    from assistant.memory.do import ExpiryDO, ProcessedDO, RepetitionDO
+
+    add(timeline, "first")
+    await timeline.restore_async("", DAY)
+    with session(timeline.root) as db:
+        if reason == "stale":
+            db.add(WebStaleDO(source="first"))
+        elif reason == "pending":
+            memory.add_task(db, "job", "forget", "[]", 0)
+            memory.insert_targets(db, "job", [("first", "turn", "first", "")])
+        elif reason == "redacted":
+            memory.redact(db, "first", "request", "first", "", "forget", 0)
+        elif reason == "revoked":
+            db.add(ProcessedDO(source="first", digest="test", revoked=1))
+        else:
+            db.add(ExpiryDO(fact_id=1, until=0))
+            db.add(RepetitionDO(source="first", fact_id=1))
+    assert (await timeline.restore_async("", DAY))["messages"] == []
+    assert timeline.short_term.hits == 1
 
 
 async def test_encrypted_batch_and_partial_misses(timeline, monkeypatch):

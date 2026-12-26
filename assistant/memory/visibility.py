@@ -29,8 +29,8 @@ def dependent_sources(db, seeds):
     return affected
 
 
-def visibility(db):
-    result = {
+def empty_visibility():
+    return {
         "redacted_requests": set(),
         "redacted_turns": set(),
         "pending_turns": set(),
@@ -43,6 +43,10 @@ def visibility(db):
         "redacted_objects": {},
         "pending_objects": {},
     }
+
+
+def visibility(db):
+    result = empty_visibility()
     targets = dao.redactions(db)
     if not targets:
         return result
