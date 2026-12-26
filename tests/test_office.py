@@ -255,3 +255,44 @@ async def test_cross_tool_graph_and_replay(tmp_path, monkeypatch):
         assert all(p in phases for p in ["time", "web", "word", "ppt", "excel"])
         with closing(Timeline(tmp_path, t.create_side())) as side:
             assert not side.history()["turns"]
+
+
+def test_concurrent_file_versions_and_removal(tmp_path):
+    import io
+    from concurrent.futures import ThreadPoolExecutor
+
+    from PIL import Image
+
+    from assistant import AssistantError
+
+    data = io.BytesIO()
+    Image.new("RGB", (1, 1)).save(data, "PNG")
+    raw = data.getvalue()
+    first = files.store(tmp_path, "main", "original.png", raw)
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        pending = [
+            workers.submit(files.store, tmp_path, "main", "edited.png", raw, "answer", first)
+            for _ in range(3)
+        ]
+        rows = [f.result() for f in pending]
+    assert [r["version"] for r in files.versions(tmp_path, first)] == [4, 3, 2, 1]
+    assert files.outputs(tmp_path, "main")["answer"] == sorted(rows, key=lambda r: r["version"])
+    assert set(files.get(tmp_path, "main", first["id"])) == {
+        "id",
+        "cid",
+        "name",
+        "size",
+        "kind",
+        "family",
+        "version",
+        "source",
+    }
+    with pytest.raises(AssistantError):
+        files.get(tmp_path / "other", "main", first["id"])
+    with pytest.raises(AssistantError):
+        files.get(tmp_path, "side", first["id"])
+    other = files.store(tmp_path, "side", "other.png", raw)
+    files.remove(tmp_path, "main")
+    assert not files.versions(tmp_path, first)
+    assert all(not files.path(tmp_path, row).exists() for row in [first, *rows])
+    assert files.path(tmp_path, other).read_bytes() == raw

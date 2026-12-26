@@ -39,7 +39,7 @@ digital-assistant/
 │   ├── context/  compose.py, messages.py
 │   ├── database/  base.py, engine.py, session.py, do.py, dao.py
 │   ├── conversations/  history.py, page.py, presentation.py, timeline.py
-│   ├── documents/  do.py, files.py, office/, skills/
+│   ├── documents/  do.py, dao.py, files.py, office/, skills/
 │   ├── insights/  do.py, evidence.py, intent.py, selection.py, worker.py
 │   ├── inspection/  do.py, dao.py, traces.py
 │   ├── mcp_server/  do.py, __main__.py, client.py, server.py
