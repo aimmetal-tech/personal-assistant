@@ -6,6 +6,21 @@
 
 按 [README](../README.md) 初始化 PostgreSQL 18、pgvector 和 Alembic。普通开发用 `uv run web` 和 `pnpm -C frontend run dev`，浏览器访问 5173。生产构建在 frontend 下运行 `pnpm run build && pnpm run start`，默认访问 3000。后端只监听本机 8000，不构建或提供网页。两种前端都代理同源 API 和 SSE。
 
+## 本机 SQLite 资料迁移
+
+仅首次升级旧版时执行。在启动新应用前停掉所有会写入旧资料的 Web、CLI、MCP、后台进程，保留原库、同名 WAL 和附件目录的完整离线快照。旧版默认目录为 .local/profile。另存好用户目录下的 config.json。生产站点按 [部署说明](DEPLOYMENT.md) 执行全站迁移。
+
+当 PostgreSQL 已完成建表、目标账号为空时，在仓库根目录运行以下示例。这里假设快照位于 .local/pre-pg/profile。新端本机目录固定为 .local/profile，数据库连接必须与新应用一致。命令会核对已有附件内容，不覆盖冲突文件。
+
+```sh
+uv run --locked python -m migrations.import_sqlite .local/pre-pg/profile .local/profile --check-only --report .local/migration.jsonl
+uv run --locked python -m migrations.import_sqlite .local/pre-pg/profile .local/profile --report .local/migration.jsonl
+```
+
+第一条检查源快照、附件及已存在的目标文件，不写入业务库。第二条逐表比对源和目标的数量、行摘要与 ID 计数器，保留原始向量及分块，基于本地文本重建倒排索引。两次输出的 rows 应相同。旧版缺少的会话状态和索引由离线规范化补全，整个过程不调用模型。附件按内容校验后写入，失败时不会替换已有内容。报告可选，必须写入源快照以外的 .jsonl 文件，只记录阶段、数量和全站模式下的账号代号。
+
+全站模式加 `--site`，源目录需含 accounts.sqlite 和 users，沿用原站 APP_ENCRYPTION_KEY。先核对全站身份，再按账号独立提交。中断时保持停写，修正问题后对同一源和目标重跑。已提交的账号会重新核对，未提交的账号重新导入。**开放新写入前**可恢复原程序与原 SQLite 快照。**开放写入后**只能回退到兼容当前 PostgreSQL 版本的应用或修复前进。
+
 ## 测试数据库
 
 以下 PowerShell 示例使用单独的 Compose 项目、端口和测试密码。在专用测试终端执行。数据库名称必须以 `_test` 结尾，认证回归和登录预览会清空对应库的账号和业务数据。**不得将测试变量指向个人或生产库。**

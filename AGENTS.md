@@ -46,15 +46,17 @@ digital-assistant/
 │   ├── memory/  do.py, backfill.py, facts.py, forgetting.py, maintenance.py, visibility.py
 │   ├── models/  chat.py, embeddings.py, endpoints.py, errors.py, media.py, rerank.py, settings.py, verification.py
 │   ├── network/  outbound.py
-│   ├── retrieval/  do.py, dao.py, bm25.py, indexing.py, lexical.py, ranking.py
+│   ├── retrieval/  do.py, dao.py, bm25.py, indexing.py, lexical.py, projections.py, ranking.py
 │   ├── search/  tavily.py
 │   └── subscriptions/  do.py, dao.py, catalog.py, delivery.py
 ├── compose.yaml, alembic.ini  本机 PostgreSQL 和架构迁移
-├── migrations/               迁移环境、模板和版本
+├── migrations/               Alembic 环境、模板和离线导入
+│   ├── import_sqlite.py, legacy.py, snapshot.py
 │   └── versions/             初始表结构与租户隔离策略
 ├── tests/                   架构、离线回归与隔离预览
 │   ├── accounts.py           清理独立测试库的合成账号
 │   ├── test_checkpoints.py   CLI 检查点与待执行写入
+│   ├── test_import.py        旧库只读导入、附件与重试
 │   ├── test_database.py      账号隔离与事务
 │   └── http_contract.json    拆分前的业务 API 路径与方法
 ├── evals/                   合成用例、对照实验、独立裁判与报告
@@ -93,6 +95,7 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
+- 旧库按开发指南停写并完整备份，使用 uv run --locked python -m migrations.import_sqlite SOURCE TARGET --check-only 预检，全站追加 --site。去掉 --check-only 执行迁移。核对前禁止开放新写入。
 - 完整 Office 验收先将 `OFFICE_RENDER_URL` 指向独立 Gotenberg，再跑后端和浏览器测试。未配置时实际转换场景跳过。
 - `uv run --locked python -m tests.preview` 启动隔离 API 预览，模拟连接、问候和命名回复。设置 `PREVIEW_FIXTURES=1` 注入合成历史。浏览器测试使用 18766/19766 无默认和 18767/19767 统一模型两套前后端预览。
 - `uv run web` 只启动本机 FastAPI（8000），`uv run --locked python -m assistant` 启动终端，两者共用 `.local/profile/`。另开终端运行 `uv run memory-worker` 启动后台整理。

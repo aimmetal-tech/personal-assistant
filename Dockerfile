@@ -8,6 +8,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache
 COPY assistant assistant
 COPY web web
+COPY migrations migrations
 RUN mkdir evals && touch evals/__init__.py && uv sync --locked --no-dev --no-editable --no-cache
 
 FROM base

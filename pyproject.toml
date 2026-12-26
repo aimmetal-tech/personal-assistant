@@ -43,7 +43,7 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = ""
-module-name = ["assistant", "evals", "web"]
+module-name = ["assistant", "evals", "web", "migrations"]
 wheel-exclude = ["**/__pycache__/**", "web/dist/**"]
 
 [dependency-groups]
