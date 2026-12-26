@@ -34,7 +34,7 @@ digital-assistant/
 ├── assistant/
 │   ├── __init__.py, __main__.py
 │   ├── agent/  execution.py, graph.py, webtools.py
-│   ├── checkpoints/  do.py, database.py, migrations.py
+│   ├── checkpoints/  do.py, dao.py, saver.py, database.py, migrations.py
 │   ├── cli/  check.py, main.py
 │   ├── context/  compose.py, messages.py
 │   ├── database/  base.py, engine.py, session.py, do.py, dao.py
@@ -53,6 +53,7 @@ digital-assistant/
 ├── migrations/               迁移环境、模板和版本
 │   └── versions/             初始表结构与租户隔离策略
 ├── tests/                   架构、离线回归与隔离预览
+│   ├── test_checkpoints.py   CLI 检查点与待执行写入
 │   ├── test_database.py      账号隔离与事务
 │   └── http_contract.json    拆分前的业务 API 路径与方法
 ├── evals/                   合成用例、对照实验、独立裁判与报告
