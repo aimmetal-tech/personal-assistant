@@ -317,8 +317,8 @@ def test_quoted_side_and_role_are_checked_and_replayed(tmp_path):
 async def test_digest_waits_for_inflight_main_turn(tmp_path):
     import asyncio
 
-    from assistant.subscriptions import _storage
     from assistant.subscriptions import catalog as feeds
+    from assistant.subscriptions import dao
     from assistant.subscriptions.delivery import report
 
     gate = asyncio.Lock()
@@ -335,8 +335,9 @@ async def test_digest_waits_for_inflight_main_turn(tmp_path):
 
     with closing(Timeline(tmp_path)) as t:
         feeds.schedule(tmp_path, True, "00:00", "")
-        _storage.subscribe(
+        await dao.run_async(
             tmp_path,
+            dao.subscribe,
             "x",
             "test",
             "https://example.org",

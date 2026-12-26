@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from assistant import AssistantError
 from assistant.conversations.timeline import Timeline
+from assistant.database import StorageError
 from assistant.inspection import traces as inspector
 from assistant.memory.facts import Memory
 from assistant.memory.visibility import load_redactions
@@ -19,16 +20,16 @@ from assistant.models.chat import Usage, chat_http, chat_model
 from assistant.models.embeddings import embedding_client
 from assistant.retrieval.indexing import account_lexicon, get_meta
 from assistant.retrieval.ranking import bm25_search, rrf_merge, vec_search, vec_unpack
-from assistant.subscriptions import _storage
 from assistant.subscriptions import catalog as feeds
+from assistant.subscriptions import dao
 
 
 def settings(timeline):
-    prefs = _storage.preferences(timeline.root)
+    prefs = dao.run(timeline.root, dao.preferences)
     now = datetime.now(feeds.TZ)
     today = now.date().isoformat()
     hour = prefs["fixed"] or feeds.recommend(timeline, now)["time"]
-    if now.strftime("%H:%M") >= hour or _storage.reported(timeline.root, today):
+    if now.strftime("%H:%M") >= hour or dao.run(timeline.root, dao.reported, today):
         now += timedelta(days=1)
         hour = prefs["fixed"] or feeds.recommend(timeline, now)["time"]
     return {
@@ -47,16 +48,16 @@ async def refresh(root, cache, pending):
         try:
             if url not in cache:
                 cache[url] = await feeds.fetch(url)
-            _storage.refresh(root, row["id"], cache[url][1])
+            await dao.run_async(root, dao.refresh, row["id"], cache[url][1])
         except AssistantError as error:
-            _storage.refresh_error(root, row["id"], error)
+            await dao.run_async(root, dao.refresh_error, row["id"], error)
 
 
 async def report(timeline, usage, fields, manual=False, main_lock=None, emb_client=None):
     now = datetime.now(feeds.TZ)
     day = now.date().isoformat()
     root = timeline.root
-    prefs = _storage.preferences(root)
+    prefs = await dao.run_async(root, dao.preferences)
     key = uuid4().hex if manual else day
     if not manual and (
         not prefs["enabled"]
@@ -67,12 +68,12 @@ async def report(timeline, usage, fields, manual=False, main_lock=None, emb_clie
         if manual:
             raise AssistantError("请先完成主对话中的命名或回复")
         return False
-    items, identities = _storage.report_items(root, unread=not manual)
+    items, identities = await dao.run_async(root, dao.report_items, unread=not manual)
     if not items:
         return False
     source = "digest:" + key
     inspector.bind_source(source)
-    if not _storage.reserve(root, key):
+    if not await dao.run_async(root, dao.reserve, key):
         return False
     try:
         reply = await usage.ask(
@@ -102,7 +103,8 @@ async def report(timeline, usage, fields, manual=False, main_lock=None, emb_clie
             if timeline.digest_blocked():
                 return False
             chosen = [identities[r["n"]] for r in included]
-            if not _storage.still_current(root, prefs, chosen):
+            # No await between the last preference check and publication on the main loop.
+            if not dao.run(root, dao.still_current, prefs, chosen):
                 return False
             entries = [
                 {
@@ -119,16 +121,16 @@ async def report(timeline, usage, fields, manual=False, main_lock=None, emb_clie
                 ValueError,
                 TypeError,
                 RuntimeError,
-                sqlite3.Error,
+                StorageError,
                 httpx.HTTPError,
                 OSError,
             ):
                 digest_vec = (await emb_client.embed([body[:2400]]))[0]
                 timeline.store_turn_vector(source, emb_client.identity, digest_vec)
-        _storage.complete(root, key, body, usage.calls, [] if manual else chosen)
+        await dao.run_async(root, dao.complete, key, body, usage.calls, [] if manual else chosen)
         return True
     finally:
-        _storage.fail_if_running(root, key, usage.calls)
+        await dao.run_async(root, dao.fail_if_running, key, usage.calls)
 
 
 def _interest_query(fields, focus):
@@ -284,7 +286,7 @@ async def interests_async(root, fields, focus, *, client=None):
 
 async def process(root, saved, cache, manual, phase, main_lock=None):
     profile = saved["WEB_PROFILE"]
-    prefs = _storage.preferences(root)
+    prefs = await dao.run_async(root, dao.preferences)
     with closing(Timeline(root)) as timeline:
         if not manual and not prefs["enabled"]:
             return False
@@ -303,15 +305,15 @@ async def process(root, saved, cache, manual, phase, main_lock=None):
                     usage,
                 )
                 usage.calls.clear()
-            pending = _storage.pending_feeds(root)
+            pending = await dao.run_async(root, dao.pending_feeds)
             if pending:
                 phase("rss")
             await refresh(root, cache, pending)
             now = datetime.now(feeds.TZ)
             if manual or (
                 now.strftime("%H:%M") >= (prefs["fixed"] or feeds.recommend(timeline, now)["time"])
-                and not _storage.reported(root, now.date().isoformat())
-                and feeds.articles(root)
+                and not await dao.run_async(root, dao.reported, now.date().isoformat())
+                and await dao.run_async(root, dao.articles)
             ):
                 phase("digest")
                 return await report(

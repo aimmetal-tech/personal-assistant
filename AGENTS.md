@@ -48,7 +48,7 @@ digital-assistant/
 │   ├── network/  outbound.py
 │   ├── retrieval/  do.py, indexing.py, lexical.py, ranking.py
 │   ├── search/  tavily.py
-│   └── subscriptions/  do.py, _storage.py, catalog.py, delivery.py
+│   └── subscriptions/  do.py, dao.py, catalog.py, delivery.py
 ├── compose.yaml, alembic.ini  本机 PostgreSQL 和架构迁移
 ├── migrations/               迁移环境、模板和版本
 │   └── versions/             初始表结构与租户隔离策略
@@ -121,7 +121,7 @@ uv run --locked ruff format --check .
 
 ## 订阅与日报
 
-- Web、引导和工具通过 subscriptions 调用业务操作。订阅库的 SQLAlchemy 2.1 映射、连接和事务只留在 _storage.py。每个操作使用独立 Session，NullPool 不保留空闲连接。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
+- Web、引导和工具通过 subscriptions 调用业务操作。订阅数据映射归 do.py，ORM 语句归 dao.py。每个操作使用独立会话。抓取、模型和向量等待期间释放订阅连接。用户消息发送时间与主聊状态通过 Timeline 查询。
 - web/subscriptions/scheduler.py 按账号调度，web/chat/runtime.py 管理主聊锁，web/chat/events.py 负责 SSE。发布前在主聊锁内复核偏好及文章身份，自动投递成功才标已读。
 
 ## 数据与评测

@@ -4,15 +4,20 @@ from datetime import datetime, timedelta
 
 import pytest
 from langchain_core.messages import AIMessage
+from sqlalchemy import event, select, update
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from assistant import AssistantError
-from assistant.agent.webtools import web_tools
-from assistant.conversations.timeline import Timeline
-from assistant.subscriptions import _storage
+from assistant.database.engine import async_engine, database_url, sync_engine
+from assistant.database.session import session
 from assistant.subscriptions import catalog as feeds
+from assistant.subscriptions import dao
+from assistant.subscriptions.do import ArticleDO, ReportDO
 
 
 def test_activity(tmp_path):
+    from assistant.conversations.timeline import Timeline
+
     now = datetime(2026, 12, 21, 8, tzinfo=feeds.TZ)
     with closing(Timeline(tmp_path)) as t, t.db:
         assert feeds.recommend(t, now)["time"] == "12:00"
@@ -26,6 +31,9 @@ def test_activity(tmp_path):
 
 
 async def test_feed_tools(tmp_path, monkeypatch):
+    from assistant.agent.webtools import web_tools
+    from assistant.conversations.timeline import Timeline
+
     async def fetch(url):
         return feeds.parse(
             b"<rss><channel><title>news</title><item><title>test</title><link>https://example.com/a</link></item></channel></rss>",
@@ -83,6 +91,7 @@ async def test_feed_query(monkeypatch):
 
 
 async def test_digest_is_single_and_not_a_greeting(tmp_path):
+    from assistant.conversations.timeline import Timeline
     from assistant.subscriptions.delivery import report
 
     class Model:
@@ -97,8 +106,9 @@ async def test_digest_is_single_and_not_a_greeting(tmp_path):
         feeds.schedule(tmp_path, True, "00:00", "")
         usage = Model()
         assert not await report(main, usage, {}, False)
-        _storage.subscribe(
+        dao.run(
             tmp_path,
+            dao.subscribe,
             "x",
             "test",
             "https://example.org",
@@ -119,6 +129,8 @@ async def test_digest_is_single_and_not_a_greeting(tmp_path):
 async def test_no_unrequested_model_selection(tmp_path, monkeypatch):
     from langchain_core.tools import ToolException
 
+    from assistant.agent.webtools import web_tools
+    from assistant.conversations.timeline import Timeline
     from assistant.subscriptions import delivery as digests
 
     class Blocked:
@@ -158,6 +170,7 @@ async def test_no_unrequested_model_selection(tmp_path, monkeypatch):
 async def test_publication_rechecks_after_model(tmp_path, change, publish):
     import asyncio
 
+    from assistant.conversations.timeline import Timeline
     from assistant.subscriptions.delivery import report
 
     class Model:
@@ -172,12 +185,12 @@ async def test_publication_rechecks_after_model(tmp_path, change, publish):
                 "link",
                 "summary",
             ]
-            with closing(_storage.database(tmp_path)) as other, other:
-                assert other.execute("SELECT status FROM reports").fetchone()[0] == "running"
+            with session(tmp_path) as other:
+                assert other.scalar(select(ReportDO.status)) == "running"
                 if change in ("pause", "cancel"):
                     feeds.change(tmp_path, "x", 0 if change == "pause" else -1)
                 elif change == "replace":
-                    other.execute("UPDATE articles SET seen=seen+1")
+                    other.execute(update(ArticleDO).values(seen=ArticleDO.seen + 1))
                 elif change == "focus":
                     feeds.schedule(tmp_path, True, "00:00", "new")
                 elif change == "schedule":
@@ -185,18 +198,23 @@ async def test_publication_rechecks_after_model(tmp_path, change, publish):
                 elif change == "other":
                     feeds.change(tmp_path, "y", 0)
                 elif change == "read":
-                    other.execute("UPDATE articles SET read=1")
+                    other.execute(update(ArticleDO).values(read=1))
                 elif change == "failure":
                     raise AssistantError("failed")
                 elif change == "cancel_task":
                     raise asyncio.CancelledError
             return AIMessage('[{"n":1,"summary":"摘要"}]')
 
-    with closing(Timeline(tmp_path)) as t, closing(_storage.database(tmp_path)) as db:
+    with closing(Timeline(tmp_path)) as t:
         feeds.schedule(tmp_path, True, "00:00", "")
-        _storage.subscribe(tmp_path, "y", "B", "url", {})
-        _storage.subscribe(
-            tmp_path, "x", "A", "url", {"g": ("Title", "https://example.org", "Text")}
+        dao.run(tmp_path, dao.subscribe, "y", "B", "url", {})
+        dao.run(
+            tmp_path,
+            dao.subscribe,
+            "x",
+            "A",
+            "url",
+            {"g": ("Title", "https://example.org", "Text")},
         )
         task = report(t, Model(), {}, manual=change == "manual")
         if change in ("failure", "cancel_task"):
@@ -204,45 +222,125 @@ async def test_publication_rechecks_after_model(tmp_path, change, publish):
                 await task
         else:
             assert await task is publish
-        key, status = db.execute("SELECT day,status FROM reports").fetchone()
+        with session(tmp_path) as db:
+            key, status = db.execute(select(ReportDO.day, ReportDO.status)).one()
+            read = db.scalars(select(ArticleDO.read)).all()
         assert (len(key) == 32) == (change == "manual")
         assert status == ("done" if publish else "failed")
         assert len(t.history()["turns"]) == int(publish)
-        assert [r[0] for r in db.execute("SELECT read FROM articles")] == (
-            [] if change == "cancel" else [int(publish and change != "manual")]
-        )
+        assert read == ([] if change == "cancel" else [int(publish and change != "manual")])
+
+
+async def test_final_check_and_publication_do_not_yield(tmp_path, monkeypatch):
+    import asyncio
+
+    from assistant.conversations.timeline import Timeline
+    from assistant.subscriptions.delivery import report
+
+    class Model:
+        calls = ()
+
+        async def ask(self, *args):
+            return AIMessage('[{"n":1,"summary":"摘要"}]')
+
+    feeds.schedule(tmp_path, True, "00:00", "")
+    dao.run(
+        tmp_path, dao.subscribe, "x", "A", "url", {"g": ("Title", "https://example.org", "Text")}
+    )
+    order = []
+    check = dao.still_current
+
+    def cancel():
+        feeds.change(tmp_path, "x", -1)
+        order.append("cancel")
+
+    def checked(*args):
+        assert check(*args)
+        asyncio.get_running_loop().call_soon(cancel)
+        return True
+
+    with closing(Timeline(tmp_path)) as timeline:
+        publish = timeline.add_exchange
+
+        def published(*args, **kwargs):
+            order.append("publish")
+            return publish(*args, **kwargs)
+
+        monkeypatch.setattr(dao, "still_current", checked)
+        monkeypatch.setattr(timeline, "add_exchange", published)
+        assert await report(timeline, Model(), {}, main_lock=asyncio.Lock())
+        assert order == ["publish", "cancel"]
 
 
 async def test_subscribe_opens_store_before_fetch(tmp_path, monkeypatch):
-    import sqlite3
     from unittest.mock import AsyncMock
 
-    (tmp_path / "subscriptions.sqlite").mkdir()
+    def unavailable(_):
+        raise OperationalError(None, None, Exception("offline"))
+
+    monkeypatch.setattr(dao, "async_session", unavailable)
     fetch = AsyncMock(return_value=("Title", {}))
     monkeypatch.setattr(feeds, "fetch", fetch)
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(OperationalError):
         await feeds.subscribe(tmp_path, "hn")
     fetch.assert_not_awaited()
 
 
-async def test_subscription_connections_close_before_external_wait(tmp_path, monkeypatch):
-    import sqlite3
+async def test_async_storage_roundtrip(tmp_path, monkeypatch, request):
+    engine = async_engine(database_url()).sync_engine
+    connections = set()
 
+    def checkout(connection, *_):
+        connections.add(connection)
+
+    def checkin(connection, *_):
+        connections.remove(connection)
+
+    event.listen(engine, "checkout", checkout)
+    event.listen(engine, "checkin", checkin)
+    request.addfinalizer(lambda: event.remove(engine, "checkout", checkout))
+    request.addfinalizer(lambda: event.remove(engine, "checkin", checkin))
+
+    async def fetch(url):
+        assert not connections
+        return "News", {"g": ("Title", "link", "summary")}
+
+    monkeypatch.setattr(feeds, "fetch", fetch)
+    await feeds.subscribe(tmp_path, "hn")
+    prefs = await dao.run_async(tmp_path, dao.preferences)
+    items, identities = await dao.run_async(tmp_path, dao.report_items, unread=True)
+    assert items[0]["title"] == "Title"
+    chosen = list(identities.values())
+    assert await dao.run_async(tmp_path, dao.still_current, prefs, chosen)
+    assert await dao.run_async(tmp_path, dao.reserve, "day")
+    await dao.run_async(tmp_path, dao.complete, "day", "ok", [], chosen)
+
+    class Model:
+        calls = ()
+
+        async def ask(self, stage, messages):
+            assert stage == "subscriptions"
+            assert not connections
+            return AIMessage('["hn","langgraph"]')
+
+    selected = await feeds.select_sources(tmp_path, {"goals": "coding"}, Model())
+    assert len(selected) == 2
+    assert not connections
+    assert not feeds.articles(tmp_path)
+    feed_id = feeds.list_feeds(tmp_path)[0]["id"]
+    feeds.change(tmp_path, feed_id, -1)
+    await dao.run_async(tmp_path, dao.refresh, feed_id, {"new": ("stale", "", "")})
+    with session(tmp_path) as db:
+        assert db.scalar(select(ArticleDO)) is None
+
+
+async def test_subscription_connections_close_before_external_wait(tmp_path, monkeypatch):
+    from assistant.conversations.timeline import Timeline
+    from assistant.database.base import current_owner
     from assistant.subscriptions import delivery
 
-    connect = _storage._connect
-    opened = []
-
-    def track(root):
-        db = connect(root)
-        opened.append(db)
-        return db
-
     def assert_closed():
-        assert opened
-        for db in opened:
-            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-                db.execute("SELECT 1")
+        assert current_owner.get(None) is None
 
     async def fetch(url):
         assert_closed()
@@ -255,7 +353,6 @@ async def test_subscription_connections_close_before_external_wait(tmp_path, mon
             assert_closed()
             return AIMessage('[{"n":1,"summary":"摘要"}]')
 
-    monkeypatch.setattr(_storage, "_connect", track)
     monkeypatch.setattr(feeds, "fetch", fetch)
     await feeds.subscribe(tmp_path, "hn")
     with closing(Timeline(tmp_path)) as timeline:
@@ -263,7 +360,7 @@ async def test_subscription_connections_close_before_external_wait(tmp_path, mon
     assert_closed()
 
 
-def test_subscription_sql_stays_in_storage():
+def test_subscription_sql_stays_in_dao():
     import ast
     import re
     from pathlib import Path
@@ -275,7 +372,7 @@ def test_subscription_sql_stays_in_storage():
     )
     for folder in ("assistant", "web"):
         for path in (root / folder).rglob("*.py"):
-            if path == root / "assistant/subscriptions/_storage.py":
+            if path == root / "assistant/subscriptions/dao.py":
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -284,106 +381,98 @@ def test_subscription_sql_stays_in_storage():
 
 
 def test_subscription_storage_legacy_rules(tmp_path, monkeypatch):
-    monkeypatch.setattr(_storage, "time", lambda: 1800000000)
-    _storage.preferences(tmp_path)
+    monkeypatch.setattr(dao, "time", lambda: 1800000000)
+    dao.run(tmp_path, dao.preferences)
     items = {str(i): (str(i), "link", "中" * 230) for i in range(301)}
-    _storage.subscribe(tmp_path, "a", "first", "url", items)
-    _storage.change(tmp_path, "a", 0)
-    _storage.subscribe(tmp_path, "a", "second", "url2", {"0": ("changed", "", "")})
-    rows = _storage.articles(tmp_path, limit=500)
+    dao.run(tmp_path, dao.subscribe, "a", "first", "url", items)
+    dao.run(tmp_path, dao.change, "a", 0)
+    dao.run(tmp_path, dao.subscribe, "a", "second", "url2", {"0": ("changed", "", "")})
+    rows = dao.run(tmp_path, dao.articles, limit=500)
     assert [r["title"] for r in rows] == list(map(str, range(300)))
     assert rows[0]["summary"] == "中" * 220 and rows[0]["source"] == "first"
-    assert _storage.pending_feeds(tmp_path) == []
-    assert _storage.reserve(tmp_path, "day")
-    assert not _storage.reserve(tmp_path, "day")
-    _storage.complete(tmp_path, "day", "body", [], [("a", "0", 1800000000)])
-    assert _storage.articles(tmp_path)[0]["title"] == "1"
-    assert _storage.articles(tmp_path, unread=False)[0]["title"] == "0"
-    _storage.change(tmp_path, "a", -1)
-    assert _storage.list_feeds(tmp_path) == []
+    assert dao.run(tmp_path, dao.pending_feeds) == []
+    assert dao.run(tmp_path, dao.reserve, "day")
+    assert not dao.run(tmp_path, dao.reserve, "day")
+    dao.run(tmp_path, dao.complete, "day", "body", [], [("a", "0", 1800000000)])
+    assert dao.run(tmp_path, dao.articles)[0]["title"] == "1"
+    assert dao.run(tmp_path, dao.articles, unread=False)[0]["title"] == "0"
+    dao.run(tmp_path, dao.change, "a", -1)
+    assert dao.run(tmp_path, dao.list_feeds) == []
 
 
 def test_subscription_reservation_race_and_atomic_completion(tmp_path):
-    import sqlite3
     from concurrent.futures import ThreadPoolExecutor
 
-    _storage.preferences(tmp_path)
-    _storage.subscribe(tmp_path, "x", "source", "url", {"g": ("title", "link", "text")})
+    dao.run(tmp_path, dao.preferences)
+    dao.run(tmp_path, dao.subscribe, "x", "source", "url", {"g": ("title", "link", "text")})
     with ThreadPoolExecutor(max_workers=4) as pool:
-        assert sum(pool.map(lambda _: _storage.reserve(tmp_path, "day"), range(8))) == 1
-    with closing(sqlite3.connect(tmp_path / "subscriptions.sqlite")) as db:
-        identity = db.execute("SELECT feed,guid,seen FROM articles").fetchone()
-        db.execute(
-            "CREATE TRIGGER reject BEFORE UPDATE ON reports BEGIN SELECT RAISE(ABORT,'stop'); END"
-        )
-        with pytest.raises(sqlite3.IntegrityError):
-            _storage.complete(tmp_path, "day", "body", [], [identity])
-        assert db.execute("SELECT read FROM articles").fetchone() == (0,)
-        assert db.execute("SELECT status FROM reports").fetchone() == ("running",)
-    (tmp_path / "subscriptions.sqlite").unlink()
-    assert _storage.list_feeds(tmp_path) == []
+        assert sum(pool.map(lambda _: dao.run(tmp_path, dao.reserve, "day"), range(8))) == 1
+    with session(tmp_path) as db:
+        identity = db.execute(select(ArticleDO.feed, ArticleDO.guid, ArticleDO.seen)).one()
+    with pytest.raises(TypeError):
+        dao.run(tmp_path, dao.complete, "day", "body", [object()], [identity])
+    with session(tmp_path) as db:
+        assert db.scalar(select(ArticleDO.read)) == 0
+        assert db.scalar(select(ReportDO.status)) == "running"
 
 
 def test_cutoffs_use_time_after_connection_checkout(tmp_path, monkeypatch):
     now = 1800000000
-    monkeypatch.setattr(_storage, "time", lambda: now)
-    _storage.preferences(tmp_path)
-    _storage.subscribe(tmp_path, "x", "source", "url", {"g": ("item", "", "")})
-    connect = _storage._connect
+    monkeypatch.setattr(dao, "time", lambda: now)
+    dao.run(tmp_path, dao.preferences)
+    dao.run(tmp_path, dao.subscribe, "x", "source", "url", {"g": ("item", "", "")})
+    connect = dao.session
 
+    from contextlib import contextmanager
+
+    @contextmanager
     def delayed(root):
         nonlocal now
-        db = connect(root)
-        now += 2
-        return db
+        with connect(root) as db:
+            now += 2
+            yield db
 
-    monkeypatch.setattr(_storage, "_connect", delayed)
+    monkeypatch.setattr(dao, "session", delayed)
     now += 1800
-    assert [row["id"] for row in _storage.pending_feeds(tmp_path)] == ["x"]
+    assert [row["id"] for row in dao.run(tmp_path, dao.pending_feeds)] == ["x"]
     now = 1800000000 + 86400
-    assert not _storage.articles(tmp_path)
+    assert not dao.run(tmp_path, dao.articles)
 
 
-def test_report_selection_and_recheck_use_constant_queries(tmp_path, monkeypatch):
+def test_report_selection_and_recheck_use_constant_queries(tmp_path, request):
     statements = []
-    connect = _storage._connect
+    engine = sync_engine(database_url())
 
-    def trace(root):
-        db = connect(root)
-        db.set_trace_callback(statements.append)
-        return db
+    def trace(conn, cursor, statement, *args):
+        if statement.startswith("SELECT") and "set_config" not in statement:
+            statements.append(statement)
 
-    monkeypatch.setattr(_storage, "_connect", trace)
-    prefs = _storage.preferences(tmp_path)
-    _storage.subscribe(
-        tmp_path, "x", "source", "url", {str(i): ("item", "", "") for i in range(10)}
+    event.listen(engine, "before_cursor_execute", trace)
+    request.addfinalizer(lambda: event.remove(engine, "before_cursor_execute", trace))
+    prefs = dao.run(tmp_path, dao.preferences)
+    dao.run(
+        tmp_path, dao.subscribe, "x", "source", "url", {str(i): ("item", "", "") for i in range(10)}
     )
     statements.clear()
-    items, identities = _storage.report_items(tmp_path, unread=True)
+    items, identities = dao.run(tmp_path, dao.report_items, unread=True)
     assert len(items) == len(identities) == 10
     assert items == [
         {"n": i, "source": "source", "title": "item", "link": "", "summary": ""}
         for i in range(1, 11)
     ]
-    assert _storage.still_current(tmp_path, prefs, list(identities.values()))
-    assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) == 3
+    assert dao.run(tmp_path, dao.still_current, prefs, list(identities.values()))
+    assert len(statements) == 3
 
 
 def test_subscription_account_scope_and_error_parameters(tmp_path):
-    import sqlite3
-
     left, right = tmp_path / "left", tmp_path / "right"
     for root in (left, right):
-        _storage.preferences(root)
-        _storage.subscribe(root, "x", root.name, "url", {"g": (root.name, "", "")})
-    assert _storage.articles(left)[0]["title"] == "left"
-    assert _storage.articles(right)[0]["title"] == "right"
-    with closing(sqlite3.connect(left / "subscriptions.sqlite")) as db:
-        db.execute(
-            "CREATE TRIGGER reject BEFORE UPDATE ON prefs BEGIN SELECT RAISE(ABORT,'stop'); END"
-        )
-    with pytest.raises(sqlite3.IntegrityError) as failure:
-        _storage.schedule(left, True, "", "synthetic-private-focus")
+        dao.run(root, dao.preferences)
+        dao.run(root, dao.subscribe, "x", root.name, "url", {"g": (root.name, "", "")})
+    assert dao.run(left, dao.articles)[0]["title"] == "left"
+    assert dao.run(right, dao.articles)[0]["title"] == "right"
+    with pytest.raises(DBAPIError) as failure:
+        dao.run(left, dao.schedule, 2**70, "", "synthetic-private-focus")
     assert "synthetic-private-focus" not in str(failure.value)
-    assert _storage.preferences(left)["focus"] == ""
-    assert _storage.schedule(right, True, "", "science")["focus"] == "science"
+    assert dao.run(left, dao.preferences)["focus"] == ""
+    assert dao.run(right, dao.schedule, True, "", "science")["focus"] == "science"

@@ -16,8 +16,7 @@ from defusedxml.common import DefusedXmlException
 
 from assistant import AssistantError
 from assistant.network.outbound import FeedTransport
-from assistant.subscriptions import _storage
-from assistant.subscriptions._storage import articles, change, list_feeds
+from assistant.subscriptions import dao
 
 __all__ = [
     "TZ",
@@ -146,8 +145,20 @@ async def fetch(url):
     return parse(bytes(raw), url)
 
 
+def articles(root, key="", unread=True, limit=10):
+    return dao.run(root, dao.articles, key, unread, limit)
+
+
+def list_feeds(root):
+    return dao.run(root, dao.list_feeds)
+
+
+def change(root, key, enabled):
+    return dao.run(root, dao.change, key, enabled)
+
+
 async def subscribe(root, source):
-    _storage.database(root).close()
+    await dao.run_async(root, dao.preferences)
     if source in CATALOG:
         label, url = CATALOG[source]
     else:
@@ -156,12 +167,12 @@ async def subscribe(root, source):
             raise AssistantError("请提供公开 HTTPS 订阅地址或信息源 ID")
     key = hashlib.sha256(url.encode()).hexdigest()[:24]
     title, items = await fetch(url)
-    _storage.subscribe(root, key, label or title or url, url, items)
+    await dao.run_async(root, dao.subscribe, key, label or title or url, url, items)
     return {"id": key, "title": label or title or url}
 
 
 def schedule_time(root, enabled, fixed):
-    return schedule(root, enabled, fixed, _storage.preferences(root)["focus"])
+    return schedule(root, enabled, fixed, dao.run(root, dao.preferences)["focus"])
 
 
 def schedule(root, enabled, fixed, focus):
@@ -173,22 +184,22 @@ def schedule(root, enabled, fixed, focus):
         or len(focus) > 300
     ):
         raise AssistantError("请检查日报时间与关注方向")
-    return _storage.schedule(root, enabled, fixed, focus)
+    return dao.run(root, dao.schedule, enabled, fixed, focus)
 
 
 async def select_sources(root, fields, usage):
     available = catalog()
-    if _storage.preferences(root)["selected"]:
+    if (await dao.run_async(root, dao.preferences))["selected"]:
         return []
     if fields.get("background") or fields.get("goals") or fields.get("interests"):
         key = "select:" + datetime.now(TZ).date().isoformat()
-        if not _storage.reserve(root, key):
+        if not await dao.run_async(root, dao.reserve, key):
             return []
         try:
             return await select_from_model(root, fields, usage, available)
         finally:
-            _storage.finish_selection(root, key, usage.calls)
-    return save_selection(root, ["hn", "zhihu"] if "zhihu" in available else ["hn"])
+            await dao.run_async(root, dao.finish_selection, key, usage.calls)
+    return await save_selection(root, ["hn", "zhihu"] if "zhihu" in available else ["hn"])
 
 
 async def select_from_model(root, fields, usage, available):
@@ -211,12 +222,12 @@ async def select_from_model(root, fields, usage, available):
         not isinstance(k, str) or k not in available for k in picks
     ):
         raise AssistantError("订阅推荐包含未知来源")
-    return save_selection(root, picks or ["hn"])
+    return await save_selection(root, picks or ["hn"])
 
 
-def save_selection(root, picks):
+async def save_selection(root, picks):
     rows = []
     for k in list(dict.fromkeys(picks))[:5]:
         label, url = CATALOG[k]
         rows.append((hashlib.sha256(url.encode()).hexdigest()[:24], label, url))
-    return _storage.save_selection(root, rows)
+    return await dao.run_async(root, dao.save_selection, rows)

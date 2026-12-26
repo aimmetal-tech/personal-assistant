@@ -4,6 +4,8 @@
 
 ## 前后端分离与 PostgreSQL
 
+**P5 订阅存储** 订阅模型和数据访问分开，改用事务内 ORM，选材和已读共用文章身份。保留发布前锁内同步复查，避免等待期间取消后继续发布。
+
 **P4 数据库基础** Compose 提供 PostgreSQL 18 与 pgvector。迁移角色和应用角色分离，映射迁移使用 Alembic。Windows MCP 需要 Proactor 事件循环，异步会话使用 asyncpg，同步事务及 Alembic 使用 Psycopg 3。
 
 **P3 接口契约** 按业务提供 Pydantic DTO，前端 client 使用离线生成的 API 类型，构建和启动不需要 Python。
