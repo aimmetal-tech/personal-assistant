@@ -10,11 +10,13 @@ from langchain_core.messages import AIMessage, ToolMessage
 from redis.exceptions import RedisError
 
 from assistant.conversations import dao
+from assistant.conversations.page import PageContext
 from assistant.conversations.short_term import MAX_BYTES, ShortTerm
 from assistant.conversations.timeline import Timeline
 from assistant.database.base import current_owner
 from assistant.database.session import session
 from assistant.memory.forgetting import begin_forget
+from evals.dao import seed_transcript, transcript_reads
 
 pytestmark = pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="需要独立测试库")
 DAY = "2026-12-20"
@@ -60,6 +62,52 @@ def timeline(tmp_path):
 
 def add(timeline, source, text="private prompt"):
     dao.add_turn(timeline.root, timeline.cid, source, DAY, text, "{}", reply="private response")
+
+
+async def test_hot_restore_resolves_references_without_rereading_bodies(tmp_path):
+    seed_transcript(tmp_path, 100, DAY)
+    cache = ShortTerm(MemoryRedis(), Fernet(Fernet.generate_key()), tmp_path, "main", "instance")
+    with closing(Timeline(tmp_path, short_term=cache)) as t:
+        t.page_title = "主对话"
+        t.page_context = PageContext.parse(
+            {
+                "quoted_message": {"seq": 72, "role": "assistant"},
+                "visible_messages": [
+                    {"seq": seq, "role": role}
+                    for seq in range(71, 87)
+                    for role in ("user", "assistant")
+                ],
+            }
+        )
+        expected = await t.restore_async("test", DAY)
+        page = t.page_snapshot
+        last_ai = t.sequence("turn:72")[-1].additional_kwargs["message_id"]
+        assert page["quoted_message"]["message_id"] == last_ai
+        assert len(page["visible_messages"]) == 29
+        with transcript_reads() as stats:
+            assert await t.restore_async("test", DAY) == expected
+        assert t.page_snapshot == page and cache.hits == 30
+        assert stats["pg_body_bytes"] == 0
+        assert stats["sql"] <= 9
+
+        t.page_context = PageContext.parse(
+            {
+                "quoted_message": {"seq": 62, "role": "assistant"},
+                "visible_messages": [
+                    {"seq": 62, "role": "user"},
+                    {"seq": 61, "role": "assistant"},
+                    {"seq": 999, "role": "assistant"},
+                ],
+            }
+        )
+        with transcript_reads() as outside:
+            await t.restore_async("test", DAY)
+        assert outside["sql"] == stats["sql"] + 1
+        assert (
+            t.page_snapshot["quoted_message"]["message_id"]
+            == t.sequence("turn:62")[-1].additional_kwargs["message_id"]
+        )
+        assert [r["seq"] for r in t.page_snapshot["visible_messages"]] == [62, 61]
 
 
 async def test_encrypted_batch_and_partial_misses(timeline, monkeypatch):

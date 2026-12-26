@@ -339,21 +339,36 @@ def by_seq(root, cid, seq):
         return values(row) if row else None
 
 
-def message_id(root, source, role):
-    with session(root) as db:
-        return db.scalar(
+def referenced_turns(db, cid, seqs):
+    """Fetch older quote targets and the last message ID for each display role."""
+
+    def message_id(role):
+        return (
             select(Message.id)
-            .where(Message.source == source, Message.role == role)
+            .where(Message.source == Turn.source, Message.role == role)
             .order_by(Message.position.desc())
             .limit(1)
+            .scalar_subquery()
         )
 
+    query = select(
+        Turn.seq,
+        Turn.source,
+        Turn.day,
+        Turn.request,
+        Turn.reply,
+        Turn.attachments,
+        Turn.presentation,
+        message_id("human").label("user_id"),
+        message_id("ai").label("assistant_id"),
+    ).where(Turn.conversation == cid, Turn.status == "done", Turn.seq.in_(seqs))
+    return db.execute(query).mappings().all()
 
-def first_source(root, cid):
-    with session(root) as db:
-        return db.scalar(
-            select(Turn.source).where(Turn.conversation == cid).order_by(Turn.seq).limit(1)
-        )
+
+def first_source(db, cid):
+    return db.scalar(
+        select(Turn.source).where(Turn.conversation == cid).order_by(Turn.seq).limit(1)
+    )
 
 
 def latest(root, cid, *, done=False):

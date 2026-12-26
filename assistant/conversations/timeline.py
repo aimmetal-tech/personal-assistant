@@ -18,7 +18,7 @@ from assistant.context.messages import dump
 from assistant.conversations import dao
 from assistant.conversations.dao import save_generated_title
 from assistant.conversations.dto import CompletedTurnDTO
-from assistant.conversations.page import Location, describe, locate, snapshot
+from assistant.conversations.page import Location, locate, resolve_references, snapshot
 from assistant.conversations.presentation import present
 from assistant.database import StorageError
 from assistant.database.session import account_id, session
@@ -482,6 +482,8 @@ class Timeline:
             invalid = self._refresh(db, day)
             outputs = documents.outputs(db, self.cid)
             state, rows, groups = dao.restore(db, self.cid, window, invalid=invalid)
+            quotes, refs = resolve_references(self, db, rows, groups, invalid, outputs)
+            first_turn = dao.first_source(db, self.cid) if self.page_context and invalid else None
         self.day = day
         self.viewed = []
         self.preview_pages = []
@@ -502,16 +504,12 @@ class Timeline:
             self.window.append(row["seq"])
             group = self._decode_sequence(source, groups[source])
             present(group, row, outputs.get(source), day)
-            if row["presentation"] != "{}" and (
-                quoted := json.loads(row["presentation"]).get("quote")
-            ):
-                location = Location.model_validate(quoted)
-                if original := locate(self, location, invalid):
-                    ref = describe(self, location, original, outputs)
-                    group[0].additional_kwargs.setdefault("cards", []).insert(
-                        0, {"quoted_message": ref}
-                    )
-                    group[0].content = "引用消息：" + dump(ref) + "\n" + group[0].text
+            if target := refs.get(quotes.get(row["seq"])):
+                ref = target[1]
+                group[0].additional_kwargs.setdefault("cards", []).insert(
+                    0, {"quoted_message": ref}
+                )
+                group[0].content = "引用消息：" + dump(ref) + "\n" + group[0].text
             if source in self.changed:
                 group[0].content = "【历史状态已变化，操作前重新查询】" + group[0].text
                 messages.extend(group)
@@ -528,7 +526,7 @@ class Timeline:
                             self.calendar_candidates[event["id"]] = event
             messages.extend(group)
         if self.page_context:
-            self.page_snapshot = snapshot(self, invalid, outputs)
+            self.page_snapshot = snapshot(self, invalid, outputs, refs, first_turn)
         if any(f["id"] in blocked_att for f in self.attachments):
             raise Conflict("附件已失效或正在核验")
         self.current_files = self.attachments

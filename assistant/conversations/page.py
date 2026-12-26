@@ -51,6 +51,10 @@ class PageContext(BaseModel):
 
 def locate(t, location, invalid):
     row = dao.by_seq(t.root, t.cid, location.seq)
+    return _visible(t, row, location, invalid)
+
+
+def _visible(t, row, location, invalid):
     if not row or row["source"] in invalid or (location.role == "user" and not row["request"]):
         return None
     blocked_att = getattr(t, "redacted_attachments", set()) | getattr(
@@ -65,9 +69,44 @@ def locate(t, location, invalid):
     return row
 
 
-def describe(t, location, row, outputs):
+def resolve_references(t, db, rows, groups, invalid, outputs):
+    """Resolve the whole restore against one validated window, including page locations."""
+    quotes = {}
+    for row in rows:
+        if row["source"] in invalid or row["presentation"] == "{}":
+            continue
+        if quoted := json.loads(row["presentation"]).get("quote"):
+            quotes[row["seq"]] = Location.model_validate(quoted)
+    locations = set(quotes.values())
+    if page := t.page_context:
+        locations.update(page.visible_messages)
+        if page.quoted_message:
+            locations.add(page.quoted_message)
+
+    missing = {loc.seq for loc in locations}
+    targets = {}
+    for row in rows:
+        if row["seq"] not in missing:
+            continue
+        missing.remove(row["seq"])
+        # Messages are in position order. The last AI message follows any tool calls.
+        ids = {m["role"]: m["id"] for m in groups[row["source"]]}
+        targets[row["seq"]] = (row, ids.get("human"), ids.get("ai"))
+    if missing:
+        for row in dao.referenced_turns(db, t.cid, missing):
+            targets[row["seq"]] = (row, row["user_id"], row["assistant_id"])
+    refs = {}
+    for location in locations:
+        if location.seq in targets:
+            row, user_id, assistant_id = targets[location.seq]
+            if _visible(t, row, location, invalid):
+                mid = user_id if location.role == "user" else assistant_id
+                refs[location] = row, describe(t, location, row, outputs, mid)
+    return quotes, refs
+
+
+def describe(t, location, row, outputs, mid):
     user = location.role == "user"
-    mid = dao.message_id(t.root, row["source"], "human" if user else "ai")
     ref = {**location.model_dump(), "message_id": mid, "date": row["day"]}
     if row["source"].startswith("digest:"):
         ref.update(digest_ref(row, mid))
@@ -109,7 +148,7 @@ def preview_ref(t, preview):
     return {"name": row["name"], "tool_name": tool, "arguments": args}
 
 
-def snapshot(t, invalid, outputs):
+def snapshot(t, invalid, outputs, refs, first_turn):
     page = t.page_context
     actions = ["发送消息", "添加附件", "查看助理简介", "切换主题", "选择模型"]
     if page.sidebar:
@@ -122,7 +161,6 @@ def snapshot(t, invalid, outputs):
         actions += ["选择名字", "自己取名"]
     if not page.at_latest:
         actions.append("回到最新")
-    first_turn = dao.first_source(t.root, t.cid)
     blocked_titles = getattr(t, "redacted_titles", set()) | getattr(t, "pending_titles", set())
     title_hidden = t.cid in blocked_titles or (first_turn is not None and first_turn in invalid)
     result = {
@@ -132,11 +170,9 @@ def snapshot(t, invalid, outputs):
         "at_latest": page.at_latest,
         "available_actions": actions,
     }
-    if page.quoted_message:
-        row = locate(t, page.quoted_message, invalid)
-        if row:
-            result["quoted_message"] = describe(t, page.quoted_message, row, outputs)
-            t.links.add(row["source"])
+    if page.quoted_message in refs:
+        row, result["quoted_message"] = refs[page.quoted_message]
+        t.links.add(row["source"])
     if page.welcome:
         result["welcome"] = "今天想做些什么？"
     if page.last_preview:
@@ -146,9 +182,8 @@ def snapshot(t, invalid, outputs):
     for location in dict.fromkeys(page.visible_messages):
         if location == page.quoted_message:
             continue
-        row = locate(t, location, invalid)
-        if row:
-            ref = describe(t, location, row, outputs)
+        if location in refs:
+            row, ref = refs[location]
             if row["seq"] <= t.through or not page.at_latest:
                 sources.add(row["source"])
             else:
