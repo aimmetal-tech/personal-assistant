@@ -435,7 +435,8 @@ class Memory:
         reranker=None,
         require_verification=False,
     ):
-        if self.processed(source, text):
+        # Empty extractions have no pre-write work. _write checks the receipt under lock.
+        if facts and self.processed(source, text):
             return []
         for fact in facts:
             if not fact.evidence.strip() or fact.evidence not in text:
@@ -489,9 +490,9 @@ class Memory:
         reranker=None,
         require_verification=False,
     ):
-        if self.processed(source, text):
-            return [], ""
         async with async_session(self.root) as db:
+            if await db.run_sync(self._processed, source, text):
+                return [], ""
             rows, hits = await db.run_sync(self._recall_snapshot, text, vector, 30, 30)
         related = []
         if rows:

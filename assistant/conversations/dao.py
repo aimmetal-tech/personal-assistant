@@ -210,26 +210,22 @@ def messages(root, cid, source):
         return sequence(db, [source])[source]
 
 
-def restore(root, cid):
-    with session(root) as db:
-        state = db.scalars(select(Conversation).where(Conversation.id == cid)).one()
-        rows = [
-            values(r)
-            for r in db.scalars(
-                select(Turn)
-                .where(
-                    Turn.conversation == cid, Turn.seq > state.through_seq, Turn.status == "done"
-                )
-                .order_by(Turn.seq)
-            )
-        ]
-        return values(state), rows, sequence(db, [r["source"] for r in rows])
+def restore(db, cid):
+    state = db.scalars(select(Conversation).where(Conversation.id == cid)).one()
+    rows = [
+        values(r)
+        for r in db.scalars(
+            select(Turn)
+            .where(Turn.conversation == cid, Turn.seq > state.through_seq, Turn.status == "done")
+            .order_by(Turn.seq)
+        )
+    ]
+    return values(state), rows, sequence(db, [r["source"] for r in rows])
 
 
-def by_source(root, source):
-    with session(root) as db:
-        turn = db.scalar(select(Turn).where(Turn.source == source))
-        return values(turn) if turn else None
+def by_source(db, source):
+    turn = db.scalar(select(Turn).where(Turn.source == source))
+    return values(turn) if turn else None
 
 
 def by_seq(root, cid, seq):
@@ -266,25 +262,24 @@ def latest(root, cid, *, done=False):
         return values(row) if row else None
 
 
-def page(root, cid, cursor, forward, hidden):
-    with session(root) as db:
-        query = select(
-            Turn.seq,
-            Turn.source,
-            Turn.request,
-            Turn.reply,
-            Turn.day,
-            Turn.status,
-            Turn.attachments,
-            Turn.presentation,
-        ).where(Turn.conversation == cid, Turn.seq > cursor if forward else Turn.seq < cursor)
-        if hidden:
-            query = query.where(Turn.source.not_in(hidden))
-        return (
-            db.execute(query.order_by(Turn.seq if forward else Turn.seq.desc()).limit(51))
-            .mappings()
-            .all()
-        )
+def page(db, cid, cursor, forward, hidden):
+    query = select(
+        Turn.seq,
+        Turn.source,
+        Turn.request,
+        Turn.reply,
+        Turn.day,
+        Turn.status,
+        Turn.attachments,
+        Turn.presentation,
+    ).where(Turn.conversation == cid, Turn.seq > cursor if forward else Turn.seq < cursor)
+    if hidden:
+        query = query.where(Turn.source.not_in(hidden))
+    return (
+        db.execute(query.order_by(Turn.seq if forward else Turn.seq.desc()).limit(51))
+        .mappings()
+        .all()
+    )
 
 
 def conversations(root):

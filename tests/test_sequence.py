@@ -291,9 +291,8 @@ async def test_visible_locations_stay_scoped_after_compression(tmp_path):
 
 
 def test_forgotten_side_title(tmp_path):
-    from migrations.import_sqlite import import_profile
-
     from assistant.conversations.page import PageContext
+    from migrations.import_sqlite import import_profile
 
     source = tmp_path / "legacy"
     legacy_profile(source, "练琴")
@@ -382,8 +381,8 @@ async def test_digest_waits_for_inflight_main_turn(tmp_path):
         assert "今日摘要" in t.history()["turns"][-1]["reply"]
 
 
-def test_file_cards_stay_on_their_own_messages(tmp_path, monkeypatch):
-    from assistant.documents import files
+def test_file_cards_stay_on_their_own_messages(tmp_path):
+    from assistant.documents import dao as documents
 
     def card(fid, kind):
         return {"id": fid, "name": "报告." + kind, "version": 1, "kind": kind}
@@ -392,7 +391,19 @@ def test_file_cards_stay_on_their_own_messages(tmp_path, monkeypatch):
         t.attachments = [card("in", "image")]
         state = t.begin("a", "写报告", "day")
         t.finish({**state, "messages": [AIMessage("已生成")], "source": "a", "dependencies": {}})
-        monkeypatch.setattr(files, "outputs", lambda *args: {"a": [card("out", "pptx")]})
+        with session(tmp_path) as db:
+            documents.add(
+                db,
+                {
+                    "id": "out",
+                    "name": "报告.pptx",
+                    "kind": "pptx",
+                    "size": 10,
+                    "family": "out",
+                    "cid": "main",
+                    "source": "a",
+                },
+            )
         user, answer = t.restore("看一下", "day")["messages"]
         assert "attachment_view" in user.text and "ppt_read" not in user.text
         assert "ppt_read" in answer.text and '"origin":"assistant"' in answer.text

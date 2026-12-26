@@ -13,7 +13,7 @@ from assistant.database.session import exclusive, session
 from assistant.mcp_server import dao
 from assistant.mcp_server.client import local_tools
 from assistant.mcp_server.do import EventDO, OperationDO
-from assistant.memory.do import ExclusionDO
+from assistant.memory.do import ExclusionDO, ProcessedDO
 from assistant.memory.facts import Fact, Memory, topic_keys
 from evals.timeline_probe import FixedReply, web_probe
 
@@ -152,6 +152,28 @@ async def test_bounded_storage_and_summary(tmp_path):
     assert end["net"] <= 2.5 * mid["net"]
     assert 0 < end["summaries"] - mid["summaries"] <= 16
     assert end["after_revoke"] == [159, 159]
+
+
+def test_simple_restore_history_and_replay_each_use_one_transaction(tmp_path):
+    with closing(Timeline(tmp_path)) as timeline:
+        seq = timeline.add_exchange("source", DAY, "hello", "reply")
+        with session(tmp_path) as db:
+            engine = db.get_bind()
+        transactions = []
+
+        def record(conn):
+            transactions.append(conn)
+
+        event.listen(engine, "begin", record)
+        try:
+            assert timeline.restore("next", DAY)["messages"][-1].text == "reply"
+            assert len(transactions) == 1
+            assert timeline.history(anchor=seq)["turns"][0]["seq"] == seq
+            assert len(transactions) == 2
+            assert timeline.receipt("source", "hello") == "reply"
+            assert len(transactions) == 3
+        finally:
+            event.remove(engine, "begin", record)
 
 
 def test_refresh_does_not_query_each_linked_object(tmp_path):
@@ -360,7 +382,7 @@ async def test_web_erasure_does_not_echo_old_time(tmp_path, embeddings):
         assert not mem.active() and not tl.history()["turns"]
 
 
-def test_date_anchors(tmp_path, monkeypatch):
+def test_date_anchors(tmp_path):
     from datetime import date, timedelta
 
     with closing(Timeline(tmp_path)) as t:
@@ -377,7 +399,7 @@ def test_date_anchors(tmp_path, monkeypatch):
                 )
                 for n in range(1, 1001)
             )
-        monkeypatch.setattr(t, "revoked", lambda: {"501"})
+            db.add(ProcessedDO(source="501", digest="synthetic", revoked=1))
         window = t.history(anchor=502)
         assert window["turns"][50]["seq"] == 502 and len(window["turns"]) == 100
         assert t.history(window["next_before"])["turns"][-1]["seq"] == 450

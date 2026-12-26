@@ -123,10 +123,8 @@ def versions(root, row):
 
 
 def outputs(root, cid):
-    result = {}
-    for row in dao.generated(root, cid):
-        result.setdefault(row["source"], []).append(row)
-    return result
+    with session(root) as db:
+        return dao.outputs(db, cid)
 
 
 def remove(root, cid):

@@ -131,6 +131,7 @@ uv run --locked ruff format --check .
 - Docker 后端源码白名单包含 assistant、web、migrations、alembic.ini 和 documents/skills 中的 SKILL.md。打包后检查安装环境中的入口及资源。
 
 - 历史刷新按业务类型批量读取关联对象，保留列表顺序、日期过滤、账号隔离与逐版本遗忘判定。
+- 时间线组装同阶段的短事务，文档与会话 DAO 使用调用方的 Session。历史分页取数后再处理引用，禁止在模型或工具等待期间持有事务。
 
 ## 订阅与日报
 

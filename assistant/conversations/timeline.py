@@ -21,6 +21,7 @@ from assistant.conversations.page import Location, describe, locate, snapshot
 from assistant.conversations.presentation import present
 from assistant.database import StorageError
 from assistant.database.session import session
+from assistant.documents import dao as documents
 from assistant.documents import files
 from assistant.inspection import traces as inspector
 from assistant.mcp_server import dao as tools
@@ -144,7 +145,8 @@ class Timeline:
         dao.rename(self.root, self.cid, title)
 
     def sequence_for(self, source):
-        return dao.by_source(self.root, source)["seq"]
+        with session(self.root) as db:
+            return dao.by_source(db, source)["seq"]
 
     def create_side(self):
         cid = uuid4().hex
@@ -174,21 +176,31 @@ class Timeline:
 
     def history(self, before=None, *, after=None, anchor=None, day=None, trace_ids=None):
         """User-facing transcript: hides confirmed redactions; keeps pending-verification turns browsable."""
-        revoked = self.revoked()
-        red = load_redactions(self.root)
-        # User can still manually browse pending_turns; only confirmed redacted turns/advice are masked.
-        affected = self.affected(revoked | red["redacted_turns"] | red["redacted_advice"])
-        pending_turns = set(red["pending_turns"])
-
-        generated = files.outputs(self.root, self.cid)
-
+        with session(self.root) as db:
+            revoked = memory.revoked_sources(db)
+            red = visibility(db)
+            affected = dependent_sources(
+                db, revoked | red["redacted_turns"] | red["redacted_advice"]
+            )
+            generated = documents.outputs(db, self.cid)
+            hidden = revoked | red["redacted_requests"]
+            if anchor is not None:
+                older_rows = dao.page(db, self.cid, anchor, False, hidden)
+                newer_rows = dao.page(db, self.cid, anchor - 1, True, hidden)
+            else:
+                cursor = after if after is not None else before
+                rows = dao.page(
+                    db,
+                    self.cid,
+                    cursor if cursor is not None else 2**63 - 1,
+                    after is not None,
+                    hidden,
+                )
+        pending_turns = red["pending_turns"]
         invalid = None
 
-        def page(cursor, forward):
+        def page(rows):
             nonlocal invalid
-            rows = dao.page(
-                self.root, self.cid, cursor, forward, revoked | red["redacted_requests"]
-            )
             turns = []
             for row in rows:
                 if len(turns) == 50:
@@ -231,13 +243,13 @@ class Timeline:
             return turns, None
 
         if anchor is not None:
-            older, prev = page(anchor, False)
-            newer, nxt = page(anchor - 1, True)
+            older, prev = page(older_rows)
+            newer, nxt = page(newer_rows)
             return {"turns": older[::-1] + newer, "next_before": prev, "next_after": nxt}
         if after is not None:
-            turns, nxt = page(after, True)
+            turns, nxt = page(rows)
             return {"turns": turns, "next_after": nxt}
-        turns, prev = page(before if before is not None else 2**63 - 1, False)
+        turns, prev = page(rows)
         return {"turns": turns[::-1], "next_before": prev}
 
     def add_exchange(self, source, day, request, reply, *, presentation=None):
@@ -255,7 +267,8 @@ class Timeline:
         if fid in blocked_att:
             raise AssistantError("文件引用已失效")
         if row["source"] == self.source or any(f["id"] == fid for f in self.attachments):
-            current = dao.by_source(self.root, self.source)
+            with session(self.root) as db:
+                current = dao.by_source(db, self.source)
             if current and current["conversation"] == self.cid and current["status"] == "running":
                 return row
         for src in dao.file_sources(self.root, self.cid, row["source"], fid):
@@ -280,25 +293,27 @@ class Timeline:
         return self.page_context.quoted_message if self.page_context else None
 
     def receipt(self, source, text):
-        row = dao.by_source(self.root, source)
-        if row is None:
-            return None
-        if (
-            row["conversation"] != self.cid
-            or row["request"] != text
-            or json.loads(row["attachments"]) != self.attachments
-            or json.loads(row["presentation"]).get("quote")
-            != (self.quote.model_dump() if self.quote else None)
-        ):
-            raise Conflict("同一消息 ID 对应不同内容")
-        red = load_redactions(self.root)
-        blocked = self.affected(
-            self.revoked()
-            | red["redacted_turns"]
-            | red["pending_turns"]
-            | red["redacted_advice"]
-            | red["pending_advice"]
-        )
+        with session(self.root) as db:
+            row = dao.by_source(db, source)
+            if row is None:
+                return None
+            if (
+                row["conversation"] != self.cid
+                or row["request"] != text
+                or json.loads(row["attachments"]) != self.attachments
+                or json.loads(row["presentation"]).get("quote")
+                != (self.quote.model_dump() if self.quote else None)
+            ):
+                raise Conflict("同一消息 ID 对应不同内容")
+            red = visibility(db)
+            blocked = dependent_sources(
+                db,
+                memory.revoked_sources(db)
+                | red["redacted_turns"]
+                | red["pending_turns"]
+                | red["redacted_advice"]
+                | red["pending_advice"],
+            )
         if row["status"] != "done" or source in blocked:
             raise Conflict("消息正在处理、中断或已失效，请核对历史记录")
         return row["reply"]
@@ -365,12 +380,12 @@ class Timeline:
             table = {"calendar": "events", "todo": "todos", "note": "notes"}[name.split("_")[0]]
             self.objects[f"{table}:{value['id']}"] = version(value) if name != "note_save" else ""
 
-    def _object_blocked(self, key: str, current) -> bool:
+    def _object_blocked(self, key: str, current, revision=None) -> bool:
         if current is None:
             return True
         if isinstance(current, list):
             return False
-        cur_ver = version(current)
+        cur_ver = revision or version(current)
         for mapping in (self.redacted_objects, self.pending_objects):
             vers = mapping.get(key)
             if vers and ("" in vers or cur_ver in vers):
@@ -380,53 +395,57 @@ class Timeline:
     def refresh(self, day):
         """Compute assistant-side blocked turns via persisted tombstones & provenance (zero online topic_keys scans)."""
         with session(self.root) as db:
-            revoked = memory.revoked_sources(db)
-            red = visibility(db)
-            self.redacted_turns = set(red["redacted_turns"])
-            self.pending_turns = set(red["pending_turns"])
-            self.redacted_attachments = set(red["redacted_attachments"])
-            self.pending_attachments = set(red["pending_attachments"])
-            self.redacted_titles = set(red["redacted_titles"])
-            self.pending_titles = set(red["pending_titles"])
-            self.redacted_objects = dict(red["redacted_objects"])
-            self.pending_objects = dict(red["pending_objects"])
-            self.boundary, outdated = dao.outdated(db, time.time())
-            self.changed = set()
-            links = dao.current_objects(db)
-            values = business_objects(db, (key for _, key, _ in links))
-            for source, key, fingerprint in links:
-                current = values[key]
-                expired = key.startswith("events:") and (
-                    key.split(":")[1] < day
-                    if isinstance(current, list)
-                    else current and current["day"] < day
-                )
-                if self._object_blocked(key, current):
-                    if current is not None and version(current) in self.pending_objects.get(
-                        key, set()
-                    ):
-                        self.pending_turns.add(source)
-                    else:
-                        outdated.add(source)
-                elif expired or (fingerprint and version(current) != fingerprint):
-                    self.changed.add(source)
-            if self.changed:
-                outdated.update(memory.advice_sources(db, self.changed))
-            confirmed = dependent_sources(
-                db, revoked | outdated | self.redacted_turns | red["redacted_advice"]
+            return self._refresh(db, day)
+
+    def _refresh(self, db, day):
+        revoked = memory.revoked_sources(db)
+        red = visibility(db)
+        self.redacted_turns = set(red["redacted_turns"])
+        self.pending_turns = set(red["pending_turns"])
+        self.redacted_attachments = set(red["redacted_attachments"])
+        self.pending_attachments = set(red["pending_attachments"])
+        self.redacted_titles = set(red["redacted_titles"])
+        self.pending_titles = set(red["pending_titles"])
+        self.redacted_objects = dict(red["redacted_objects"])
+        self.pending_objects = dict(red["pending_objects"])
+        self.boundary, outdated = dao.outdated(db, time.time())
+        self.changed = set()
+        links = dao.current_objects(db)
+        values = business_objects(db, (key for _, key, _ in links))
+        revisions = {key: version(row) for key, row in values.items() if row is not None}
+        for source, key, fingerprint in links:
+            current = values[key]
+            revision = revisions.get(key)
+            expired = key.startswith("events:") and (
+                key.split(":")[1] < day
+                if isinstance(current, list)
+                else current and current["day"] < day
             )
-            pending = dependent_sources(db, self.pending_turns | red["pending_advice"])
-            return dao.invalidate(db, confirmed, pending)
+            if self._object_blocked(key, current, revision):
+                if revision in self.pending_objects.get(key, set()):
+                    self.pending_turns.add(source)
+                else:
+                    outdated.add(source)
+            elif expired or (fingerprint and revision != fingerprint):
+                self.changed.add(source)
+        if self.changed:
+            outdated.update(memory.advice_sources(db, self.changed))
+        confirmed = dependent_sources(
+            db, revoked | outdated | self.redacted_turns | red["redacted_advice"]
+        )
+        pending = dependent_sources(db, self.pending_turns | red["pending_advice"])
+        return dao.invalidate(db, confirmed, pending)
 
     def restore(self, text, day):
-        invalid = self.refresh(day)
+        with session(self.root) as db:
+            invalid = self._refresh(db, day)
+            outputs = documents.outputs(db, self.cid)
+            state, rows, groups = dao.restore(db, self.cid)
         self.day = day
         self.viewed = []
         self.preview_pages = []
-        outputs = files.outputs(self.root, self.cid)
         self.links = set()
         self.calendar_candidates = {}
-        state, rows, groups = dao.restore(self.root, self.cid)
         self.revision = state["revision"]
         self.through = state["through_seq"]
         self.window = []
