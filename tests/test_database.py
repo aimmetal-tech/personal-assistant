@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError
 
 from assistant import AssistantError
 from assistant.database.base import current_owner
+from assistant.database.engine import async_engine, database_url, pooled_connections
 from assistant.database.session import account_id, async_session, exclusive, next_id, session
 from assistant.mcp_server.do import NoteDO
 from assistant.retrieval import dao as indexes
@@ -24,6 +25,40 @@ from web.auth import dao as auth
 def test_local_and_registered_profile_namespaces_are_distinct(tmp_path):
     assert account_id(tmp_path / "users" / "local") != account_id(".local/profile")
     assert account_id(tmp_path / "users" / "a") == account_id(tmp_path / "site" / "users" / "a")
+
+
+async def test_service_pool_releases_sessions_and_resets_account_on_reuse(tmp_path):
+    url = database_url()
+    unpooled = async_engine(url)
+    async with pooled_connections():
+        engine = async_engine(url)
+        assert engine is not unpooled
+        pool = engine.pool
+        connections = []
+        event.listen(pool, "connect", lambda _, record: connections.append(record))
+        async with async_session(tmp_path) as db:
+            db.add(NoteDO(id=1, title="private", body="hidden"))
+        assert pool.checkedout() == 0
+        async with async_session(tmp_path / "other") as db:
+            assert await db.scalar(select(NoteDO.id)) is None
+        async with async_session(None) as db:
+            assert await db.scalar(select(NoteDO.id)) is None
+        assert len(connections) == 1
+        assert pool.checkedout() == 0
+    assert pool.checkedin() == 0
+    assert async_engine(url) is unpooled
+
+
+async def test_pool_outlives_overlapping_service_lifetimes():
+    from contextlib import AsyncExitStack
+
+    url = database_url()
+    async with AsyncExitStack() as second:
+        async with pooled_connections():
+            engine = async_engine(url)
+            await second.enter_async_context(pooled_connections())
+        assert async_engine(url) is engine
+    assert async_engine(url) is not engine
 
 
 async def test_concurrent_registration_keeps_one_identity_and_consumes_code_once(request):

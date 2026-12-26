@@ -1,4 +1,6 @@
+import asyncio
 import os
+from contextlib import asynccontextmanager
 from functools import lru_cache
 
 from dotenv import dotenv_values
@@ -42,12 +44,43 @@ def sync_engine(url, *, dedicated=False):
     return create_engine(url.set(drivername="postgresql+psycopg"), hide_parameters=True, **options)
 
 
-@lru_cache(maxsize=2)
-def async_engine(url):
-    # No cross-loop connection reuse between Web, CLI, worker and test loops.
+def _async_engine(url, **options):
     return create_async_engine(
         url.set(drivername="postgresql+asyncpg"),
         hide_parameters=True,
-        poolclass=NullPool,
         connect_args={"server_settings": {"jit": "off"}},
+        **options,
     )
+
+
+@lru_cache(maxsize=2)
+def _unpooled(url):
+    return _async_engine(url, poolclass=NullPool)
+
+
+# Lifespan and HTTP requests are sibling tasks. Only share connections within their event loop.
+_pools = {}
+
+
+def async_engine(url):
+    pool = _pools.get((asyncio.get_running_loop(), url))
+    return pool[0] if pool else _unpooled(url)
+
+
+@asynccontextmanager
+async def pooled_connections():
+    url = database_url()
+    key = asyncio.get_running_loop(), url
+    if key not in _pools:
+        _pools[key] = (_async_engine(url, pool_size=3, max_overflow=3), 0)
+    engine, users = _pools[key]
+    _pools[key] = engine, users + 1
+    try:
+        yield
+    finally:
+        _, users = _pools[key]
+        if users == 1:
+            del _pools[key]
+            await engine.dispose()
+        else:
+            _pools[key] = engine, users - 1

@@ -43,10 +43,10 @@ def lexicon(db):
         for label in (key, scope, *json.loads(raw)):
             if isinstance(label, str) and len(label.strip()) >= 2:
                 words.add(label.strip().lower())
-    for table in (NoteDO, EventDO, TodoDO):
-        for title in db.scalars(select(table.title)):
-            if title and 2 <= len(title.strip()) <= 32:
-                words.add(title.strip().lower())
+    titles = select(NoteDO.title).union_all(select(EventDO.title), select(TodoDO.title))
+    for title in db.scalars(titles):
+        if title and 2 <= len(title.strip()) <= 32:
+            words.add(title.strip().lower())
     return words
 
 
@@ -194,10 +194,22 @@ def remove_documents(db, domain, ids):
 
 
 def index_document(db, domain, rid, *fields):
-    length, found = document(fields)
-    stmt = upsert(BM25DocumentDO).values(
-        account_id=db.info["account_id"], domain=domain, document_id=rid, length=length
-    )
+    _index_documents(db, domain, {rid: fields})
+
+
+def _index_documents(db, domain, records):
+    if not records:
+        return
+    documents, terms = [], []
+    for rid, fields in records.items():
+        length, found = document(fields)
+        key = {"account_id": db.info["account_id"], "domain": domain, "document_id": rid}
+        documents.append({**key, "length": length})
+        terms.extend(
+            {**key, "term": word, "field": field, "positions": positions}
+            for (word, field), positions in found.items()
+        )
+    stmt = upsert(BM25DocumentDO).values(documents)
     db.execute(
         stmt.on_conflict_do_update(
             index_elements=[
@@ -205,29 +217,16 @@ def index_document(db, domain, rid, *fields):
                 BM25DocumentDO.domain,
                 BM25DocumentDO.document_id,
             ],
-            set_={"length": length},
+            set_={"length": stmt.excluded.length},
         )
     )
     db.execute(
-        delete(BM25PostingDO).where(
-            BM25PostingDO.domain == domain, BM25PostingDO.document_id == rid
-        )
+        delete(BM25PostingDO)
+        .where(BM25PostingDO.domain == domain, BM25PostingDO.document_id == _ids(records))
+        .execution_options(synchronize_session=False)
     )
-    if found:
-        db.execute(
-            insert(BM25PostingDO),
-            [
-                {
-                    "account_id": db.info["account_id"],
-                    "domain": domain,
-                    "document_id": rid,
-                    "term": word,
-                    "field": field,
-                    "positions": positions,
-                }
-                for (word, field), positions in found.items()
-            ],
-        )
+    if terms:
+        db.execute(insert(BM25PostingDO), terms)
 
 
 def matching_postings(db, domain, words):
@@ -293,10 +292,11 @@ def index_turn(db, source, presentation="{}", lexicon=None):
         .where(WebMessageDO.source == source)
         .order_by(WebMessageDO.position)
     ).all()
-    for mid, content in rows:
-        index_document(
-            db, "web_messages_fts", mid, index_text(f"{content or ''} {extra}", lexicon=lexicon)
-        )
+    _index_documents(
+        db,
+        "web_messages_fts",
+        {mid: (index_text(f"{content or ''} {extra}", lexicon=lexicon),) for mid, content in rows},
+    )
 
 
 def tool_contents(db, source):

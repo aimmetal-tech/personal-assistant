@@ -116,6 +116,7 @@ uv run --locked ruff format --check .
 
 - PostgreSQL 使用 DTO、DAO 和 DO，只有 DAO 执行业务 ORM 操作，跨业务数据依赖仅在 DAO 到声明型 DO。测试设置 TEST_DATABASE_URL 到独立已迁移的 *_test 库，不能使用生产资料。未指定时只运行无需数据库的单元用例。
 
+- 长驻入口用 pooled_connections 管理当前事件循环的异步连接池。每次 ORM 事务独立设置账号，提交或回滚后释放，MCP 和独立调用未进入池作用域时使用 NullPool。
 - 请求和响应模型放在对应 Web 模块的 dto.py。契约更改后运行 `pnpm -C frontend api:generate`，提交生成类型，并用 `pnpm -C frontend api:check` 核对。
 
 - 新功能放在 assistant 或 web 对应业务目录。Assistant 不导入 Web，业务不依赖启动入口，跨功能依赖不得成环。迁移时同步更新 tests/test_architecture.py 和实际调用点。
