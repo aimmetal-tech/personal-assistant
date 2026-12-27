@@ -20,7 +20,8 @@ export default defineConfig({
       timeout: 90000,
     };
     const frontend = {
-      command: "pnpm run start",
+      // pnpm runs scripts in a separate process group on Linux, outside Playwright's teardown.
+      command: "node server/index.mjs",
       env: {
         PORT: String(port),
         PUBLIC_ORIGIN: origin,
